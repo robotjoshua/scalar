@@ -9,7 +9,6 @@ import { createGfx } from './engine/gl.js';
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
 let ctx = gfx.V; R.ctx = ctx;
-export const renderer = gfx.gl ? 'webgl2' : 'canvas2d';
 
 // ------------------------------------------------------------------ layout
 let LAND = false, UIS = 1;
@@ -133,9 +132,9 @@ function grab(st, hx, e) {
   const near = Math.hypot(e.clientX - hx, e.clientY - JY) < JR * 1.6;
   st.cx = near ? hx : e.clientX; st.cy = near ? JY : e.clientY;   // floating stick: appears under your thumb
   setStick(st, e);
-  try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+  try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
 }
-cv.addEventListener('pointerdown', e => {
+uiCv.addEventListener('pointerdown', e => {
   if (state !== 'play') { uiTap(e.clientX, e.clientY); return; }
   if (pauseHit(e.clientX, e.clientY)) { pause(); return; }
   if (Math.hypot(e.clientX - DX, e.clientY - DY) < DR * 1.5) { wantDash = true; return; }
@@ -146,7 +145,7 @@ cv.addEventListener('pointerdown', e => {
   if (moveSide) { if (ms.id === null) grab(ms, mH(), e); }
   else if (as.id === null) grab(as, aH(), e);
 });
-cv.addEventListener('pointermove', e => {
+uiCv.addEventListener('pointermove', e => {
   if (e.pointerId === ms.id) setStick(ms, e);
   else if (e.pointerId === as.id) setStick(as, e);
   ptr.x = e.clientX; ptr.y = e.clientY;
@@ -891,6 +890,7 @@ function overlay() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
+  if (gfx.note && (state === 'title' || /[?&]debug/.test(location.search))) { ctx.fillStyle = 'rgba(255,120,100,.8)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(gfx.note, W - 10, 10); }
 }
 
 function renderWarp(u) {
@@ -1184,10 +1184,12 @@ let last = performance.now();
 const perf = { u: 0, r: 0, n: 0 };
 function frame(now) {
   const dt = clamp((now - last) / 1000, 0, 1 / 30); last = now;
-  const t0 = performance.now(); update(dt); const t1 = performance.now(); render(); const t2 = performance.now();
+  const t0 = performance.now(); update(dt); const t1 = performance.now();
+  try { render(); } catch (e) { if (!gfx.fail(e)) throw e; }
+  const t2 = performance.now();
   perf.u += t1 - t0; perf.r += t2 - t1; perf.n++;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 // read-only hooks for automated tests
-window.__scalar = { renderer, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };

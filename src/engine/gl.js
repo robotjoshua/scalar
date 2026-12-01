@@ -394,12 +394,7 @@ class VCtx {
 }
 
 // ------------------------------------------------------------------ the renderer
-export function createGfx(cv, ui) {
-  const U = ui.getContext('2d');
-  let gl = null;
-  const force2d = /[?&]canvas2d\b/.test(location.search);
-  try { if (!force2d) gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (e) { gl = null; }
-  if (!gl) return canvasFallback(cv, ui, U);
+function webgl(gl, cv) {
 
   let W = 1, H = 1, PW = 1, PH = 1, dpr = 1, lost = false, R = null;
   const V = new VCtx(gl);
@@ -448,7 +443,10 @@ export function createGfx(cv, ui) {
     if (R.S > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, R.S, gl.DEPTH_COMPONENT24, PW, PH); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PW, PH);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rd);
     const w1 = Math.max(2, PW >> 2), h1 = Math.max(2, PH >> 2), w2 = Math.max(2, PW >> 4), h2 = Math.max(2, PH >> 4);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('multisample buffer incomplete');
     R.fbo = { ms, rc, rd, scene: tex(PW, PH), a1: tex(w1, h1), b1: tex(w1, h1), a2: tex(w2, h2), b2: tex(w2, h2) };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.scene.f);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('scene buffer incomplete');
   }
 
   V.onLines = (F, n, blend) => {
@@ -482,11 +480,21 @@ export function createGfx(cv, ui) {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  let frames = 0;
   return {
-    gl: true, V, U,
+    gl: true, V,
+    // draw a white square and a white line through the whole pipeline, read them back
+    selfTest() {
+      this.begin(); V.fillStyle = '#fff'; V.fillRect(2, 2, 8, 8);
+      V.strokeStyle = '#fff'; V.lineWidth = 4; V.beginPath(); V.moveTo(14, 6); V.lineTo(30, 6); V.stroke();
+      this.end({ glow: true });
+      const px = new Uint8Array(4), at = (x, y) => { gl.readPixels(x, PH - 1 - y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return px[0] + px[1] + px[2]; };
+      const fillOK = at(6, 6) > 600, lineOK = at(22, 6) > 600, bgOK = at(Math.min(PW - 1, 80), Math.min(PH - 1, 80)) < 200;
+      if (!fillOK || !lineOK || !bgOK) throw new Error(`self-test ${fillOK ? '' : 'fill '}${lineOK ? '' : 'line '}${bgOK ? '' : 'bg'}`.trim());
+    },
     resize(w, h, d) {
       W = w; H = h; dpr = d; PW = Math.max(1, Math.round(w * d)); PH = Math.max(1, Math.round(h * d));
-      cv.width = PW; cv.height = PH; ui.width = PW; ui.height = PH;
+      cv.width = PW; cv.height = PH;
       if (R && !lost) alloc();
     },
     begin() {
@@ -528,18 +536,52 @@ export function createGfx(cv, ui) {
       gl.uniform4f(c.u.u_t1, t1[0] / 255, t1[1] / 255, t1[2] / 255, t1[3]); gl.uniform4f(c.u.u_t2, t2[0] / 255, t2[1] / 255, t2[2] / 255, t2[3]);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.bindVertexArray(null);
+      if (frames < 5) { frames++; const err = gl.getError(); if (err) throw new Error('GL error 0x' + err.toString(16)); }
     },
   };
 }
 
+// ------------------------------------------------------------------ public: GPU first, canvas 2D if anything goes wrong
+export function createGfx(cv, ui) {
+  const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', resize, begin, end };
+  let impl = null, tainted = false, size = null;
+  const force2d = /[?&]canvas2d\b/.test(location.search);
+  function use2D(reason) {
+    if (tainted) {   // a canvas that once held WebGL can't give a 2D context: swap in a fresh one
+      const n = api.canvas.cloneNode(false); api.canvas.replaceWith(n); api.canvas = n; tainted = false;
+    }
+    impl = canvasFallback(api.canvas); api.gl = false; api.V = impl.V;
+    if (reason) { api.note = 'GPU off · ' + reason; console.warn(api.note); }
+    if (size) impl.resize(...size);
+  }
+  try {
+    if (!force2d) {
+      const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false });
+      if (gl) { tainted = true; impl = webgl(gl, cv); api.gl = true; api.V = impl.V; }
+    }
+  } catch (e) { impl = null; api.note = 'GPU off · ' + (e && e.message || e); }
+  if (!impl) use2D(force2d ? '' : (api.note ? api.note.slice(10) : 'no WebGL2'));
+  const guard = fn => (...a) => { try { return fn(...a); } catch (e) { if (!api.gl) throw e; use2D(String(e && e.message || e).slice(0, 80)); } };
+  let tested = false;
+  function resize(w, h, d) {
+    size = [w, h, d]; ui.width = Math.max(1, Math.round(w * d)); ui.height = Math.max(1, Math.round(h * d));
+    guard(() => { impl.resize(w, h, d); if (api.gl && !tested) { tested = true; impl.selfTest(); } })();
+  }
+  function begin() { guard(() => impl.begin())(); }
+  function end(o) { guard(() => impl.end(o))(); }
+  // the game calls this if a frame throws while drawing on the GPU
+  api.fail = e => { if (api.gl) { use2D(String(e && e.message || e).slice(0, 80)); return true; } return false; };
+  return api;
+}
+
 // ------------------------------------------------------------------ 2D fallback (old pipeline)
-function canvasFallback(cv, ui, U) {
+function canvasFallback(cv) {
   const V = cv.getContext('2d');
   const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d');
   let W = 1, H = 1;
   return {
-    gl: false, V, U,
-    resize(w, h, d) { W = w; H = h; cv.width = ui.width = Math.round(w * d); cv.height = ui.height = Math.round(h * d); },
+    gl: false, V,
+    resize(w, h, d) { W = w; H = h; cv.width = Math.round(w * d); cv.height = Math.round(h * d); },
     begin() { V.setTransform(1, 0, 0, 1, 0, 0); V.globalAlpha = 1; V.globalCompositeOperation = 'source-over'; V.setLineDash([]); },
     end(o = {}) {
       const ctx = V;

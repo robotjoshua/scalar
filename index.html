@@ -22,12 +22,18 @@
   html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;
     user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
   canvas{display:block;position:fixed;left:0;top:0;width:100vw;height:100vh;-webkit-touch-callout:none}
-  #ui{pointer-events:none}
+  #err{position:fixed;left:8px;right:8px;bottom:8px;color:#f86;font:12px ui-monospace,monospace;white-space:pre-wrap;z-index:9;pointer-events:none}
 </style>
 </head>
 <body>
 <canvas id="c"></canvas>
 <canvas id="ui"></canvas>
+<div id="err"></div>
+<script>
+  // if anything fails to start, say so on screen instead of showing black
+  window.addEventListener('error', function (e) { var d = document.getElementById('err'); if (d) d.textContent += (e.message || e) + (e.lineno ? ' @' + e.lineno + ':' + e.colno : '') + '\n'; });
+  window.addEventListener('unhandledrejection', function (e) { var d = document.getElementById('err'); if (d) d.textContent += 'promise: ' + (e.reason && e.reason.message || e.reason) + '\n'; });
+</script>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>
