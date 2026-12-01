@@ -5,10 +5,40 @@ export const Mus = (() => {
   const ROOTS = [45, 47, 43, 48, 50, 46, 52, 41, 39, 43, 38, 44, 49, 40], SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22], CH = [0, -4, 3, -2];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   function setPattern() { let s = tier * 7919 + 13; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280; pat = Array.from({ length: 16 }, () => r()); }
+  // iPhone audio rules:
+  //  - an AudioContext starts 'suspended' unless resume() runs inside a real tap. iOS only
+  //    counts pointerup / touchend / click as a tap, not pointerdown, which is where the game
+  //    first asks for sound. So every tap re-checks and resumes.
+  //  - after a call, Siri, an alarm or the app going to the background the context is
+  //    'interrupted' and stays silent until resumed from another tap.
+  //  - Web Audio follows the silent switch by default. 'playback' makes the game audible like
+  //    any other game (it also pauses other apps' music while SCALAR plays).
+  function unlock() {
+    init(); if (!ac) return;
+    if (ac.state !== 'running' && document.visibilityState === 'visible') ac.resume().catch(() => {});
+    if (!unlocked) {   // a one-sample silent buffer started inside the tap fully opens audio on older iOS
+      unlocked = true;
+      try { const b = ac.createBufferSource(); b.buffer = ac.createBuffer(1, 1, ac.sampleRate); b.connect(ac.destination); b.start(0); } catch (e) {}
+    }
+  }
+  let unlocked = false;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, unlock, true);
+  document.addEventListener('visibilitychange', () => {
+    if (!ac) return;
+    if (document.visibilityState === 'hidden') ac.suspend().catch(() => {});   // no drone from the background
+    else { ac.resume().catch(() => {}); nextT = 0; }                          // and pick the beat up cleanly
+  });
+  // stop one sound from stacking on itself: rapid fire would otherwise start dozens of
+  // oscillators a second, which crackles and clips on a phone
+  const lastHit = {};
+  function gate(name, gap) { if (!ac || ac.state !== 'running') return false; const t = ac.currentTime; if (t - (lastHit[name] || -9) < gap) return false; lastHit[name] = t; return true; }
+  const now = () => ac.currentTime + .01;   // a hair ahead, so envelopes never start in the past (clicks)
   function init() {
     if (ac) return;
     try {
-      ac = new (window.AudioContext || window.webkitAudioContext)();
+      ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      ac.onstatechange = () => { if (ac.state === 'running') nextT = 0; };
       master = ac.createGain(); master.gain.value = .55;
       musG = ac.createGain(); sfxG = ac.createGain(); musG.connect(master); sfxG.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
       const comp = ac.createDynamicsCompressor(); master.connect(comp); comp.connect(ac.destination);
@@ -49,27 +79,31 @@ export const Mus = (() => {
   }
   function sched() {
     if (!ac) return;
+    if (ac.state !== 'running') return;
     const spb = 60 / 104 / 4;
+    // After a stall (background tab, suspended context, a slow frame) the clock has run ahead.
+    // Catching up would fire every missed note at once as one loud burst: skip them instead.
+    if (nextT < ac.currentTime) nextT = ac.currentTime + .05;
     while (nextT < ac.currentTime + .12) { playStep(step, nextT); nextT += spb; step = (step + 1) % 64; }
     padF.frequency.setTargetAtTime(280 + inten * 2400 * (1 - danger * .6), ac.currentTime, .3);
     padG.gain.setTargetAtTime(.045, ac.currentTime, .5);
   }
   return {
-    init, get on() { return mOn; },
+    init, unlock, get on() { return mOn; },
     toggle() { this.setMusic(!mOn); },
     setMusic(v) { mOn = v; if (musG) musG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     setTier(i) { tier = i % ROOTS.length; key = 0; setPattern(); },
     set(i, d) { inten = i; danger = d; },
     flip() { key = 2; },
-    pickup(n) { if (!ac) return; pluck(mtof(ROOTS[tier] + key + 24 + SCALE[n % SCALE.length]), ac.currentTime, .3, .07); },
-    eat() { if (!ac) return; const t = ac.currentTime; pluck(mtof(ROOTS[tier] + key + 12), t, .5, .12, 'square'); pluck(mtof(ROOTS[tier] + key + 19), t + .06, .5, .08); noise(t, .2, .05, 1200); },
-    build() { if (!ac) return; const t = ac.currentTime, r = ROOTS[tier] + key + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); },
-    hit() { if (!ac) return; const t = ac.currentTime; pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); },
-    dash() { if (!ac) return; noise(ac.currentTime, .18, .06, 3000); },
-    shot() { if (!ac) return; const t = ac.currentTime; pluck(mtof(ROOTS[tier] + key + 36), t, .07, .025, 'square', false); },
+    pickup(n) { if (!gate('pickup', 0.04)) return; pluck(mtof(ROOTS[tier] + key + 24 + SCALE[n % SCALE.length]), now(), .3, .07); },
+    eat() { if (!gate('eat', 0.06)) return; const t = now(); pluck(mtof(ROOTS[tier] + key + 12), t, .5, .12, 'square'); pluck(mtof(ROOTS[tier] + key + 19), t + .06, .5, .08); noise(t, .2, .05, 1200); },
+    build() { if (!gate('build', 0.15)) return; const t = now(), r = ROOTS[tier] + key + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); },
+    hit() { if (!gate('hit', 0.12)) return; const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); },
+    dash() { if (!gate('dash', 0.08)) return; noise(now(), .18, .06, 3000); },
+    shot() { if (!gate('shot', 0.05)) return; const t = now(); pluck(mtof(ROOTS[tier] + key + 36), t, .07, .025, 'square', false); },
     weapon(i, strong) {
-      if (!ac) return; const t = ac.currentTime, r = ROOTS[tier] + key, g = strong ? 1.2 : 1;
+      if (!gate('weapon', 0.05)) return; const t = now(), r = ROOTS[tier] + key, g = strong ? 1.2 : 1;
       switch (i) {
         case 0: [0, 4, 7].forEach((n, j) => pluck(mtof(r + 36 + n), t + j * .012, .09, .02 * g, 'triangle', false)); break;     // color triplet
         case 1: pluck(1900, t, .07, .03 * g, 'sine', false, .45); break;                                                       // beta stream
@@ -87,10 +121,10 @@ export const Mus = (() => {
         case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
       }
     },
-    zap() { if (!ac) return; noise(ac.currentTime, .06, .04, 5000); },
-    power() { if (!ac) return; const t = ac.currentTime; [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(ROOTS[tier] + 24 + n), t + i * .05, .4, .06, 'square')); },
-    bump() { if (!ac) return; noise(ac.currentTime, .04, .02, 2500); },
-    rise() { if (!ac) return; const t = ac.currentTime; for (let i = 0; i < 8; i++) pluck(mtof(ROOTS[tier] + 12 + i * 2), t + i * .11, .5, .05); },
-    warp() { if (!ac) return; const t = ac.currentTime; for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },
+    zap() { if (!gate('zap', 0.04)) return; noise(now(), .06, .04, 5000); },
+    power() { if (!gate('power', 0.2)) return; const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(ROOTS[tier] + 24 + n), t + i * .05, .4, .06, 'square')); },
+    bump() { if (!gate('bump', 0.08)) return; noise(now(), .04, .02, 2500); },
+    rise() { if (!gate('rise', 0.5)) return; const t = now(); for (let i = 0; i < 8; i++) pluck(mtof(ROOTS[tier] + 12 + i * 2), t + i * .11, .5, .05); },
+    warp() { if (!gate('warp', 0.8)) return; const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },
   };
 })();

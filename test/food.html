@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR food</title>
+<style>html,body{margin:0;background:#000;overflow:hidden} canvas{position:absolute;left:0;top:0}</style></head>
+<body><canvas id="g"></canvas><canvas id="u"></canvas>
+<script type="module">
+// Every scale's food: large, then at the size it really has in play, next to the old octahedron mote.
+import { TIERS } from '../src/data.js';
+import { R, drawFood, drawMesh, FOOD_NAMES } from '../src/render/forms.js';
+import { MESH, mat } from '../src/geom/meshes.js';
+import { createGfx } from '../src/engine/gl.js';
+const W = 1400, H = 760, D = 1, COLS = 7, CW = W / COLS, CH = 360;
+const g = document.getElementById('g'), u = document.getElementById('u');
+const gfx = createGfx(g, u); gfx.resize(W, H, D);
+for (const c of [g, u]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const U = u.getContext('2d');
+window.draw = (T) => {
+  gfx.begin(); const V = gfx.V; R.ctx = V; R.LW = 1;
+  V.setTransform(D, 0, 0, D, 0, 0); V.globalCompositeOperation = 'lighter'; V.lineCap = 'round';
+  U.setTransform(D, 0, 0, D, 0, 0); U.clearRect(0, 0, W, H);
+  U.textAlign = 'center'; U.textBaseline = 'middle';
+  TIERS.forEach((ti, i) => {
+    const cx = CW * (i % COLS) + CW / 2, cy = 40 + CH * Math.floor(i / COLS);
+    drawFood(i, cx, cy + 120, 46, T, 1.3, ti.food, 1);
+    // in-play size: a little field of them
+    for (let k = 0; k < 4; k++) drawFood(i, cx - 54 + k * 36, cy + 252, 8.5, T, k * 2.1, ti.food, 1);
+    drawMesh(MESH.mote, cx - 54, cy + 300, 8.5, mat(T, T * .7, 0), ti.food, .55, 1, .35, false);
+    U.fillStyle = '#fff'; U.font = '800 11px Inter, Arial'; U.letterSpacing = '3px'; U.fillText(ti.name, cx, cy);
+    U.fillStyle = 'rgba(255,255,255,.55)'; U.font = '12px Inter, Arial'; U.letterSpacing = '0px'; U.fillText(FOOD_NAMES[i], cx, cy + 18);
+    U.fillStyle = 'rgba(255,255,255,.3)'; U.font = '10px Inter, Arial'; U.textAlign = 'left'; U.fillText('old', cx - 40, cy + 300); U.fillText('in play', cx + 64, cy + 252); U.textAlign = 'center';
+  });
+  gfx.end({ glow: true });
+  return true;
+};
+let t0 = performance.now();
+const loop = () => { if (!window.__frozen) draw((performance.now() - t0) / 1000); requestAnimationFrame(loop); };
+requestAnimationFrame(loop);
+window.__food = { R, drawFood, drawMesh, MESH, mat, V: gfx.V };
+window.ready = true;
+</script></body></html>

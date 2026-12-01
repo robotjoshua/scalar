@@ -260,3 +260,168 @@ export function drawPiece(type, x, y, r, t, seed, a = 1) {
   const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
   drawMesh(MESH[P.mesh], x, y, r * (P.k || 1), m, P.col, a, 1.15, .2);
 }
+
+// ------------------------------------------------------------------ food
+// One small "bud" per scale, drawn in the same language as the polyp's petals: a soft leaf
+// outline with a bright edge, a paler midrib or detail line, and a glowing tip. They breathe,
+// sway or beat on their own phase (seed) so a field of them never moves in lockstep.
+// Each painter adds to O (outline: filled + edged), D (detail lines) and dots (bright beads).
+
+// a leaf: base at (x,y), pointing along ang, length L, half-width W; bend curves it sideways
+function leaf(p, x, y, L, W, ang, bend = 0, seg = 6) {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  for (let side = 1; side >= -1; side -= 2) for (let j = 0; j <= seg; j++) {
+    const i = side > 0 ? j : seg - j, u = i / seg, v = side * W * Math.sin(PI * u) * (1 - .35 * u) + bend * u * u;
+    const px = x + c * u * L - s * v, py = y + s * u * L + c * v;
+    if (side > 0 && j === 0) p.moveTo(px, py); else p.lineTo(px, py);
+  }
+  p.closePath();
+}
+// a point on that leaf: u along it (0 base, 1 tip), w across it (-1..1)
+function onLeaf(x, y, L, W, ang, bend, u, w) {
+  const c = Math.cos(ang), s = Math.sin(ang), v = w * W * Math.sin(PI * u) * (1 - .35 * u) + bend * u * u;
+  return [x + c * u * L - s * v, y + s * u * L + c * v];
+}
+// the leaf's curved midline from u0 to u1
+function rib(p, x, y, L, ang, bend, u0 = 0, u1 = .92, seg = 4) {
+  for (let i = 0; i <= seg; i++) { const q = onLeaf(x, y, L, 0, ang, bend, u0 + (u1 - u0) * i / seg, 0); i ? p.lineTo(q[0], q[1]) : p.moveTo(q[0], q[1]); }
+}
+const circ = (p, x, y, rad) => { p.moveTo(x + rad, y); p.arc(x, y, rad, 0, TAU); };
+const dir = (a, d) => [Math.cos(a) * d, Math.sin(a) * d];
+
+const FOOD = [
+  // QUARK · gluon bud: three petals; the bright bead hops round them like colour charge
+  (O, D, dots, x, y, r, t, s) => {
+    const a0 = s * 2 + t * .7;
+    for (let k = 0; k < 3; k++) { const a = a0 + k * TAU / 3, b = r * .18 * Math.sin(t * 2.4 + k * 2.1); leaf(O, x, y, r * 1.15, r * .42, a, b); rib(D, x, y, r * 1.15, a, b, .15, .75, 3); }
+    const a = a0 + (Math.floor(t * 1.6 + s) % 3) * TAU / 3; dots.push(x + Math.cos(a) * r * .98, y + Math.sin(a) * r * .98, r * .15);
+  },
+  // NUCLEUS · neutrino seed: a round head trailing a double tail that ripples
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * .5, c = Math.cos(a), sn = Math.sin(a), hx = x + c * r * .5, hy = y + sn * r * .5;
+    circ(O, hx, hy, r * .4);
+    for (const sd of [-1, 1]) for (let i = 0; i <= 6; i++) {
+      const u = i / 6, back = r * (.2 - u * 1.5), v = sd * r * .28 * u + Math.sin(t * 5 + u * 5 + s) * r * .2 * u;
+      const px = x + c * back - sn * v, py = y + sn * back + c * v; i ? D.lineTo(px, py) : D.moveTo(px, py);
+    }
+    dots.push(hx, hy, r * .14);
+  },
+  // ATOM · photon pod: a lens with a light wave running through it
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * .35, L = r * 2.1, bx = x - Math.cos(a) * L / 2, by = y - Math.sin(a) * L / 2;
+    leaf(O, bx, by, L, r * .55, a, 0, 7);
+    const c = Math.cos(a), sn = Math.sin(a);
+    for (let i = 0; i <= 14; i++) { const u = i / 14, v = r * .32 * Math.sin(u * TAU * 2 - t * 7) * Math.sin(PI * u), px = bx + c * u * L - sn * v, py = by + sn * u * L + c * v; i ? D.lineTo(px, py) : D.moveTo(px, py); }
+    const tp = onLeaf(bx, by, L, 0, a, 0, 1, 0); dots.push(tp[0], tp[1], r * .11);
+  },
+  // PROTEIN · sprout: two seed leaves on a swaying stem
+  (O, D, dots, x, y, r, t, s) => {
+    const up = -PI / 2 + Math.sin(t * .9 + s) * .35, sb = r * .2 * Math.sin(t * 1.3 + s);
+    const bx = x - Math.cos(up) * r * .95, by = y - Math.sin(up) * r * .95;
+    rib(D, bx, by, r * 1.1, up, sb, 0, 1, 4);
+    const [tx, ty] = onLeaf(bx, by, r * 1.1, 0, up, sb, 1, 0), open = .75 + .3 * Math.sin(t * 1.8 + s);
+    for (const sd of [-1, 1]) { const a = up + sd * open; leaf(O, tx, ty, r * .95, r * .4, a, -sd * r * .12); rib(D, tx, ty, r * .95, a, -sd * r * .12, .1, .8, 3); }
+    dots.push(bx, by, r * .12);
+  },
+  // CELL · vesicle: a soft double-walled bubble carrying a bead of cargo
+  (O, D, dots, x, y, r, t, s) => {
+    const w = 1 + .1 * Math.sin(t * 2.2 + s), rx = r * .95 * w, ry = r * .95 / w, rot = s + t * .3, c = Math.cos(rot), sn = Math.sin(rot);
+    O.moveTo(x + c * rx, y + sn * rx); O.ellipse(x, y, rx, ry, rot, 0, TAU);
+    D.moveTo(x + c * rx * .72, y + sn * rx * .72); D.ellipse(x, y, rx * .72, ry * .72, rot, 0, TAU);
+    dots.push(x + Math.cos(t * 1.1 + s) * r * .3, y + Math.sin(t * 1.1 + s) * r * .3, r * .17);
+  },
+  // XENOBOT · cilia tuft: a bead with a fan of hairs beating in a travelling wave
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * .3; circ(O, x, y, r * .45);
+    for (let k = 0; k < 5; k++) {
+      const b = a + (k - 2) * .42; let px = x + Math.cos(b) * r * .45, py = y + Math.sin(b) * r * .45, ang = b; D.moveTo(px, py);
+      for (let i = 1; i <= 4; i++) { ang = b + Math.sin(t * 7 - k * .9 + s) * .45 * i / 4; px += Math.cos(ang) * r * .25; py += Math.sin(ang) * r * .25; D.lineTo(px, py); }
+    }
+    dots.push(x, y, r * .15);
+  },
+  // SWARM · blossom: five round petals that breathe open and shut
+  (O, D, dots, x, y, r, t, s) => {
+    const a0 = s + t * .25, open = .5 + .5 * Math.sin(t * 1.7 + s);
+    for (let k = 0; k < 5; k++) { const [dx, dy] = dir(a0 + k * TAU / 5, r * (.5 + .12 * open)); circ(O, x + dx, y + dy, r * (.34 + .06 * open)); }
+    for (let k = 0; k < 5; k++) { const [dx, dy] = dir(a0 + (k + .5) * TAU / 5, r * .55); D.moveTo(x, y); D.lineTo(x + dx, y + dy); }
+    dots.push(x, y, r * .18);
+  },
+  // ORGANISM · maple key: a seed with one veined wing, spinning down like a helicopter
+  // (not a plain leaf: the leaf is this level's recipe piece and must not look like food)
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * 2.2, L = r * 1.9, W = r * .5, b = r * .45;
+    const bx = x - Math.cos(a) * L * .4, by = y - Math.sin(a) * L * .4;
+    leaf(O, bx, by, L, W, a, b, 7); circ(O, bx, by, r * .3);
+    for (let k = 0; k < 4; k++) { const w = -.7 + k * .45; D.moveTo(bx, by); for (let i = 1; i <= 3; i++) { const q = onLeaf(bx, by, L, W, a, b, i * .28, w * i / 3); D.lineTo(q[0], q[1]); } }
+    dots.push(bx, by, r * .13);
+  },
+  // LATTICE · frost fern: a frond of leaflets ending in a curled tip (frost grows like this)
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + Math.sin(t * .6 + s) * .3, L = r * 2.2, b = r * .35, bx = x - Math.cos(a) * L * .5, by = y - Math.sin(a) * L * .5;
+    rib(D, bx, by, L, a, b, 0, .8, 5);
+    for (let i = 1; i <= 4; i++) {
+      const u = i * .16, [mx, my] = onLeaf(bx, by, L, 0, a, b, u, 0), ta = a + Math.atan2(2 * b * u, L), sway = .12 * Math.sin(t * 2 + i + s);
+      for (const sd of [-1, 1]) leaf(O, mx, my, r * (.66 - i * .1), r * .17, ta + sd * (1.05 + sway), 0, 3);
+    }
+    const [cx, cy] = onLeaf(bx, by, L, 0, a, b, .8, 0), ta = a + Math.atan2(2 * b * .8, L);   // fiddlehead curl
+    const ox = cx + Math.cos(ta + PI / 2) * r * .3, oy = cy + Math.sin(ta + PI / 2) * r * .3;
+    D.moveTo(cx, cy);
+    for (let i = 1; i <= 8; i++) { const u = i / 8, ang = ta - PI / 2 + u * 4.2, rad = r * .3 * (1 - u * .8); D.lineTo(ox + Math.cos(ang) * rad, oy + Math.sin(ang) * rad); }
+    dots.push(bx, by, r * .1);
+  },
+  // SERPENT · feather: a plume with an eye near the tip, for a feathered serpent
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * .2, L = r * 2.3, W = r * .5, b = r * .4 * Math.sin(t * .9 + s), bx = x - Math.cos(a) * L * .5, by = y - Math.sin(a) * L * .5;
+    leaf(O, bx, by, L, W, a, b, 7); rib(D, bx, by, L, a, b, -.15, .95, 5);
+    for (let i = 1; i <= 4; i++) { const u = i * .13, m = onLeaf(bx, by, L, W, a, b, u, 0); for (const w of [-.9, .9]) { const e = onLeaf(bx, by, L, W, a, b, u + .1, w); D.moveTo(m[0], m[1]); D.lineTo(e[0], e[1]); } }
+    const [ex, ey] = onLeaf(bx, by, L, W, a, b, .72, 0); circ(D, ex, ey, r * .2); dots.push(ex, ey, r * .1);
+  },
+  // VORTEX · dandelion seed: a parachute of filaments riding the wind
+  (O, D, dots, x, y, r, t, s) => {
+    const up = -PI / 2 + Math.sin(t * .7 + s) * .4, c = Math.cos(up), sn = Math.sin(up), fan = 1 + .12 * Math.sin(t * 2 + s);
+    const sx = x - c * r * .9, sy = y - sn * r * .9, tx = x + c * r * .3, ty = y + sn * r * .3;
+    leaf(O, sx - c * r * .45, sy - sn * r * .45, r * .55, r * .14, up, 0, 3);
+    D.moveTo(sx, sy); D.lineTo(tx, ty);
+    for (let k = 0; k < 9; k++) { const [dx, dy] = dir(up + (k - 4) * .3 * fan, r * .85); D.moveTo(tx, ty); D.lineTo(tx + dx, ty + dy); if (k % 2 === 0) dots.push(tx + dx, ty + dy, r * .07); }
+  },
+  // PLANET · droplet, with a glint
+  (O, D, dots, x, y, r, t, s) => {
+    const tilt = Math.sin(t * .9 + s) * .25, c = Math.cos(tilt), sn = Math.sin(tilt), P = (px, py) => [x + c * px - sn * py, y + sn * px + c * py];
+    for (let i = 0; i <= 16; i++) { const th = i / 16 * TAU, [px, py] = P(r * .8 * Math.sin(th) * Math.sin(th / 2), r * (.25 - 1.05 * Math.cos(th))); i ? O.lineTo(px, py) : O.moveTo(px, py); }
+    O.closePath();
+    for (let i = 0; i <= 4; i++) { const th = 3.7 + i * .2, [px, py] = P(r * .55 * Math.sin(th) * Math.sin(th / 2), r * (.35 - .7 * Math.cos(th))); i ? D.lineTo(px, py) : D.moveTo(px, py); }
+    const [gx, gy] = P(-r * .22, r * .45); dots.push(gx, gy, r * .1);
+  },
+  // STAR · flare petal: a flame-shaped petal with a hotter flame inside it, flickering
+  (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + t * .25, b = r * .3 * Math.sin(t * 6.5 + s) + r * .1 * Math.sin(t * 11 + s * 3), c = Math.cos(a), sn = Math.sin(a);
+    const bx = x - c * r * 1.0, by = y - sn * r * 1.0;
+    leaf(O, bx, by, r * 2.1, r * .6, a, b, 7); leaf(D, bx + c * r * .25, by + sn * r * .25, r * 1.25, r * .28, a, b * .6, 5);
+    dots.push(bx + c * r * .3, by + sn * r * .3, r * .14);
+  },
+  // GALAXY · spiral bud: a two-armed fiddlehead turning around a bright core
+  (O, D, dots, x, y, r, t, s) => {
+    const a0 = s * 2 - t * .8;
+    circ(O, x, y, r * .26);
+    for (let arm = 0; arm < 2; arm++) {
+      for (let i = 0; i <= 10; i++) { const u = i / 10, [dx, dy] = dir(a0 + arm * PI + u * 3.2, r * (.26 + .9 * u)); i ? D.lineTo(x + dx, y + dy) : D.moveTo(x + dx, y + dy); }
+      const [dx, dy] = dir(a0 + arm * PI + 2.2, r * .9); dots.push(x + dx, y + dy, r * .08);
+    }
+  },
+];
+export const FOOD_NAMES = ['gluon bud', 'neutrino seed', 'photon pod', 'sprout', 'vesicle', 'cilia tuft', 'blossom', 'maple key', 'frost fern', 'feather', 'dandelion seed', 'droplet', 'flare petal', 'spiral bud'];
+const fdots = [];
+// ti: which scale's food. The outline takes the food colour, details a paler tint of it.
+// Below a few pixels on screen the detail lines are skipped: they would only blur.
+export function drawFood(ti, x, y, r, t, seed, col, a = 1) {
+  if (a <= .01) return;
+  const ctx = R.ctx, LW = R.LW, px = r / LW, O = newPath(), D = newPath();
+  fdots.length = 0;
+  FOOD[ti % FOOD.length](O, D, fdots, x, y, r, t, seed);
+  const pale = mix(col, [255, 255, 255], .5);
+  ctx.fillStyle = rgba(col, .13 * a); ctx.fill(O);   // no glow stroke: there can be ~90 of these, and the bloom pass glows them anyway
+  ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(O);
+  if (px > 3.5) { ctx.strokeStyle = rgba(pale, .6 * a); ctx.lineWidth = .9 * LW; ctx.stroke(D); }
+  ctx.fillStyle = rgba(pale, a);
+  for (let i = 0; i < fdots.length; i += 3) if (fdots[i + 2] / LW > .6) { ctx.beginPath(); ctx.arc(fdots[i], fdots[i + 1], fdots[i + 2], 0, TAU); ctx.fill(); }
+}

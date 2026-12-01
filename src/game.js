@@ -2,9 +2,10 @@
 import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix } from './util.js';
 import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS } from './data.js';
 import { MESH, mat } from './geom/meshes.js';
-import { R, drawMesh, drawForm, drawPiece } from './render/forms.js';
+import { R, drawMesh, drawForm, drawPiece, drawFood } from './render/forms.js';
 import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
+import { createPad, BTN } from './input/pad.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -125,6 +126,8 @@ function burst(x, y, col, n, sp, life = .6) { for (let i = 0; i < n; i++) { cons
 const ptr = { x: 0, y: 0, on: false }, keys = {};
 ms = { id: null, cx: LX, cy: JY, dx: 0, dy: 0 }; as = { id: null, cx: RX, cy: JY, dx: 0, dy: 0 };
 let wantDash = false, dbgB = -1, mouseFire = false;
+const pad = createPad();
+let padToast = 0, padWas = false, navDir = 0, navT = 0;
 const pauseHit = (x, y) => x > W - 56 && y > 26 && y < 66;
 function setStick(st, e) { let dx = e.clientX - st.cx, dy = e.clientY - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = e.clientX - st.cx; dy = e.clientY - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
 function grab(st, hx, e) {
@@ -135,6 +138,7 @@ function grab(st, hx, e) {
   try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
 }
 uiCv.addEventListener('pointerdown', e => {
+  pad.touched();
   if (state !== 'play') { uiTap(e.clientX, e.clientY); return; }
   if (pauseHit(e.clientX, e.clientY)) { pause(); return; }
   if (Math.hypot(e.clientX - DX, e.clientY - DY) < DR * 1.5) { wantDash = true; return; }
@@ -168,6 +172,36 @@ addEventListener('keydown', e => {
   if (k === 'k' && e.shiftKey && state === 'play' && boss) for (const p of boss.pts) hitWeak(p, 999, p.x || 0, p.y || 0);
   if (k === 'b' && e.shiftKey && state === 'play') { const ks = Object.keys(BOOSTS); dbgB = (dbgB + 1) % ks.length; collectBoost({ type: ks[dbgB], x: P.x + 40, y: P.y }); }
 });
+// controller: read once per frame, before update(). Sticks and triggers are read in update();
+// button presses (dash, pause, menus) are handled here as one-shot edges.
+function padInput(dt) {
+  pad.poll();
+  if (pad.connected && !padWas) padToast = 2.5;
+  padWas = pad.connected; padToast = Math.max(0, padToast - dt);
+  if (!pad.connected) return;
+  const hit = b => pad.pressed(b);
+  if (pad.down.some((d, i) => d && !pad.prev[i])) Mus.unlock();
+  if (state === 'play') {
+    if (hit(BTN.START) || hit(BTN.BACK)) { pause(); return; }
+    if (hit(BTN.A) || hit(BTN.X) || hit(BTN.LB) || hit(BTN.LT)) wantDash = true;
+    return;
+  }
+  // menus: D-pad or left stick moves the highlight (holding repeats), A picks, B goes back
+  if (hit(BTN.A)) { menuKey('enter'); return; }
+  if (hit(BTN.B) || (hit(BTN.START) && state === 'paused')) { menuKey('escape'); return; }
+  if (hit(BTN.START)) { menuKey('enter'); return; }
+  const dir = Math.abs(pad.my) > .5 ? Math.sign(pad.my) : Math.abs(pad.mx) > .5 ? Math.sign(pad.mx) : 0;
+  if (dir !== navDir) { navDir = dir; navT = .38; if (dir) menuKey(dir > 0 ? 'arrowdown' : 'arrowup'); }
+  else if (dir && (navT -= dt) <= 0) { navT = .12; menuKey(dir > 0 ? 'arrowdown' : 'arrowup'); }
+}
+// rumble follows the SCREEN SHAKE setting
+function buzz(strong, weak, ms) { if (SET.shake && pad.active) pad.rumble(strong, weak, ms); }
+function padGlyph(x, y, label) {
+  ctx.save(); ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7, 0, TAU); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `800 8px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, y + .5);
+  ctx.restore();
+}
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if ((k === 'f' || k === 'j') && fireId === null) firing = false; });
 
 // ------------------------------------------------------------------ update
@@ -202,8 +236,9 @@ function update(rdt) {
   target = null;
   let aim = null;
   if (as.id !== null && Math.hypot(as.dx, as.dy) > JR * .22) { const want = Math.atan2(as.dy, as.dx); P.aim = P.aim === undefined ? want : P.aim + angDiff(want, P.aim) * (1 - Math.exp(-dt * 18)); aim = P.aim; }
+  else if (pad.am > .2) { const want = Math.atan2(pad.ay, pad.ax); P.aim = P.aim === undefined ? want : P.aim + angDiff(want, P.aim) * (1 - Math.exp(-dt * 18)); aim = P.aim; }
   else if (mouseFire) aim = Math.atan2((ptr.y - H / 2) / VS + cam.y - P.y, (ptr.x - W / 2) / VS + cam.x - P.x);
-  else if (keys.f || keys.j) aim = P.h;
+  else if (keys.f || keys.j || pad.trigger) aim = P.h;
   if (blasterT > 0) {
     let bd = 1e9;
     for (const e of enemies) { const d = Math.hypot(e.x - P.x, e.y - P.y) - e.r; const w = d - (e.chase ? 250 : 0); if (d < 650 * (P.r / R0) ** .5 && w < bd) { bd = w; target = e; } }
@@ -245,6 +280,7 @@ function update(rdt) {
   const kx = (keys.arrowright || keys.d ? 1 : 0) - (keys.arrowleft || keys.a ? 1 : 0);
   const ky = (keys.arrowdown || keys.s ? 1 : 0) - (keys.arrowup || keys.w ? 1 : 0);
   if (kx || ky) { const m = Math.hypot(kx, ky); ix = kx / m; iy = ky / m; }
+  else if (pad.mm) { ix = pad.mx; iy = pad.my; }
   else if (ms.id !== null) { const jm = Math.hypot(ms.dx, ms.dy) / JR; if (jm > .04) { const t = Math.min(1, (jm - .04) / .7), m = (t * (2 - t)) / jm; ix = ms.dx / JR * m; iy = ms.dy / JR * m; } }
   { const si = 1 - Math.exp(-dt * 14); P.ix = lerp(P.ix || 0, ix, si); P.iy = lerp(P.iy || 0, iy, si); ix = P.ix; iy = P.iy; }
   // --- dash
@@ -347,7 +383,7 @@ function update(rdt) {
     const mlt = bumpCombo();
     score += Math.round(150 * (tier + 1) * loop * mlt); grow(1.5);
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
-    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4;
+    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
     held = []; recipe = TIERS[tier].recipe(loop);
   }
   held.forEach(h => { h.a += dt * 1.6; });
@@ -435,7 +471,7 @@ function shatter(e) {
 function blast(x, y, rad, dmgFrac, col) {
   if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(px - x, py - y) < rad + wpR()) hitWeak(p, p.max * .45 * dmgFrac * 2, px, py); }
   rings.push({ x, y, r: 10, t: 0, dur: .7, col, blast: rad }); rings.push({ x, y, r: rad * .2, t: 0, dur: 1, col: COL.wht });
-  burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat();
+  burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat(); buzz(.25, .5, 90);
   for (const e of enemies) {
     if (e.dead) continue;
     const d = Math.hypot(e.x - x, e.y - y);
@@ -514,7 +550,7 @@ const zoneOn = z => !z.pulse || ((T + z.ph) % 5) < 3;
 function segDist(px, py, h) { const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L2 = dx * dx + dy * dy, t = clamp(((px - h.x1) * dx + (py - h.y1) * dy) / L2, 0, 1); const qx = h.x1 + dx * t, qy = h.y1 + dy * t; return [Math.hypot(px - qx, py - qy), qx, qy]; }
 function hazardHit(fx, fy, frac) {
   if (P.inv > 0) return;
-  P.inv = 1; shake = .7; hurt = .7; Mus.hit();
+  P.inv = 1; shake = .7; hurt = .7; Mus.hit(); buzz(.6, .4, 160);
   const a = Math.atan2(P.y - fy, P.x - fx); P.vx += Math.cos(a) * 420; P.vy += Math.sin(a) * 420;
   burst(P.x, P.y, COL.danger, 16, 240, .5);
   if (P.mass > 1.2) grow(-Math.max(.3, P.mass * frac * (.7 ** mu('skin'))));
@@ -657,7 +693,7 @@ function oldFire(a, strong) {
   P.vx -= Math.cos(a) * (strong ? 6 : 10); P.vy -= Math.sin(a) * (strong ? 6 : 10);
 }
 function hit(e) {
-  P.inv = 1.5; shake = 1; hurt = 1; freeze = .08; Mus.hit();
+  P.inv = 1.5; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
   const a = Math.atan2(P.y - e.y, P.x - e.x);
   P.vx += Math.cos(a) * 560; P.vy += Math.sin(a) * 560;
   burst(P.x, P.y, COL.danger, 26, 300, .6);
@@ -810,7 +846,7 @@ function drawWorld(ti, playerA = 1) {
     for (const g of ghosts) {
       if (g.k === 'e') drawForm(enemyForm(g.ti), g.x, g.y, g.r, T, g.h, g.seed, ga);
       else if (g.k === 'p') drawPiece(g.type, g.x, g.y, g.r, T, g.seed, ga * .7);
-      else drawMesh(MESH.mote, g.x, g.y, g.r, mat(T + g.seed, T * .7, 0), TIERS[g.ti].food, ga, 1, .35, false);
+      else drawFood(g.ti, g.x, g.y, g.r, T, g.seed, TIERS[g.ti].food, ga);
     }
   }
   for (const h of hazards) {
@@ -837,7 +873,9 @@ function drawWorld(ti, playerA = 1) {
       if (h.kind === 'slow') { ctx.strokeStyle = rgba(c, .35 * A); ctx.lineWidth = R.LW; ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = i * 1.7 + T * .3, rr = h.r * (.3 + (i % 3) * .2); ctx.moveTo(h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr); ctx.lineTo(h.x + Math.cos(a + .4) * rr * 1.1, h.y + Math.sin(a + .4) * rr * 1.1); } ctx.stroke(); }
     }
   }
-  for (const f of foods) drawMesh(MESH.mote, f.x, f.y, f.r, mat(T + f.seed, T * .7 + f.seed, 0), TI.food, A * f.born, 1, .35, false);
+  // only what is on screen (most of the arena isn't): the camera sees W/VS by H/VS around cam
+  const vx = W / 2 / VS + 30, vy = H / 2 / VS + 30;
+  for (const f of foods) if (Math.abs(f.x - cam.x) < vx && Math.abs(f.y - cam.y) < vy) drawFood(ti, f.x, f.y, f.r, T, f.seed, TI.food, A * f.born);
   for (const b of boosts) {
     const B = BOOSTS[b.type], fade = Math.min(1, b.t * 2, (B.life - b.t) / 2), pr = 18 + 3 * Math.sin(T * 6);
     const blink = B.life - b.t < 3 ? (Math.sin(T * 14) > 0 ? 1 : .35) : 1;
@@ -980,6 +1018,14 @@ function overlay() {
     ctx.fillStyle = 'rgba(255,120,100,.85)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let y = 10; const per = Math.max(20, Math.floor((W - 20) / 6.2));
     for (const L of lines) for (let i = 0; i < L.length; i += per) { ctx.fillText(L.slice(i, i + per), 10, y); y += 13; }
+    if (dbg && pad.connected) ctx.fillText('pad: ' + pad.name.slice(0, per - 5), 10, y);
+  }
+  if (padToast > 0) {
+    ctx.globalAlpha = Math.min(1, padToast * 2); ctx.fillStyle = '#fff'; ctx.font = `800 11px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+    ctx.fillText('CONTROLLER CONNECTED', W / 2, 68);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    ctx.globalAlpha = 1;
   }
 }
 
@@ -1073,8 +1119,10 @@ function drawStickUI(st, hx, col, icon) {
 function drawControls() {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   const c = TIERS[tier].col;
-  drawStickUI(ms, mH(), [255, 255, 255], 'move');
-  drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
+  if (!pad.active) {
+    drawStickUI(ms, mH(), [255, 255, 255], 'move');
+    drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
+  } else padGlyph(DX + DR + 16, DY, 'A');
   if (P && inv.length) {
     const B = BOOSTS[inv[0]], pul = 1 + .12 * Math.sin(T * 6) + usePulse * .4;
     const g = ctx.createRadialGradient(DX, DY, 0, DX, DY, DR * 1.4);
@@ -1254,7 +1302,7 @@ function renderMenus(overGame = false) {
     btn('BACK', cx, y0 + Math.ceil(NT / cols) * (ch + 6) + 16, () => go('title'), { w: 220 });
   } else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
-    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'use a stored boost · empty = dash'],
+    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'use a stored boost · empty = dash'], ['CONTROLLER', 'sticks move & aim · RT fire · A boost · Start pause'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
     let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
     const step = LAND ? 31 : 40;
@@ -1275,6 +1323,7 @@ const perf = { u: 0, r: 0, n: 0 };
 function frame(now) {
   requestAnimationFrame(frame);   // first, so one bad frame can never stop the game
   const dt = clamp((now - last) / 1000, 0, 1 / 30); last = now;
+  try { padInput(dt); } catch (e) { console.error(e); }   // a controller glitch must never stop the game
   const t0 = performance.now(); update(dt); const t1 = performance.now();
   try { render(); } catch (e) { if (!gfx.fail(e)) console.error(e); }
   const t2 = performance.now();

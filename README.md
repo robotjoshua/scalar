@@ -24,6 +24,8 @@ It launches full-screen from its icon and plays offline after the first load.
 
 Keyboard: WASD move · mouse aims & fires · Space boost/dash · Esc pause.
 
+Controller (Xbox, PlayStation, Switch Pro, MFi; works on iPhone too): left stick or D-pad move · right stick aim & fire · RT/RB fire ahead · A/X/LB/LT boost or dash · Start pause · menus with D-pad, A, B. Press any button once so the browser sees it.
+
 ## Project layout (v2)
 | | |
 |---|---|

@@ -493,8 +493,13 @@ function webgl(gl, cv) {
       const fillOK = at(6, 6) > 600, lineOK = at(22, 6) > 600, bgOK = at(Math.min(PW - 1, 80), Math.min(PH - 1, 80)) < 200;
       if (!fillOK || !lineOK || !bgOK) throw new Error(`self-test ${fillOK ? '' : 'fill '}${lineOK ? '' : 'line '}${bgOK ? '' : 'bg'}`.trim());
     },
+    // iOS fires resize (window + visualViewport) in bursts. Rebuilding ~70 MB of GPU buffers
+    // for an unchanged size piles up memory in Safari's GPU process until iOS kills it.
     resize(w, h, d) {
-      W = w; H = h; dpr = d; PW = Math.max(1, Math.round(w * d)); PH = Math.max(1, Math.round(h * d));
+      const pw = Math.max(1, Math.round(w * d)), ph = Math.max(1, Math.round(h * d));
+      W = w; H = h; dpr = d;
+      if (pw === PW && ph === PH && R && R.fbo) return;
+      PW = pw; PH = ph;
       cv.width = PW; cv.height = PH;
       if (R && !lost) alloc();
     },
@@ -547,9 +552,11 @@ const GL_OPTS = { antialias: false, alpha: false, depth: false, stencil: false, 
 
 export function createGfx(cv, ui) {
   const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', diag: '', resize, begin, end };
-  let impl = null, size = null, tested = false, tries = 0;
+  let impl = null, size = null, tested = false, tries = 0, why = '', losses = 0, gpu = '';
   const force2d = /[?&]canvas2d\b/.test(location.search);
-  const msg = e => String(e && e.message || e).slice(0, 80);
+  const msg = e => String(e && e.message || e).slice(0, 80) + (why ? ' · ' + why : '');
+  // ?debug line: what the GPU is, what Safari said when it refused, how often it dropped us
+  const diag = () => { api.diag = [gpu, why && 'browser: ' + why, losses && 'lost x' + losses, tries && 'retries ' + tries].filter(Boolean).join(' · '); };
   // the visible canvas can be swapped at any time: input lives on the overlay
   function show(c) { if (api.canvas !== c) { api.canvas.replaceWith(c); api.canvas = c; } }
   function use2D(reason) {
@@ -560,15 +567,17 @@ export function createGfx(cv, ui) {
   }
   // build the GPU renderer on a canvas; it only goes on screen once it has passed the self-test
   function tryGL(c) {
+    // Safari explains a refusal only through this event (e.g. "WebGL is blocked for this site")
+    if (!c.__why) { c.__why = true; c.addEventListener('webglcontextcreationerror', e => { why = String(e.statusMessage || 'creation error').slice(0, 90); diag(); }); }
     const gl = c.getContext('webgl2', GL_OPTS);
     if (!gl) throw new Error('no WebGL2');
     waitRestore(c);
-    try { const d = gl.getExtension('WEBGL_debug_renderer_info'); api.diag = (d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) + ' · samples ' + gl.getParameter(gl.MAX_SAMPLES); } catch (e) {}
+    try { const d = gl.getExtension('WEBGL_debug_renderer_info'); gpu = (d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) + ' · samples ' + gl.getParameter(gl.MAX_SAMPLES); diag(); } catch (e) {}
     if (gl.isContextLost()) throw new Error('context lost at start');
     const g = webgl(gl, c); c.__built = true;
     if (size) { g.resize(...size); g.selfTest(); tested = true; }
     // phones drop the GPU context (backgrounding, memory): keep playing on canvas, come back when it returns
-    g.onLost = () => { if (impl === g) use2D('context lost'); };
+    g.onLost = () => { losses++; diag(); if (impl === g) { use2D('context lost'); setTimeout(() => { if (!api.gl) retry(true); }, 4000); } };
     g.onRestored = () => { if (api.gl || force2d) return; try { g.resize(...size); g.selfTest(); impl = g; api.gl = true; api.V = g.V; show(c); api.note = ''; } catch (e) { api.note = 'GPU off · ' + msg(e); } };
     impl = g; api.gl = true; api.V = g.V; show(c); api.note = '';
     return true;
@@ -578,12 +587,27 @@ export function createGfx(cv, ui) {
     c.addEventListener('webglcontextlost', e => e.preventDefault());
     c.addEventListener('webglcontextrestored', () => { if (!api.gl && !force2d && !c.__built) { try { tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e); } } });
   }
-  // a context that arrives lost sometimes comes back on a fresh canvas: retry a few times
-  function retry() {
-    if (api.gl || force2d || tries >= 3) return;
-    tries++;
-    setTimeout(() => { if (api.gl) return; try { const c = document.createElement('canvas'); c.id = 'c'; tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e) + ` (try ${tries + 1})`; retry(); } }, 1200 * tries);
+  // A context that arrives lost (Safari's GPU process restarting, or the app launched while
+  // iOS was still bringing it up) often works a moment later on a fresh canvas. Retry on a
+  // short timer, then again on each tap and whenever the app comes back to the foreground.
+  // Capped, because every failed attempt holds a context slot until it is garbage collected.
+  const MAX_TRIES = 8;
+  function attempt() {
+    if (api.gl || force2d || tries >= MAX_TRIES) return;
+    tries++; diag();
+    try { const c = document.createElement('canvas'); c.id = 'c'; tryGL(c); }
+    catch (e) { api.note = 'GPU off · ' + msg(e) + ` (try ${tries + 1})`; }
   }
+  let timer = 0;
+  function retry(now) {
+    if (api.gl || force2d || timer) return;
+    timer = setTimeout(() => { timer = 0; attempt(); if (!api.gl && tries < 3) retry(); }, now ? 0 : 1200 * (tries + 1));
+  }
+  let lastPoke = 0;
+  const poke = () => { const t = performance.now(); if (!api.gl && t - lastPoke > 1500) { lastPoke = t; attempt(); } };
+  addEventListener('pointerup', poke, true);
+  addEventListener('pageshow', poke);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(poke, 300); });
   if (force2d) use2D('');
   else {
     try { tryGL(cv); }
