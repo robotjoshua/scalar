@@ -49,7 +49,15 @@ let inv = [], usePulse = 0;
 let boss = null, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let fx = [], ghosts = [], ghostT = 0, morph = null, shots = [], fireCD = 0, armed = false, firing = false, fireId = null, target = null;
+// stakes: a run has 3 lives; LEVELS starts a practice run (no lives lost, no best, no saved run)
+const LIVES = 3;
+let lives = LIVES, practice = false, runT = 0, runBest0 = 0, scaleT0 = 0, lifeFlash = 0, overT = 0, clearT = 0, clearCard = null, runCard = null;
 try { best = +localStorage.getItem('scalar_best3') || 0; } catch (e) {}
+function saveBest() {
+  if (practice || score <= best) return false;
+  best = score; try { localStorage.setItem('scalar_best3', String(best)); } catch (e) {}
+  return true;
+}
 
 const GOAL = () => 50 + (loop - 1) * 6;
 const rOf = m => R0 * Math.sqrt(m);
@@ -102,16 +110,20 @@ function topUp(initial = false) {
 }
 function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380); pieces.push({ type, x, y, vx: rnd(-14, 14), vy: rnd(-14, 14), r: 20, seed: rnd(0, 9), born: initial ? 1 : 0 }); }
 
-function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}) {
+function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   muts = Object.assign({}, mm);
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
+  practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
+  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = best;
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
-function saveRun() { try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts })); } catch (e) {} }
+// practice runs never touch the saved run, so Continue keeps the real one
+function saveRun() { if (practice) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT) })); } catch (e) {} }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}); else start(0); }
+// old saves have no lives: they load with a full set
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0 }); else start(0); }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -169,6 +181,7 @@ addEventListener('keydown', e => {
   if (k === 'f' || k === 'j') firing = true;
   if (k === 'n' && e.shiftKey && state === 'play' && !trans) grow(GOAL() - P.mass + .01);
   if (k === 'g' && e.shiftKey && state === 'play' && !trans) grow(3);
+  if (k === 'l' && e.shiftKey && state === 'play' && !overT) loseLife();
   if (k === 'k' && e.shiftKey && state === 'play' && boss) for (const p of boss.pts) hitWeak(p, 999, p.x || 0, p.y || 0);
   if (k === 'b' && e.shiftKey && state === 'play') { const ks = Object.keys(BOOSTS); dbgB = (dbgB + 1) % ks.length; collectBoost({ type: ks[dbgB], x: P.x + 40, y: P.y }); }
 });
@@ -208,9 +221,11 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 function update(rdt) {
   T += rdt;
   shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2);
-  if (state === 'play' || state === 'paused' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
+  if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
   if (state !== 'play') return;
+  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt);
+  if (overT > 0 && (overT -= rdt) <= 0) { gameOver(); return; }   // the last life: a beat of slow motion, then the run card
   if (freeze > 0) { freeze -= rdt; return; }
   if (slow > 0) slow -= rdt;
   const dt = rdt * (slow > 0 ? .35 : 1);
@@ -282,6 +297,7 @@ function update(rdt) {
   if (kx || ky) { const m = Math.hypot(kx, ky); ix = kx / m; iy = ky / m; }
   else if (pad.mm) { ix = pad.mx; iy = pad.my; }
   else if (ms.id !== null) { const jm = Math.hypot(ms.dx, ms.dy) / JR; if (jm > .04) { const t = Math.min(1, (jm - .04) / .7), m = (t * (2 - t)) / jm; ix = ms.dx / JR * m; iy = ms.dy / JR * m; } }
+  if (overT > 0) ix = iy = 0;
   { const si = 1 - Math.exp(-dt * 14); P.ix = lerp(P.ix || 0, ix, si); P.iy = lerp(P.iy || 0, iy, si); ix = P.ix; iy = P.iy; }
   // --- dash
   P.dash = Math.max(0, P.dash - dt);
@@ -451,7 +467,8 @@ function update(rdt) {
 
   if (!boss && !bossDead && P.mass >= GOAL()) spawnBoss();
   if (boss) updateBoss(dt);
-  if (bossDead > 0 && (bossDead -= dt) <= 0) offerMutations();
+  if (bossDead > 0 && (bossDead -= dt) <= 0) levelClear();
+  if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt);
 }
 
@@ -506,6 +523,9 @@ function offerMutations() {
   for (let i = keys.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [keys[i], keys[j]] = [keys[j], keys[i]]; }
   mutChoices = keys.slice(0, 3); state = 'mutate'; inGameMenu = true; focus = 0; js_release();
 }
+// a short card with what this scale earned, before EVOLVE
+const CLEAR_T = 1.6;
+function levelClear() { clearT = CLEAR_T; clearCard = { tier, loop, gain: score - levelScore, time: runT - scaleT0 }; }
 function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; levelUp(); }
 const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort'));
 
@@ -622,7 +642,7 @@ function updateBoss(dt) {
 }
 function levelUp() {
   score += 1000 * loop;
-  if (score > best) { best = score; try { localStorage.setItem('scalar_best3', String(best)); } catch (e) {} }
+  saveBest(); scaleT0 = runT;
   const s = R0 / P.r, oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y;
   ghosts = [];
   for (const e of enemies) ghosts.push({ k: 'e', ti: oldTier, x: (e.x - ox) * s, y: (e.y - oy) * s, r: e.r * s, h: e.h, seed: e.seed });
@@ -701,13 +721,35 @@ function hit(e) {
   for (const h of held) pieces.push({ type: h.type, x: P.x + Math.cos(h.a) * 50, y: P.y + Math.sin(h.a) * 50, vx: Math.cos(h.a) * 180, vy: Math.sin(h.a) * 180, r: 20, seed: rnd(0, 9), born: 1 });
   held = []; combo = 0;
   if (TIERS[tier].ordered) recipe = TIERS[tier].recipe(loop);
-  if (P.mass <= 1.15) {
-    score = Math.max(0, score - 300 * loop);
-    setupTier(true); P.inv = 2.5;
-  } else {
+  if (P.mass <= 1.15) loseLife();
+  else {
     grow(-Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))));
     for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
+}
+// eaten at minimum size: a life is gone and the scale starts over (with the score it started with)
+function loseLife() {
+  if (practice) { score = Math.max(0, score - 300 * loop); setupTier(true); P.inv = 2.5; return; }
+  lives = Math.max(0, lives - 1); lifeFlash = 1.4;
+  if (lives <= 0) {
+    overT = 1.3; slow = 1.3; P.inv = 99; shake = 1.4; freeze = .14; held = [];
+    burst(P.x, P.y, TIERS[tier].col, 70, 520, 1.2); burst(P.x, P.y, COL.wht, 30, 380, .9);
+    for (let i = 0; i < 3; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .4), t: -i * .14, dur: 1.4, col: i % 2 ? TIERS[tier].col : COL.wht, blast: 260 + i * 80 });
+    buzz(1, 1, 400);
+    return;
+  }
+  score = levelScore;
+  setupTier(true); P.inv = 2.5; banner = 'l:' + lives; bannerT = 2.4;
+  rings.push({ x: 0, y: 0, r: R0, t: 0, dur: 1.2, col: COL.wht });
+  saveRun();
+}
+function gameOver() {
+  overT = 0;
+  saveBest();
+  const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
+  try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
+  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now() };
+  state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
@@ -973,13 +1015,18 @@ function render() {
   const bg = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
   bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (state === 'over' && runCard) {
+    runCardWorld();
+    gfx.end({ glow: SET.glow, vig: true });
+    overlay(); renderMenus(); return;
+  }
   const menuOnly = state !== 'play' && state !== 'paused' && (state === 'title' || !P || !inGameMenu);
   if (menuOnly) {
     menuWorld();
     gfx.end({ glow: SET.glow });
     overlay(); renderMenus(); return;
   }
-  const scale = 1, alpha = 1, pA = 1;
+  const scale = 1, alpha = 1, pA = overT > 0 ? 0 : 1;
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1), fitVS = Math.min(W, H - (LAND ? 56 : 0)) / (2 * (ARENA + 80));
   const targetVS = lerp(followVS, Math.min(followVS, fitVS), ease(clamp(bossCam, 0, 1)));
   VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);
@@ -1072,8 +1119,20 @@ function renderHUD() {
   // music glyph
   ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(W - m - 9, 34, 3, 11); ctx.fillRect(W - m - 3, 34, 3, 11);
   if (combo > 1 && comboT > 0) { ctx.fillStyle = rgba(TI.col, Math.min(1, comboT)); ctx.font = `800 13px ${SANS}`; ctx.fillText(`×${comboMult().toFixed(2)}`, W - m - 22, 36); }
-  // active boosts: tiny timer arcs under the level name
-  let bx = m + 6;
+  // lives: small copies of your current form under the level name (lost ones go dim); practice says so instead
+  ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  if (practice) caption('PRACTICE', m, 38, .45, 9, 'left');
+  else {
+    ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+    for (let i = 0; i < LIVES; i++) {
+      const x = m + 7 + i * 19, y = 38, alive = i < lives, fl = i === lives && lifeFlash > 0 ? lifeFlash / 1.4 : 0;
+      drawForm(FORMS[tier], x, y, alive ? 6.5 : 5, T, -PI / 2, i, alive ? .95 : .16 + .7 * fl * (Math.sin(T * 24) > 0 ? 1 : .3));
+      if (fl) { ctx.strokeStyle = rgba(COL.wht, fl * .8); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7 + (1 - fl) * 14, 0, TAU); ctx.stroke(); }
+    }
+  }
+  ctx.restore();
+  // active boosts: tiny timer arcs after the lives
+  let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
   for (const [type, t, max] of [['magnet', magnet, 8], ['blaster', blasterT, 8]]) {
     if (t <= 0) continue;
     const c = BOOSTS[type].col;
@@ -1082,7 +1141,9 @@ function renderHUD() {
     bx += 20;
   }
   if (bannerT > 0 && banner) {
-    const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), bcol = isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col, btxt = isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), nL = +banner.slice(2);
+    const bcol = isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
+    const btxt = isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center'; ctx.fillStyle = rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
@@ -1100,7 +1161,48 @@ function renderHUD() {
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
   ctx.restore();
+  if (clearCard) renderClearCard();
   drawControls();
+}
+// ---- text helpers for the cards: tabular figures (each digit gets the same advance), letter-spaced captions
+const fmtN = n => String(Math.max(0, Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const fmtT = s => { s = Math.max(0, Math.floor(s)); const h = s / 3600 | 0, m = (s / 60 | 0) % 60, ss = String(s % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`; };
+function numText(s, x, y, align = 'center') {
+  const dw = ctx.measureText('0').width, ws = [...s].map(c => c >= '0' && c <= '9' ? dw : ctx.measureText(c).width), w = ws.reduce((a, b) => a + b, 0);
+  let cx = align === 'center' ? x - w / 2 : align === 'right' ? x - w : x;
+  const ta = ctx.textAlign; ctx.textAlign = 'center';
+  [...s].forEach((c, i) => { ctx.fillText(c, cx + ws[i] / 2, y); cx += ws[i]; });
+  ctx.textAlign = ta; return w;
+}
+function caption(text, x, y, a = .5, size = 10, align = 'center') {
+  ctx.font = `700 ${size}px ${SANS}`; ctx.textAlign = align; ctx.fillStyle = rgba(COL.wht, a);
+  const sp = Math.round(size * .32);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
+  ctx.fillText(text, x + (align === 'center' ? sp / 2 : 0), y);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+}
+// inverted label: black text on a white block
+function tag(text, x, y, size = 9) {
+  ctx.font = `800 ${size}px ${SANS}`; const sp = Math.round(size * .35);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
+  const w = ctx.measureText(text).width + 14, h = size + 9;
+  ctx.fillStyle = '#fff'; ctx.fillRect(x - w / 2, y - h / 2, w, h);
+  ctx.fillStyle = '#000'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x + sp / 2, y + .5);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+}
+// level-end card: what this scale earned, shown for ~1.5 s before EVOLVE
+function renderClearCard() {
+  const c = clearCard, u = 1 - clearT / CLEAR_T, a = clamp(Math.min(u / .12, clearT / .22), 0, 1), TI = TIERS[c.tier];
+  const cy = H * (LAND ? .44 : .4), bh = LAND ? 112 : 132, k = ease(clamp(u / .25, 0, 1));
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, cy - bh / 2, W, bh);
+  ctx.fillStyle = rgba(COL.wht, .3); ctx.fillRect(W / 2 - W * .5 * k, cy - bh / 2, W * k, 1); ctx.fillRect(W / 2 - W * .5 * k, cy + bh / 2 - 1, W * k, 1);
+  ctx.textBaseline = 'middle';
+  caption(`${TI.name}  CLEAR`, W / 2, cy - bh / 2 + 22, .75, 11);
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${LAND ? 38 : 46}px ${SANS}`;
+  numText('+' + fmtN(c.gain * Math.min(1, u / .5)), W / 2, cy + 2);
+  caption(`SCALE TIME ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, cy + bh / 2 - 20, .5, 9);
+  ctx.restore();
 }
 function drawStickUI(st, hx, col, icon) {
   const on = st.id !== null, cx = on ? st.cx : hx, cy = on ? st.cy : JY;
@@ -1171,13 +1273,15 @@ let ui = [], focus = 0, inGameMenu = false, menuFrom = 'title';
 function pause() { if (state !== 'play') return; state = 'paused'; inGameMenu = true; focus = 0; js_release(); }
 function js_release() { ms.id = as.id = null; ms.dx = ms.dy = as.dx = as.dy = 0; mouseFire = false; }
 function go(st) { state = st; focus = 0; }
-function uiTap(x, y) { for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
+// the run card ignores input for a moment, so a thumb still tapping from play doesn't skip it
+const cardLock = () => state === 'over' && runCard && performance.now() - runCard.wall < 800;
+function uiTap(x, y) { if (cardLock()) return; for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
 function menuKey(k) {
-  const n = ui.length; if (!n) return;
+  const n = ui.length; if (!n || cardLock()) return;
   if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
   else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
   else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); }
-  else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto') go(menuFrom); }
+  else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto') go(menuFrom); else if (state === 'over') go('title'); }
 }
 function btn(label, cx, y, act, opts = {}) {
   const i = ui.length, sel = focus === i, size = (opts.size || 18) * (opts.size ? 1 : UIS);
@@ -1223,6 +1327,75 @@ function menuWorld() {
   if (k > 0) drawForm(FORMS[nx], W / 2, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, .55 * k);
   ctx.restore();
 }
+// ---- run card (game over): the 14 forms with the reached ones lit, then score, time, best.
+// Phones in portrait get two rows of 7 so the forms stay legible; anything wider gets one row of 14.
+function cardLayout() {
+  const across = LAND || W >= 640, per = across ? NT : 7, rows = Math.ceil(NT / per);
+  const span = Math.min(W - 40, across ? 880 : 400), cell = span / per, fr = Math.min(cell * .3, 20), rowH = cell * 1.15;
+  const titleY = LAND ? H * .11 : H * .13, fy0 = LAND ? H * .31 : H * .25;
+  const forms = Array.from({ length: NT }, (_, i) => ({ x: W / 2 - span / 2 + cell * (i % per + .5), y: fy0 + ((i / per) | 0) * rowH, r: fr }));
+  const gridB = fy0 + (rows - 1) * rowH + fr;
+  return { across, per, rows, span, cell, forms, titleY, reachY: gridB + (LAND ? 20 : 30),
+    statsY: LAND ? H * .56 : H * .44, btnY: LAND ? H * .76 : H * .67 };
+}
+const reached = i => runCard.loop > 1 || i <= runCard.tier;
+function runCardWorld() {
+  const L = cardLayout(), rc = runCard, age = T - rc.t0, TI = TIERS[rc.tier];
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.LW = 1; A = 1;
+  for (let i = 0; i < 120; i++) {   // slow dust in the last scale's tint
+    const z = (i % 7) / 7, x = ((i * 137.5 + T * (3 + z * 9)) % (W + 40)) - 20, y = (i * 89.3) % H;
+    ctx.fillStyle = rgba(mix(TI.col, COL.wht, .35), .06 + z * .22); ctx.fillRect(x, y, 1 + z * 1.6, 1 + z * 1.6);
+  }
+  // the track through each row; the part you travelled is brighter
+  for (let r = 0; r < L.rows; r++) {
+    const a = L.forms[r * L.per], b = L.forms[Math.min(NT, (r + 1) * L.per) - 1];
+    ctx.strokeStyle = rgba(COL.wht, .1); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    let last = -1; for (let i = r * L.per; i < Math.min(NT, (r + 1) * L.per); i++) if (reached(i)) last = i;
+    if (last >= r * L.per) { const e = L.forms[last], k = clamp((age - .2) / (.06 * NT), 0, 1); ctx.strokeStyle = rgba(COL.wht, .4); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(lerp(a.x, e.x, k), e.y); ctx.stroke(); }
+  }
+  L.forms.forEach((f, i) => {
+    const on = reached(i) ? clamp((age - .25 - i * .06) / .3, 0, 1) : 0;
+    if (on > 0) {
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.4);
+      g.addColorStop(0, rgba(TIERS[i].col, .22 * on)); g.addColorStop(1, rgba(TIERS[i].col, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(f.x, f.y, f.r * 2.4, 0, TAU); ctx.fill();
+    }
+    drawForm(FORMS[i], f.x, f.y, f.r * (on > 0 ? 1 : .8), T * .6, -PI / 2, i, on > 0 ? lerp(.1, 1, on) : .1);
+  });
+  // where the run ended
+  const e = L.forms[rc.tier], k = clamp((age - .25 - rc.tier * .06 - .3) / .4, 0, 1);
+  if (k > 0) { ctx.strokeStyle = rgba(COL.wht, (.55 + .25 * Math.sin(T * 3)) * k); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * (1.5 + .3 * (1 - k)), 0, TAU); ctx.stroke(); }
+  ctx.restore();
+}
+function renderRunCard() {
+  const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = W / 2, age = T - rc.t0;
+  title('RUN OVER', L.titleY, Math.min(46, W * .1) * UIS, TI.col);
+  ctx.textBaseline = 'middle';
+  caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
+  const count = Math.min(1, age / .9), sc = rc.score * ease(count);
+  if (L.across && LAND) {
+    // landscape: TIME | SCORE | BEST in one row
+    const dx = Math.min(220, W * .26), y = L.statsY;
+    caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption('BEST', cx + dx, y - 22, .45, 9);
+    ctx.fillStyle = '#fff'; ctx.font = `800 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
+    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `700 22px ${SANS}`;
+    numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
+    if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 36);
+  } else {
+    const y = L.statsY;
+    caption('SCORE', cx, y - 34, .45, 10);
+    ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
+    if (rc.newBest && count >= 1) tag('NEW BEST', cx, y + 46, 10);
+    const dx = Math.min(100, W * .24), y2 = y + 86;
+    caption('TIME', cx - dx, y2, .45, 9); caption('BEST', cx + dx, y2, .45, 9);
+    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `700 24px ${SANS}`;
+    numText(fmtT(rc.time), cx - dx, y2 + 26); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y2 + 26);
+  }
+  const mo = { w: 190, size: 13, gap: 4, col: COL.wht };
+  if (LAND) { btn('NEW RUN', cx - 104, L.btnY, () => start(0), mo); btn('MENU', cx + 104, L.btnY, () => go('title'), mo); }
+  else { const y = btn('NEW RUN', cx, L.btnY, () => start(0), mo); btn('MENU', cx, y, () => go('title'), mo); }
+  caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9);
+}
 // overlay part of the backdrop: dim the game behind a pause menu, or the small scale readout
 function menuBackdrop(overGame) {
   if (overGame) { ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(0, 0, W, H); return; }
@@ -1234,6 +1407,7 @@ function menuBackdrop(overGame) {
 }
 function renderMenus(overGame = false) {
   ui = [];
+  if (state === 'over') { renderRunCard(); if (focus >= ui.length) focus = 0; return; }
   menuBackdrop(overGame && state !== 'title');
   const cx = W / 2, big = LAND ? Math.min(90, H * .2) : Math.min(110, W * .165);
   if (state === 'title') {
@@ -1241,9 +1415,9 @@ function renderMenus(overGame = false) {
     title('SCALAR', LAND ? H * .27 : H * .36, big);
     let y = LAND ? H * .27 + big * .85 : Math.max(H * .36 + big * 1.35, H * .58);
     const mo = { w: 170, size: 12, gap: 2 };
-    const run = loadRun();
-    if (run && (run.tier > 0 || run.loop > 1 || run.score > 0)) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
-    y = btn(run && (run.tier > 0 || run.loop > 1 || run.score > 0) ? 'NEW GAME' : 'PLAY', cx, y, () => start(0), mo);
+    const run = loadRun(), canCont = run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
+    if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
+    y = btn(canCont ? 'NEW GAME' : 'PLAY', cx, y, () => start(0), mo);
     y = btn('LEVELS', cx, y, () => go('levels'), mo);
     y = btn('SETTINGS', cx, y, () => go('settings'), mo);
     y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
@@ -1272,7 +1446,7 @@ function renderMenus(overGame = false) {
     y = btn('RESUME', cx, y, () => { state = 'play'; }, { w: 240 });
     y = btn('RESTART LEVEL', cx, y, () => restartLevel(), { w: 240 });
     y = btn('SETTINGS', cx, y, () => go('settings'), { w: 240 });
-    y = btn('QUIT TO TITLE', cx, y, () => { inGameMenu = false; go('title'); }, { w: 240 });
+    y = btn('QUIT TO TITLE', cx, y, () => { saveBest(); saveRun(); inGameMenu = false; go('title'); }, { w: 240 });
   } else if (state === 'settings') {
     const sT = LAND ? H * .12 : H * .22;
     title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
@@ -1286,6 +1460,7 @@ function renderMenus(overGame = false) {
     y = btn('BACK', cx, y + (LAND ? 4 : 14), () => go(menuFrom), { w: 300 });
   } else if (state === 'levels') {
     title('LEVELS', LAND ? H * .1 : H * .14, Math.min(40, W * .085) * UIS);
+    ctx.textBaseline = 'middle'; caption('PRACTICE  ·  NO LIVES  ·  NO BEST', W / 2, LAND ? H * .1 + 20 : H * .14 + 26, .4, 9);
     const cols = W < 560 ? 2 : LAND ? 4 : 3, cw = Math.min(220, (W - 40) / cols), ch = LAND ? 40 : 44, x0 = W / 2 - cols * cw / 2;
     let y0 = LAND ? H * .1 + 30 : H * .14 + 40;
     for (let i = 0; i < NT; i++) {
@@ -1298,7 +1473,7 @@ function renderMenus(overGame = false) {
       ctx.fillText(open ? TIERS[i].name : '— — —', x + 16, y + ch / 2 - 6);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
       ctx.fillStyle = open ? 'rgba(255,255,255,.4)' : 'rgba(255,255,255,.15)'; ctx.font = `10px ${MONO}`; ctx.fillText(TIERS[i].scale, x + 16, y + ch / 2 + 9);
-      ui.push({ x: x + 4, y, w: cw - 8, h: ch, act: open ? () => start(i) : () => {} });
+      ui.push({ x: x + 4, y, w: cw - 8, h: ch, act: open ? () => start(i, 1, 0, [], {}, { practice: true }) : () => {} });
     }
     btn('BACK', cx, y0 + Math.ceil(NT / cols) * (ch + 6) + 16, () => go('title'), { w: 220 });
   } else if (state === 'howto') {
@@ -1331,5 +1506,8 @@ function frame(now) {
   perf.u += t1 - t0; perf.r += t2 - t1; perf.n++;
 }
 requestAnimationFrame(frame);
+// leaving the app mid-run (home screen, app switcher) still keeps the best score
+addEventListener('pagehide', () => { if (state === 'play' || state === 'paused') saveBest(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'play' || state === 'paused')) saveBest(); });
 // read-only hooks for automated tests
-window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
