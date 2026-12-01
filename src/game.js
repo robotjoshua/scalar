@@ -7,6 +7,7 @@ import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
+import { speciesFor, drawSpecies } from './render/species.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -39,6 +40,9 @@ addEventListener('resize', resize); if (window.visualViewport) visualViewport.ad
 
 // ------------------------------------------------------------------ state
 let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, unlocked = 0;
+// mutation generator: from loop 2 on, each scale grows new species (seeded by the run, so Continue brings the same ones back)
+let species = [], runSeed = 1, seenSp = new Set(), spCard = null;
+const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8;
 const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
@@ -73,6 +77,7 @@ function setupTier(fade = false) {
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
+  species = loop > 1 ? speciesFor(runSeed, tier, loop, SPECIES_PER_SCALE) : [];
   const C = CURVE[tier], ne = C.ne + (loop - 1);
   for (let i = 0; i < ne; i++) spawnEnemy(lerp(C.lo, C.hi, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
   for (let i = 0; i < C.prey; i++) spawnPrey(i * PI + rnd(-.6, .6));
@@ -106,7 +111,7 @@ function farPoint(min) {
 }
 function spawnEnemy(mass, at) {
   const [x, y] = at || farPoint(520);
-  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0 });
+  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < MUTANT_SHARE ? species[Math.random() * species.length | 0] : null });
 }
 // a small edible enemy close by, so the first kill comes early
 function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
@@ -125,7 +130,7 @@ function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380);
 
 // run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
-  muts = Object.assign({}, mm); noSave = !!run.playtest;
+  muts = Object.assign({}, mm); noSave = !!run.playtest; runSeed = run.seed || (1 + Math.random() * 2e9 | 0); seenSp = new Set(); spCard = null;
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
@@ -134,10 +139,10 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   saveRun();
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
-function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT) })); } catch (e) {} }
+function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {} }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0 }); else start(0); }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed }); else start(0); }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -354,6 +359,11 @@ function update(rdt) {
 
   // --- boosts (introduced periodically)
   powerT -= dt; bannerT = Math.max(0, bannerT - dt);
+  if (spCard) { spCard.t -= dt; if (spCard.t <= 0) spCard = null; }
+  else if (species.length && !boss && bannerT <= 0) {   // the first time a new species swims into view, name it
+    const vx = W / 2 / VS, vy = H / 2 / VS;
+    for (const e of enemies) if (e.sp && !seenSp.has(e.sp.name) && Math.abs(e.x - cam.x) < vx && Math.abs(e.y - cam.y) < vy) { seenSp.add(e.sp.name); spCard = { name: e.sp.name, col: e.sp.col, t: 2.6 }; break; }
+  }
   if (powerT <= 0 && boosts.length < 2) {
     const pool = boostPool(), fresh = pool.filter(k => !introduced.has(k));
     const type = fresh.length && Math.random() < .7 ? fresh[0] : pool[Math.random() * pool.length | 0];
@@ -745,7 +755,7 @@ function levelUp() {
   saveBest(); scaleT0 = runT;
   const s = R0 / P.r, oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y;
   ghosts = [];
-  for (const e of enemies) ghosts.push({ k: 'e', ti: oldTier, x: (e.x - ox) * s, y: (e.y - oy) * s, r: e.r * s, h: e.h, seed: e.seed });
+  for (const e of enemies) ghosts.push({ k: 'e', ti: oldTier, x: (e.x - ox) * s, y: (e.y - oy) * s, r: e.r * s, h: e.h, seed: e.seed, sp: e.sp });
   for (const p of pieces) ghosts.push({ k: 'p', type: p.type, x: (p.x - ox) * s, y: (p.y - oy) * s, r: p.r * s, seed: p.seed });
   for (const f of foods) ghosts.push({ k: 'f', ti: oldTier, x: (f.x - ox) * s, y: (f.y - oy) * s, r: f.r * s, seed: f.seed });
   ghostT = 1.6; morph = { from: oldTier, t: 1, h: P.h };
@@ -989,7 +999,7 @@ function drawWorld(ti, playerA = 1) {
   if (ghostT > 0) {
     const ga = A * ease(ghostT / 1.6);
     for (const g of ghosts) {
-      if (g.k === 'e') drawForm(enemyForm(g.ti), g.x, g.y, g.r, T, g.h, g.seed, ga);
+      if (g.k === 'e') (g.sp ? drawSpecies(g.sp, g.x, g.y, g.r, T, g.h, g.seed, ga) : drawForm(enemyForm(g.ti), g.x, g.y, g.r, T, g.h, g.seed, ga));
       else if (g.k === 'p') drawPiece(g.type, g.x, g.y, g.r, T, g.seed, ga * .7);
       else drawFood(g.ti, g.x, g.y, g.r, T, g.seed, TIERS[g.ti].food, ga);
     }
@@ -1047,7 +1057,7 @@ function drawWorld(ti, playerA = 1) {
       g.addColorStop(0, rgba(COL.danger, .08 * A)); g.addColorStop(1, rgba(COL.danger, 0));
       ctx.fillStyle = g; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * 6, 0, TAU); ctx.fill();
     }
-    drawForm(enemyForm(ti), e.x, e.y, e.r, T, e.h, e.seed, A * (edible ? .55 : 1) * e.born, e.hitT > 0 ? COL.wht : e.chase ? COL.danger : null, e.hitT > 0 ? .8 : tk);
+    (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(ti), e.x, e.y, e.r, T, e.h, e.seed, A * (edible ? .55 : 1) * e.born, e.hitT > 0 ? COL.wht : e.chase ? COL.danger : null, e.hitT > 0 ? .8 : tk);
     if (e === target) { const q = e.r * 1.45, L = q * .3; ctx.strokeStyle = rgba(COL.wht, .55 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(e.x + sx * q, e.y + sy * q - sy * L); ctx.lineTo(e.x + sx * q, e.y + sy * q); ctx.lineTo(e.x + sx * q - sx * L, e.y + sy * q); } ctx.stroke(); }
     const rr = e.r * 1.25;
     if (e.chase) {
@@ -1228,6 +1238,17 @@ function renderHUD() {
     ctx.textAlign = 'center'; ctx.fillStyle = goalLine ? '#fff' : rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
     ctx.fillText(goalLine ? 'EAT · FIGHT · GROW · HUNT' : btxt, W / 2, 44);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    ctx.globalAlpha = 1; ctx.textAlign = 'right';
+  }
+  if (spCard && !boss) {   // a new species has appeared
+    ctx.globalAlpha = clamp(Math.min(spCard.t * 2, (2.6 - spCard.t) * 4), 0, 1); ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `700 9px ${SANS}`;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+    ctx.fillText('NEW SPECIES', W / 2, 64);
+    ctx.fillStyle = rgba(spCard.col, 1); ctx.font = `800 12px ${SANS}`;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+    ctx.fillText(spCard.name, W / 2, 80);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1600,4 +1621,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
 // read-only hooks for automated tests
-window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };

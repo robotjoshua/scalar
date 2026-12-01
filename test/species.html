@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR species</title>
+<style>html,body{margin:0;background:#000;overflow:hidden} canvas{position:absolute;left:0;top:0}</style></head>
+<body><canvas id="g"></canvas><canvas id="u"></canvas>
+<script type="module">
+// The mutation generator: four generated species for every scale, at a large size and at play
+// size, with their names. ?run=n picks the run seed, ?loop=n the loop (same seed, same creatures).
+import { TIERS } from '../src/data.js';
+import { R } from '../src/render/forms.js';
+import { speciesFor, drawSpecies } from '../src/render/species.js';
+import { createGfx } from '../src/engine/gl.js';
+const q = new URLSearchParams(location.search), RUN = +(q.get('run') || 1), LOOP = +(q.get('loop') || 2), PER = 4;
+const W = 1600, H = 1400, D = 1, COLS = 8, CW = W / COLS, CH = H / Math.ceil(TIERS.length * PER / COLS);
+const g = document.getElementById('g'), u = document.getElementById('u');
+const gfx = createGfx(g, u); gfx.resize(W, H, D);
+for (const c of [g, u]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const U = u.getContext('2d');
+const SP = TIERS.flatMap((ti, i) => speciesFor(RUN, i, LOOP, PER).map(g => ({ ti: i, g })));
+window.__species = SP.map(s => s.g);
+window.draw = (T) => {
+  gfx.begin(); const V = gfx.V; R.ctx = V; R.LW = 1;
+  V.setTransform(D, 0, 0, D, 0, 0); V.globalCompositeOperation = 'lighter'; V.lineCap = 'round';
+  U.setTransform(D, 0, 0, D, 0, 0); U.clearRect(0, 0, W, H); U.textAlign = 'center'; U.textBaseline = 'middle';
+  const one = q.get('one');
+  if (one !== null) { const s = SP[+one]; drawSpecies(s.g, W / 2, H / 2, 420, T, -PI / 2 + Math.sin(T * .3) * .6 + (+q.get('h') || 0), 1); gfx.end({ glow: true }); return true; }
+  SP.forEach((s, n) => {
+    const cx = CW * (n % COLS) + CW / 2, cy = CH * Math.floor(n / COLS) + CH * .44;
+    drawSpecies(s.g, cx - 14, cy, CH * .27, T, -PI / 2 + Math.sin(T * .3 + n) * .6, n);
+    drawSpecies(s.g, cx + CW * .36, cy + CH * .3, 13, T, T * .8 + n, n + 3);
+    U.fillStyle = 'rgba(255,255,255,.85)'; U.font = '800 10px Inter, Arial'; U.letterSpacing = '1.5px'; U.fillText(s.g.name, cx, cy + CH * .44);
+    U.fillStyle = 'rgba(255,255,255,.4)'; U.font = '9px Inter, Arial'; U.letterSpacing = '0px';
+    U.fillText(`${TIERS[s.ti].name} · ${s.g.plan} · ${s.g.limb}`, cx, cy - CH * .4);
+  });
+  gfx.end({ glow: true });
+  return true;
+};
+const PI = Math.PI;
+let t0 = performance.now();
+const loop = () => { if (!window.__frozen) draw((performance.now() - t0) / 1000); requestAnimationFrame(loop); };
+requestAnimationFrame(loop);
+window.ready = true;
+</script></body></html>

@@ -7,7 +7,7 @@ import { MESH, mat } from '../geom/meshes.js';
 
 // shared draw state: the active context and the line-width compensation for the camera zoom
 export const R = { ctx: null, LW: 1 };
-const newPath = () => (R.ctx.newPath ? R.ctx.newPath() : new Path2D());
+export const newPath = () => (R.ctx.newPath ? R.ctx.newPath() : new Path2D());
 // (u, v, z) around a centre -> screen, through rotation m with a little perspective (z toward the viewer)
 function projector(m, x, y, r) {
   return (u, v, z) => { const Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z / r, -2, 2) * .16); return [x + (m[0] * u + m[1] * v + m[2] * z) * q, y + (m[3] * u + m[4] * v + m[5] * z) * q, Z / r]; };
@@ -368,7 +368,7 @@ export const CUSTOM = {
     for (let i = 0; i < 3; i++) { const a0 = t * .4 + i * 2.1; R.ctx.beginPath(); R.ctx.arc(x + Math.cos(a0) * r * .72, y + Math.sin(a0) * r * .72, r * (.25 + .08 * Math.sin(t * 3 + i)), a0 + .6, a0 + PI - .6); R.ctx.stroke(); }
   },
 };
-const mul3 = (A, B) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => { const r = i / 3 | 0, c = i % 3; return A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]; });
+export const mul3 = (A, B) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => { const r = i / 3 | 0, c = i % 3; return A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]; });
 export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   for (const L of layers) {
     const rr = r * (L.k || 1);
