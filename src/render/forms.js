@@ -1,13 +1,17 @@
 // Drawing the forms: depth-banded wireframes with a soft volume fill, plus the hand-animated
 // creatures (strings, amoeba, polyp, serpent, star corona). Works on either drawing surface:
 // the GPU context (VCtx) or a plain 2D canvas, whichever R.ctx points at.
-import { TAU, PI, clamp, lerp, angDiff, rgba, mix } from '../util.js';
+import { TAU, PI, clamp, lerp, ease, angDiff, rgba, mix } from '../util.js';
 import { COL, PIECE } from '../data.js';
 import { MESH, mat } from '../geom/meshes.js';
 
 // shared draw state: the active context and the line-width compensation for the camera zoom
 export const R = { ctx: null, LW: 1 };
 const newPath = () => (R.ctx.newPath ? R.ctx.newPath() : new Path2D());
+// (u, v, z) around a centre -> screen, through rotation m with a little perspective (z toward the viewer)
+function projector(m, x, y, r) {
+  return (u, v, z) => { const Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z / r, -2, 2) * .16); return [x + (m[0] * u + m[1] * v + m[2] * z) * q, y + (m[3] * u + m[4] * v + m[5] * z) * q, Z / r]; };
+}
 
 const TMP = new Float32Array(3 * 8192);
 export function drawMesh(mesh, x, y, r, m, col, a = 1, w = 1.2, fill = .16, glow = true) {
@@ -75,45 +79,84 @@ export const CUSTOM = {
       for (const [ph, ext] of pods) { const d = angDiff(th, ph); v += .42 * ext * Math.exp(-d * d / .07); }
       return v;
     };
-    const path = (k, lag, oy) => { const p = newPath(); for (let i = 0; i <= 72; i++) { const th = i / 72 * TAU, rr = r * k * rad(th, lag); const px = x + Math.cos(th) * rr, py = y + oy + Math.sin(th) * rr * .86; i ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); return p; };
-    const outer = path(1, 0, 0), small = r / R.LW < 46;
+    // a soft dome that rocks slowly: the membrane is the rim, inner layers sit higher, so they slide against it
+    const m = mat(.62 + .3 * Math.sin(t * .37 + 1), .45 * Math.sin(t * .29), 0), dome = k => r * .6 * Math.sqrt(Math.max(0, 1 - k * k));
+    const pj = (u, v, z) => { const Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z / r, -2, 2) * .16); return [x + (m[0] * u + m[1] * v + m[2] * z) * q, y + (m[3] * u + m[4] * v + m[5] * z) * q]; };
+    const path = (k, lag) => { const p = newPath(), z = dome(k); for (let i = 0; i <= 72; i++) { const th = i / 72 * TAU, rr = r * k * rad(th, lag), [px, py] = pj(Math.cos(th) * rr, Math.sin(th) * rr, z); i ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); return p; };
+    const outer = path(1, 0), small = r / R.LW < 46;
     const g = R.ctx.createRadialGradient(x - r * .3, y - r * .35, r * .1, x, y, r * 1.3);
     g.addColorStop(0, rgba(gold, .18 * a)); g.addColorStop(.55, rgba(vio, .12 * a)); g.addColorStop(1, rgba(vio, .02 * a));
     R.ctx.fillStyle = g; R.ctx.fill(outer);
     R.ctx.strokeStyle = rgba(vio, .18 * a); R.ctx.lineWidth = 7 * R.LW; R.ctx.stroke(outer);
     R.ctx.strokeStyle = rgba(vio, .95 * a); R.ctx.lineWidth = 2 * R.LW; R.ctx.stroke(outer);
     // inner contours (ectoplasm -> endoplasm), lagging behind the membrane
-    R.ctx.strokeStyle = rgba(mix(vio, gold, .4), .55 * a); R.ctx.lineWidth = 1.2 * R.LW; R.ctx.stroke(path(.86, .35, r * .02));
-    R.ctx.strokeStyle = rgba(gold, .45 * a); R.ctx.lineWidth = 1.1 * R.LW; R.ctx.stroke(path(.66, .7, r * .04));
-    if (!small) R.ctx.strokeStyle = rgba(gold, .3 * a), R.ctx.lineWidth = R.LW, R.ctx.stroke(path(.45, 1.1, r * .06));
+    R.ctx.strokeStyle = rgba(mix(vio, gold, .4), .55 * a); R.ctx.lineWidth = 1.2 * R.LW; R.ctx.stroke(path(.86, .35));
+    R.ctx.strokeStyle = rgba(gold, .45 * a); R.ctx.lineWidth = 1.1 * R.LW; R.ctx.stroke(path(.66, .7));
+    if (!small) R.ctx.strokeStyle = rgba(gold, .3 * a), R.ctx.lineWidth = R.LW, R.ctx.stroke(path(.45, 1.1));
     // granules streaming in the cytoplasm
     R.ctx.fillStyle = rgba([255, 235, 200], .7 * a);
-    for (let i = 0; i < (small ? 10 : 34); i++) { const th = i * 2.399 + t * (.12 + (i % 3) * .05), q = .15 + ((i * .37) % .6); const rr = r * q * rad(th, .5); R.ctx.beginPath(); R.ctx.arc(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .86, r * (.018 + (i % 4) * .006), 0, TAU); R.ctx.fill(); }
+    for (let i = 0; i < (small ? 10 : 34); i++) { const th = i * 2.399 + t * (.12 + (i % 3) * .05), q = .15 + ((i * .37) % .6); const rr = r * q * rad(th, .5), [gx, gy] = pj(Math.cos(th) * rr, Math.sin(th) * rr, dome(q) * .9); R.ctx.beginPath(); R.ctx.arc(gx, gy, r * (.018 + (i % 4) * .006), 0, TAU); R.ctx.fill(); }
     // nucleus
-    const nx = x + Math.cos(t * .2) * r * .12, ny = y + Math.sin(t * .17) * r * .1;
+    const [nx, ny] = pj(Math.cos(t * .2) * r * .12, Math.sin(t * .17) * r * .1, r * .5);
     R.ctx.strokeStyle = rgba(gold, .9 * a); R.ctx.lineWidth = 1.6 * R.LW; R.ctx.beginPath(); R.ctx.ellipse(nx, ny, r * .22, r * .18, t * .1, 0, TAU); R.ctx.stroke();
     R.ctx.fillStyle = rgba(gold, .25 * a); R.ctx.fill();
+    // silica: glass spicules orbiting the cell on tipped orbits; the ones behind it are dimmer
+    for (let k = 0; k < 7; k++) {
+      const inc = .35 + k * .37, node = k * 2.3, sp = .55 + (k % 3) * .18, rad = r * (1.25 + .1 * (k % 3)), u0 = t * sp + k * 1.9;
+      const ox = Math.cos(u0) * rad, oy = Math.sin(u0) * rad * Math.cos(inc), oz = Math.sin(u0) * rad * Math.sin(inc);
+      const [sx, sy] = pj(ox * Math.cos(node) - oy * Math.sin(node), ox * Math.sin(node) + oy * Math.cos(node), oz), front = (m[6] * ox + m[7] * oy + m[8] * oz) / rad;
+      drawMesh(MESH.crystal, sx, sy, r * (.07 + .02 * front), mat(t * 1.3 + k, t * .9 + k * 2, k), [200, 238, 255], a * (.6 + .4 * front), 1.1, .3);
+    }
     if (small) return;
     // RNA coils drifting inside
     R.ctx.strokeStyle = rgba(pink, .75 * a); R.ctx.lineWidth = 1.3 * R.LW;
-    for (let j = 0; j < 4; j++) { const th0 = j * 1.7 + t * .15, rr0 = r * .45; R.ctx.beginPath(); for (let i = 0; i <= 26; i++) { const u = i / 26, cx2 = x + Math.cos(th0) * rr0 + Math.cos(th0 + 1.3) * r * .3 * u, cy2 = y + (Math.sin(th0) * rr0 + Math.sin(th0 + 1.3) * r * .3 * u) * .86, w = Math.sin(u * 22 + t * 3) * r * .04; const px = cx2 - Math.sin(th0 + 1.3) * w, py = cy2 + Math.cos(th0 + 1.3) * w; i ? R.ctx.lineTo(px, py) : R.ctx.moveTo(px, py); } R.ctx.stroke(); }
-    // new protein chain leaving from the trailing edge
-    const back = h + PI, br = r * rad(back); let px = x + Math.cos(back) * br * .95, py = y + Math.sin(back) * br * .86;
-    for (let i = 1; i <= 12; i++) { const u = i / 12, ang = back + Math.sin(t * 2 + i * .7) * .25, nx2 = px + Math.cos(ang) * r * .1, ny2 = py + Math.sin(ang) * r * .1, c = [lerp(80, 255, u), lerp(140, 80, Math.abs(u - .5) * 2), lerp(255, 80, u)];
-      R.ctx.strokeStyle = rgba(c, .9 * a); R.ctx.lineWidth = 2 * R.LW; R.ctx.beginPath(); R.ctx.moveTo(px, py); R.ctx.lineTo(nx2, ny2); R.ctx.stroke();
-      R.ctx.fillStyle = rgba(c, .95 * a); R.ctx.beginPath(); R.ctx.arc(nx2, ny2, r * .04, 0, TAU); R.ctx.fill(); px = nx2; py = ny2; }
+    for (let j = 0; j < 4; j++) { const th0 = j * 1.7 + t * .15, rr0 = r * .45; R.ctx.beginPath(); for (let i = 0; i <= 26; i++) { const u = i / 26, cu = Math.cos(th0) * rr0 + Math.cos(th0 + 1.3) * r * .3 * u, cv = Math.sin(th0) * rr0 + Math.sin(th0 + 1.3) * r * .3 * u, w = Math.sin(u * 22 + t * 3) * r * .04; const [px, py] = pj(cu - Math.sin(th0 + 1.3) * w, cv + Math.cos(th0 + 1.3) * w, r * .38); i ? R.ctx.lineTo(px, py) : R.ctx.moveTo(px, py); } R.ctx.stroke(); }
   },
+  // SERPENT: a feathered serpent. A tapering ribbon body swims in a 3D wave (side to side and up
+  // and down), with chevron scales, pairs of veined plumes along its back, and a crested head.
   serpent(x, y, r, t, h, a, tk) {
     if (a <= .01) return;
-    const col = tk ? mix(COL.serpent, COL.danger, tk) : COL.serpent, cx = Math.cos(h), sx = Math.sin(h), n = 9;
-    let prev = null;
-    for (let i = n - 1; i >= 0; i--) {
-      const u = i / (n - 1), along = .55 - u * 2.3, side = Math.sin(t * 4 - u * 5) * .38 * u;
-      const px = x + (along * cx - side * sx) * r, py = y + (along * sx + side * cx) * r, sz = r * (i === 0 ? .42 : .3 * (1 - u * .45));
-      if (prev) { R.ctx.strokeStyle = rgba(col, .5 * a); R.ctx.lineWidth = 1.4 * R.LW; R.ctx.beginPath(); R.ctx.moveTo(prev[0], prev[1]); R.ctx.lineTo(px, py); R.ctx.stroke(); }
-      drawMesh(i === 0 ? MESH.serpHead : MESH.serpSeg, px, py, sz, mat(.5, t * .8 + i * .5, h), i === 0 ? mix(col, [255, 255, 255], .3) : col, a, 1.25, .2);
-      prev = [px, py];
+    const ctx = R.ctx, LW = R.LW, col = tk ? mix(COL.serpent, COL.danger, tk) : COL.serpent, pale = mix(col, [255, 255, 255], .5), plume = tk ? col : mix(col, [120, 255, 215], .35);
+    const pj = projector(mat(.55 + .1 * Math.sin(t * .5), .12 * Math.sin(t * .37), 0), x, y, r), ch = Math.cos(h), sh = Math.sin(h), small = r / LW < 40;
+    const N = 22, sp = [];
+    for (let i = 0; i <= N; i++) {   // spine in the heading frame: forward a, sideways s, up z
+      const u = i / N, w = t * 4 - u * 6.5, fa = .75 * r - u * 2.7 * r, s = Math.sin(w) * .42 * r * u ** .7, z = Math.cos(w) * .28 * r * u;
+      sp.push([fa * ch - s * sh, fa * sh + s * ch, z, u]);
     }
+    const width = u => r * (u < .06 ? .2 + u * 1.5 : .29 * (1 - .82 * u));
+    const edge = (i, sd, k = 1) => { const p = sp[i], q = sp[Math.min(N, i + 1)], o = sp[Math.max(0, i - 1)], tx = q[0] - o[0], ty = q[1] - o[1], l = Math.hypot(tx, ty) || 1, w = width(p[3]) * k; return [p[0] - ty / l * w * sd, p[1] + tx / l * w * sd, p[2]]; };
+    // plumes: leaf-shaped feathers fanning back from the body edges
+    const F = newPath(), FV = newPath();
+    for (let i = 3; i < N - 2; i += small ? 6 : 3) for (const sd of [-1, 1]) {
+      const [bu, bv, bz] = edge(i, sd, .8), p = sp[i], q = sp[i + 1], dx = p[0] - q[0], dy = p[1] - q[1], l = Math.hypot(dx, dy) || 1;
+      const ang = Math.atan2(dy, dx) - sd * (1 - .25 * Math.sin(t * 3 + i)), L = r * .55 * (1 - .5 * p[3]), Wd = L * .28, c = Math.cos(ang), s = Math.sin(ang);
+      for (let k = 0; k <= 12; k++) { const side = k <= 6 ? 1 : -1, uu = (k <= 6 ? k : 12 - k) / 6, v = side * Wd * Math.sin(PI * uu) * (1 - .35 * uu), [px, py] = pj(bu + c * uu * L - s * v, bv + s * uu * L + c * v, bz + uu * L * .35); k ? F.lineTo(px, py) : F.moveTo(px, py); }
+      F.closePath();
+      const [ax, ay] = pj(bu, bv, bz), [ex, ey] = pj(bu + c * L * .9, bv + s * L * .9, bz + L * .32); FV.moveTo(ax, ay); FV.lineTo(ex, ey);
+    }
+    ctx.fillStyle = rgba(plume, .1 * a); ctx.fill(F);
+    ctx.strokeStyle = rgba(plume, .8 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(F);
+    ctx.strokeStyle = rgba(mix(plume, [255, 255, 255], .5), .5 * a); ctx.lineWidth = .9 * LW; ctx.stroke(FV);
+    // the body ribbon, the head drawn as its rounded, pointed front
+    const B = newPath();
+    const [sx0, sy0] = pj(sp[0][0] + ch * r * .22, sp[0][1] + sh * r * .22, sp[0][2]); B.moveTo(sx0, sy0);   // snout
+    for (let i = 0; i <= N; i++) { const [px, py] = pj(...edge(i, 1)); B.lineTo(px, py); }
+    for (let i = N; i >= 0; i--) { const [px, py] = pj(...edge(i, -1)); B.lineTo(px, py); }
+    B.closePath();
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.6); g.addColorStop(0, rgba(pale, .12 * a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.6, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(col, .16 * a); ctx.fill(B);
+    ctx.strokeStyle = rgba(col, .16 * a); ctx.lineWidth = 5 * LW; ctx.stroke(B);
+    ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.6 * LW; ctx.stroke(B);
+    // chevron scales and the spine
+    const S = newPath();
+    for (let i = 2; i < N; i += small ? 4 : 2) { const [lx, ly] = pj(...edge(i + 1, 1, .75)), [mx, my] = pj(...sp[i]), [rx, ry] = pj(...edge(i + 1, -1, .75)); S.moveTo(lx, ly); S.lineTo(mx, my); S.lineTo(rx, ry); }
+    ctx.strokeStyle = rgba(pale, .55 * a); ctx.lineWidth = LW; ctx.stroke(S);
+    // crest and eye
+    const C = newPath();
+    for (let k = 0; k < 3; k++) { const [hx, hy] = pj(sp[1][0], sp[1][1], sp[1][2] + r * .05), ang = h + PI + (k - 1) * .35, L = r * (.45 - Math.abs(k - 1) * .1), lift = r * (.35 + .08 * Math.sin(t * 5 + k)), [ex, ey] = pj(sp[1][0] + Math.cos(ang) * L, sp[1][1] + Math.sin(ang) * L, sp[1][2] + lift); C.moveTo(hx, hy); C.lineTo(ex, ey); }
+    ctx.strokeStyle = rgba(plume, .9 * a); ctx.lineWidth = 1.4 * LW; ctx.stroke(C);
+    for (const sd of [-1, 1]) { const [ex, ey] = pj(sp[0][0] + ch * r * .05 - sh * r * .1 * sd, sp[0][1] + sh * r * .05 + ch * r * .1 * sd, sp[0][2] + r * .06); ctx.fillStyle = rgba([255, 240, 160], a); ctx.beginPath(); ctx.arc(ex, ey, r * .045, 0, TAU); ctx.fill(); }
   },
   // organism level: an abstract polyp. Six petal loops around a crystal core open and close
   // like a heartbeat; it swims by pulsing, and turns to face where it is going.
@@ -230,6 +273,93 @@ export const CUSTOM = {
       ctx.beginPath(); ctx.arc(nx, ny, r * .045, 0, TAU); ctx.fill();
     }
   },
+  // LATTICE: a basket star. Five arms fork again and again into a living lattice; they curl up
+  // into a cup and open out again (the way the polyp beats), and the whole star turns in depth.
+  basketstar(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const ctx = R.ctx, LW = R.LW, col = tk ? mix(COL.lattice, COL.danger, tk) : COL.lattice, pale = mix(col, [255, 255, 255], .5);
+    const m = mat(.8 + .25 * Math.sin(t * .33), .4 * Math.sin(t * .27), t * .22 + h * .2), pj = projector(m, x, y, r);
+    const curl = .5 + .5 * Math.sin(t * .9), levels = r / LW < 40 ? 3 : 4, trunk = newPath(), twig = newPath(), tips = [];
+    const lift = (u, v) => { const d = Math.hypot(u, v) / r; return r * .7 * curl * d * d; };   // arms rise into a cup as they curl
+    const branch = (u, v, ang, L, lvl, sgn, k) => {
+      const p = lvl < 2 ? trunk : twig, bend = sgn * (.18 + .55 * curl) * (1 + lvl * .35);
+      let [px, py] = pj(u, v, lift(u, v)); p.moveTo(px, py);
+      for (let i = 1; i <= 4; i++) { ang += bend / 4 + .05 * Math.sin(t * 1.7 + lvl + k); u += Math.cos(ang) * L / 4; v += Math.sin(ang) * L / 4; [px, py] = pj(u, v, lift(u, v)); p.lineTo(px, py); }
+      if (lvl + 1 < levels) { for (const s of [-1, 1]) branch(u, v, ang + s * (.42 + .1 * curl), L * .68, lvl + 1, s, k * 2 + (s > 0)); }
+      else { for (let i = 1; i <= 4; i++) { ang += sgn * (.5 + .9 * curl); u += Math.cos(ang) * L * .16; v += Math.sin(ang) * L * .16; [px, py] = pj(u, v, lift(u, v)); twig.lineTo(px, py); } tips.push(px, py); }   // each tip ends in a little coil
+    };
+    for (let k = 0; k < 5; k++) { const a0 = k * TAU / 5; branch(Math.cos(a0) * r * .2, Math.sin(a0) * r * .2, a0, r * .4, 0, k % 2 ? 1 : -1, k); }
+    const disc = newPath(); for (let i = 0; i <= 40; i++) { const th = i / 40 * TAU, rr = r * (.22 + .03 * Math.cos(th * 5)), [px, py] = pj(Math.cos(th) * rr, Math.sin(th) * rr, 0); i ? disc.lineTo(px, py) : disc.moveTo(px, py); }
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.1); g.addColorStop(0, rgba(pale, .16 * a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.1, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(col, .14 * a); ctx.fill(disc);
+    ctx.strokeStyle = rgba(col, .15 * a); ctx.lineWidth = 5 * LW; ctx.stroke(trunk);
+    ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.8 * LW; ctx.stroke(trunk); ctx.stroke(disc);
+    ctx.strokeStyle = rgba(col, .7 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(twig);
+    ctx.fillStyle = rgba(pale, a); for (let i = 0; i < tips.length; i += 2) { ctx.beginPath(); ctx.arc(tips[i], tips[i + 1], r * .022, 0, TAU); ctx.fill(); }
+  },
+  // VORTEX: a cyclone. Spiral cloud bands, petal-shaped like the polyp's, wind into a bright eyewall;
+  // the eye sinks like a funnel, the storm spins and tilts, and lightning flickers in the bands.
+  cyclone(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const ctx = R.ctx, LW = R.LW, col = tk ? mix(COL.storm, COL.danger, tk) : COL.storm, pale = mix(col, [255, 255, 255], .5);
+    const m = mat(.95 + .2 * Math.sin(t * .3), .35 * Math.sin(t * .21), -t * .8), pj = projector(m, x, y, r);
+    const sink = rad => -r * .35 * (1 - rad / r) ** 2;   // the eye is a funnel
+    const O = newPath(), D = newPath(), N = 7;
+    for (let k = 0; k < N; k++) {
+      const th0 = k * TAU / N, side = [[], []], mid = [];
+      for (let i = 0; i <= 12; i++) {
+        const u = i / 12, th = th0 + u * 2.3, rad = r * (.22 + .85 * u), w = r * .14 * Math.sin(PI * u) * (1 - .3 * u);
+        for (const [j, s] of [[0, 1], [1, -1]]) { const rr = rad + s * w; side[j].push(pj(Math.cos(th) * rr, Math.sin(th) * rr, sink(rr))); }
+        mid.push(pj(Math.cos(th) * rad, Math.sin(th) * rad, sink(rad)));
+      }
+      side[0].forEach(([px, py], i) => i ? O.lineTo(px, py) : O.moveTo(px, py)); for (let i = side[1].length - 1; i >= 0; i--) O.lineTo(side[1][i][0], side[1][i][1]); O.closePath();
+      mid.forEach(([px, py], i) => i < 11 && (i ? D.lineTo(px, py) : D.moveTo(px, py)));
+    }
+    const eye = newPath(); for (let i = 0; i <= 36; i++) { const th = i / 36 * TAU, [px, py] = pj(Math.cos(th) * r * .18, Math.sin(th) * r * .18, sink(r * .18)); i ? eye.lineTo(px, py) : eye.moveTo(px, py); }
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.15); g.addColorStop(0, rgba(pale, .12 * a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.15, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(col, .08 * a); ctx.fill(O);
+    ctx.strokeStyle = rgba(col, .14 * a); ctx.lineWidth = 4 * LW; ctx.stroke(O);
+    ctx.strokeStyle = rgba(col, .9 * a); ctx.lineWidth = 1.4 * LW; ctx.stroke(O);
+    ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(D);
+    ctx.strokeStyle = rgba([255, 255, 255], .95 * a); ctx.lineWidth = 2 * LW; ctx.stroke(eye);
+    const fl = Math.floor(t * 3);   // a lightning flicker in one band now and then
+    if (Math.sin(fl * 12.9898) > .55 && (t * 3) % 1 < .35) {
+      const th = fl * 2.1, rad0 = r * (.4 + .3 * Math.abs(Math.sin(fl))); ctx.strokeStyle = rgba([255, 250, 200], .9 * a); ctx.lineWidth = 1.6 * LW; ctx.beginPath();
+      for (let i = 0; i <= 4; i++) { const rr = rad0 + i * r * .07, tt = th + (i % 2 ? .12 : -.05), [px, py] = pj(Math.cos(tt) * rr, Math.sin(tt) * rr, sink(rr)); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke();
+    }
+  },
+  // SWARM's predator: a Venus flytrap. Two toothed lobes on a hinge open slowly, wait, and snap
+  // shut; the trap turns in depth so you see into it, then its back.
+  flytrap(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const ctx = R.ctx, LW = R.LW, green = tk ? mix([170, 255, 150], COL.danger, tk) : [170, 255, 150], rose = tk ? COL.danger : [255, 110, 140], pale = mix(green, [255, 255, 255], .5);
+    const m = mat(.95 + .2 * Math.sin(t * .4 + h), t * .35 + h, .2 * Math.sin(t * .3)), pj = projector(m, x, y, r);
+    const ph = (t * .32 + Math.abs(h) * .1) % 1, open = ph < .9 ? 1.15 * ease(clamp(ph / .5, 0, 1)) : 1.15 * clamp(1 - (ph - .9) / .04, 0, 1);
+    const L = r * 1.5, W = r * .62, so = Math.sin(open), co = Math.cos(open), S = 12;
+    const lobe = newPath(), teeth = newPath(), veins = newPath();
+    const at = (u, w, sd) => { const X = -L / 2 + L * u, Yw = W * w * Math.sin(PI * u) ** .8; return pj(X, sd * so * Yw, co * Yw - r * .1); };
+    for (const sd of [-1, 1]) {
+      for (let i = 0; i <= S; i++) { const [px, py] = at(i / S, 1, sd); i ? lobe.lineTo(px, py) : lobe.moveTo(px, py); }
+      lobe.closePath();
+      for (let i = 1; i < S; i++) {   // marginal teeth: a fringe of spikes along the rim
+        const u = i / S, [ax, ay] = at(u, 1, sd), [bx, by] = at(u + (u - .5) * .06, 1.3 + .05 * Math.sin(t * 3 + i), sd);
+        teeth.moveTo(ax, ay); teeth.lineTo(bx, by);
+      }
+      for (const u of [.3, .5, .7]) { const [ax, ay] = at(u, .15, sd), [bx, by] = at(u + (u - .5) * .2, .75, sd); veins.moveTo(ax, ay); veins.lineTo(bx, by); }   // veins and the trigger hairs
+    }
+    const [hx0, hy0] = pj(-L / 2, 0, -r * .1), [hx1, hy1] = pj(L / 2, 0, -r * .1), [sx, sy] = pj(0, 0, -r * 1.05);
+    ctx.strokeStyle = rgba(green, .6 * a); ctx.lineWidth = 1.6 * LW; ctx.beginPath(); ctx.moveTo((hx0 + hx1) / 2, (hy0 + hy1) / 2); ctx.lineTo(sx, sy); ctx.stroke();   // stem
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.1); g.addColorStop(0, rgba(rose, .18 * a)); g.addColorStop(1, rgba(rose, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.1, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(rose, .16 * a); ctx.fill(lobe);
+    ctx.strokeStyle = rgba(green, .15 * a); ctx.lineWidth = 5 * LW; ctx.stroke(lobe);
+    ctx.strokeStyle = rgba(green, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(lobe);
+    ctx.strokeStyle = rgba(pale, .75 * a); ctx.lineWidth = LW; ctx.stroke(teeth);
+    ctx.strokeStyle = rgba(rose, .6 * a); ctx.stroke(veins);
+    ctx.strokeStyle = rgba(pale, .8 * a); ctx.lineWidth = 1.2 * LW; ctx.beginPath(); ctx.moveTo(hx0, hy0); ctx.lineTo(hx1, hy1); ctx.stroke();   // hinge
+  },
   corona(x, y, r, t, h, a) {
     const pul = 1 + .06 * Math.sin(t * 2.3), g = R.ctx.createRadialGradient(x, y, r * .55, x, y, r * 1.9 * pul);
     g.addColorStop(0, rgba(COL.sun, .35 * a)); g.addColorStop(.4, rgba([255, 140, 40], .12 * a)); g.addColorStop(1, rgba([255, 90, 20], 0));
@@ -238,6 +368,7 @@ export const CUSTOM = {
     for (let i = 0; i < 3; i++) { const a0 = t * .4 + i * 2.1; R.ctx.beginPath(); R.ctx.arc(x + Math.cos(a0) * r * .72, y + Math.sin(a0) * r * .72, r * (.25 + .08 * Math.sin(t * 3 + i)), a0 + .6, a0 + PI - .6); R.ctx.stroke(); }
   },
 };
+const mul3 = (A, B) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => { const r = i / 3 | 0, c = i % 3; return A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]; });
 export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   for (const L of layers) {
     const rr = r * (L.k || 1);
@@ -245,20 +376,52 @@ export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0
     if (L.custom) { CUSTOM[L.custom](x, y, r, t, h, a, tint ? tk : 0); continue; }
     if (L.mode === 'upright') m = mat(.15, t * .5, 0);
     else if (L.mode === 'rock') m = mat(.22 * Math.sin(t * .5 + seed), .6 * Math.sin(t * .27 + seed), .08 * Math.sin(t * .4));
-    else if (L.mode === 'head') m = mat(.45 + .12 * Math.sin(t * 1.3 + seed), .2 * Math.sin(t * .9 + seed), h);
+    else if (L.mode === 'head') m = mul3(mat(.45 + .12 * Math.sin(t * 1.3 + seed), .2 * Math.sin(t * .9 + seed), h), mat(t * 1.1 + seed, 0, 0));   // faces its heading and rolls around it
     else if (L.mode === 'tilt') m = mat(1.15, t * .35 + seed, .35);
     else if (L.mode === 'spin') m = mat(.85 + .1 * Math.sin(t * .4 + seed), .25, t * .35 + seed);
+    else if (L.mode === 'disk') m = mat(1.05 + .32 * Math.sin(t * .21 + seed), .55 * Math.sin(t * .16 + seed * 1.7), t * .35 + seed);   // a disk whose tilt precesses, so it reads in depth
     else m = mat(t * .45 + seed, t * .33 + seed * 2, t * .15);
     const col = tint ? mix(L.col, tint, tk) : L.col;
     const cx = Math.cos(h), sx = Math.sin(h), ox = (L.ox || 0) * r, oy = (L.oy || 0) * r;
     const px = L.mode === 'head' ? ox * cx - oy * sx : ox, py = L.mode === 'head' ? ox * sx + oy * cx : oy;
     drawMesh(MESH[L.mesh], x + px, y + py, rr, m, col, a * (L.a ?? 1), 1.25, L.fill === undefined ? .17 : L.fill);
+    if (L.extra) EXTRA[L.extra](x + px, y + py, rr, m, t, col, a * (L.a ?? 1), seed);
   }
 }
+// moving parts that show a disk's orientation: things orbit or stream along it in 3D
+const proj3 = (m, x, y, r, X, Y, Z) => { const tz = m[6] * X + m[7] * Y + m[8] * Z, q = 1 / (1 - clamp(tz, -2, 2) * .16); return [x + (m[0] * X + m[1] * Y + m[2] * Z) * r * q, y + (m[3] * X + m[4] * Y + m[5] * Z) * r * q, tz]; };
+const EXTRA = {
+  // galaxy: a dwarf satellite on an orbit tipped out of the disk, with a faint trace of its path
+  satellite(x, y, r, m, t, col, a, seed) {
+    const inc = .95, R0 = 1.45, ctx = R.ctx, pale = mix(col, [255, 255, 255], .5), orbit = (u) => proj3(m, x, y, r, Math.cos(u) * R0, Math.sin(u) * R0 * Math.cos(inc), Math.sin(u) * R0 * Math.sin(inc));
+    ctx.strokeStyle = rgba(col, .18 * a); ctx.lineWidth = R.LW; ctx.beginPath();
+    for (let i = 0; i <= 48; i++) { const [px, py] = orbit(i / 48 * TAU); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke();
+    const u = t * .5 + seed, [sx, sy, sz] = orbit(u);
+    drawMesh(MESH.ico1, sx, sy, r * .13 * (1 + sz * .12), mat(t, t * .7, 0), pale, a * (.75 + .25 * sz), 1.1, .35);
+  },
+  // black hole: two polar jets along the disk's axis, and matter spiralling in along the disk
+  jets(x, y, r, m, t, col, a, seed) {
+    const ctx = R.ctx, hot = mix(col, [255, 255, 255], .6);
+    for (const sd of [-1, 1]) {
+      const fl = 1 + .15 * Math.sin(t * 9 + sd * 2 + seed);
+      for (const [w, al] of [[5, .12], [1.6, .8]]) {
+        ctx.strokeStyle = rgba(hot, al * a); ctx.lineWidth = w * R.LW; ctx.beginPath();
+        for (let i = 0; i <= 10; i++) { const u = i / 10, wig = .05 * u * Math.sin(t * 6 + u * 8), [px, py] = proj3(m, x, y, r, wig, wig * .6, sd * (.25 + 1.6 * u * fl)); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = rgba(hot, .9 * a);
+    for (let k = 0; k < 6; k++) {
+      const u = ((t * .25 + k / 6 + seed) % 1), rad = 1.5 * (1 - u) + .35, ang = k * 1.7 + u * 7 + t * .35, [px, py] = proj3(m, x, y, r, Math.cos(ang) * rad, Math.sin(ang) * rad, .03 * rad);
+      ctx.beginPath(); ctx.arc(px, py, r * .035 * (.5 + u), 0, TAU); ctx.fill();
+    }
+  },
+};
 // Recipe pieces: hand-drawn in the food's leaf language (see PIECE_PAINT below), a little
 // bolder and with a soft halo, since they are the valuable things. Anything without a
 // painter falls back to its wireframe mesh.
-export function drawPiece(type, x, y, r, t, seed, a = 1) {
+// spin: 1 = turns fully in 3D (in the world), less = only rocks (HUD icons stay readable)
+export function drawPiece(type, x, y, r, t, seed, a = 1, spin = 1) {
   const P = PIECE[type], paint = PIECE_PAINT[type];
   if (!paint) {
     const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
@@ -267,7 +430,8 @@ export function drawPiece(type, x, y, r, t, seed, a = 1) {
   if (a <= .01) return;
   const ctx = R.ctx, LW = R.LW, px = r / LW, O = newPath(), D = newPath(), col = P.col, pale = mix(col, [255, 255, 255], .5);
   fdots.length = 0;
-  paint(O, D, fdots, x, y, r, t, seed);
+  const m = mat(.5 * Math.sin(t * .55 + seed * 1.3), spin >= 1 ? t * .6 + seed : .55 * spin * Math.sin(t * .8 + seed), 0);
+  paint(TO.use(O, x, y, r, m), TD.use(D, x, y, r, m), fdots, x, y, r, t, seed); TO.dots(fdots);
   if (px > 6) {
     const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.35);
     g.addColorStop(0, rgba(col, .18 * a)); g.addColorStop(1, rgba(col, 0));
@@ -430,13 +594,34 @@ const FOOD = [
 ];
 export const FOOD_NAMES = ['gluon bud', 'neutrino seed', 'photon pod', 'sprout', 'vesicle', 'cilia tuft', 'blossom', 'maple key', 'frost fern', 'feather', 'dandelion seed', 'droplet', 'flare petal', 'spiral bud'];
 const fdots = [];
+// A path that turns every point through a 3D rotation about the drawing's centre, with a
+// little perspective, so the flat hand-drawn shapes turn in depth. Arcs become polylines.
+let TX = 0, TY = 0, TQ = 1;
+class TiltPath {
+  use(p, cx, cy, r, m) { this.p = p; this.cx = cx; this.cy = cy; this.r = r; this.m = m; return this; }
+  pt(x, y) {
+    const m = this.m, u = x - this.cx, v = y - this.cy, Z = m[6] * u + m[7] * v;
+    TQ = 1 / (1 - clamp(Z / this.r, -2, 2) * .2); TX = this.cx + (m[0] * u + m[1] * v) * TQ; TY = this.cy + (m[3] * u + m[4] * v) * TQ;
+  }
+  moveTo(x, y) { this.pt(x, y); this.p.moveTo(TX, TY); }
+  lineTo(x, y) { this.pt(x, y); this.p.lineTo(TX, TY); }
+  closePath() { this.p.closePath(); }
+  arc(x, y, rad, a0, a1) { this.ellipse(x, y, rad, rad, 0, a0, a1); }
+  ellipse(x, y, rx, ry, rot, a0, a1) {
+    const n = Math.max(8, Math.min(28, Math.ceil(Math.max(rx, ry) / this.r * 28))), c = Math.cos(rot), s = Math.sin(rot);
+    for (let i = 0; i <= n; i++) { const th = a0 + (a1 - a0) * i / n, ex = Math.cos(th) * rx, ey = Math.sin(th) * ry; this.lineTo(x + ex * c - ey * s, y + ex * s + ey * c); }
+  }
+  dots(d) { for (let i = 0; i < d.length; i += 3) { this.pt(d[i], d[i + 1]); d[i] = TX; d[i + 1] = TY; d[i + 2] *= TQ; } }   // beads follow the turn
+}
+const TO = new TiltPath(), TD = new TiltPath();
 // ti: which scale's food. The outline takes the food colour, details a paler tint of it.
 // Below a few pixels on screen the detail lines are skipped: they would only blur.
 export function drawFood(ti, x, y, r, t, seed, col, a = 1) {
   if (a <= .01) return;
   const ctx = R.ctx, LW = R.LW, px = r / LW, O = newPath(), D = newPath();
   fdots.length = 0;
-  FOOD[ti % FOOD.length](O, D, fdots, x, y, r, t, seed);
+  const m = mat(.55 * Math.sin(t * .5 + seed * 1.7), t * .9 + seed * 2, 0);   // a slow turn in depth, like the old motes
+  FOOD[ti % FOOD.length](TO.use(O, x, y, r, m), TD.use(D, x, y, r, m), fdots, x, y, r, t, seed); TO.dots(fdots);
   const pale = mix(col, [255, 255, 255], .5);
   ctx.fillStyle = rgba(col, .13 * a); ctx.fill(O);   // no glow stroke: there can be ~90 of these, and the bloom pass glows them anyway
   ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(O);

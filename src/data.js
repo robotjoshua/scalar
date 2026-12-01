@@ -35,16 +35,16 @@ export const FORMS = [
   [{ mesh: 'torusC', col: COL.tan, mode: 'head' }],
   [{ mesh: 'torusC', col: COL.amb, mode: 'head' }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .38, ox: -1.05, oy: .55 }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .32, ox: -1.0, oy: -.6 }],
   [{ custom: 'polyp' }],
-  [{ mesh: 'lattice', col: COL.lattice, k: .95, fill: .14 }],
+  [{ custom: 'basketstar' }],
   [{ custom: 'serpent' }],
-  [{ mesh: 'storm', col: COL.storm, mode: 'spin', k: .95, fill: .08 }],
+  [{ custom: 'cyclone' }],
   [{ mesh: 'planet', col: COL.ocean, k: .62, mode: 'tilt' }, { mesh: 'atmo', col: COL.pale, k: .7, mode: 'tilt', fill: .06, a: .22 }],
   [{ custom: 'corona' }, { mesh: 'star', col: COL.sun, k: .72 }],
-  [{ mesh: 'galaxy', col: COL.nebula, mode: 'spin', k: .95 }],
+  [{ mesh: 'galaxy', col: COL.nebula, mode: 'disk', k: .95, extra: 'satellite' }],
 ];
 export const SPECIAL_ENEMY = {
-  6: [{ mesh: 'cone', col: COL.pale, fill: 0, mode: 'upright' }],
-  13: [{ mesh: 'blackhole', col: COL.hole, mode: 'spin', fill: .05 }],
+  6: [{ custom: 'flytrap' }],
+  13: [{ mesh: 'blackhole', col: COL.hole, mode: 'disk', fill: .05, extra: 'jets' }],
 };
 export const enemyForm = ti => SPECIAL_ENEMY[ti] || FORMS[ti + 1];
 

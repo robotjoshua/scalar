@@ -260,13 +260,13 @@ export const MESH = {};
   const gx = merge(M(), icosphere(1), 0, 0, 0, .22);
   for (let a0 = 0; a0 < 3; a0++) {
     const arm = [], base = a0 * TAU / 3;
-    for (let i = 0; i < 50; i++) { const th = i / 49 * 4.2, r = .18 * Math.exp(.4 * th); arm.push([r * Math.cos(th + base), r * Math.sin(th + base), .04 * Math.sin(i)]); }
+    for (let i = 0; i < 50; i++) { const th = i / 49 * 4.2, r = .18 * Math.exp(.4 * th); arm.push([r * Math.cos(th + base), r * Math.sin(th + base), .14 * r * Math.sin(th * 1.1 + base)]); }   // arms warp out of the plane
     polyline(gx, arm, false);
     for (let i = 6; i < 50; i += 5) { const [x, y] = arm[i], s = .05; polyline(gx, [[x - s, y, 0], [x + s, y, 0]], false); polyline(gx, [[x, y - s, 0], [x, y + s, 0]], false); }
   }
   merge(gx, ring(1.15, 64, 'z'));
   MESH.galaxy = fin(gx);
-  const bh = M(); for (let k = 0; k < 7; k++) merge(bh, ring(.45 + k * .16, 64, 'z'));
+  const bh = M(); for (let k = 0; k < 7; k++) merge(bh, ring(.45 + k * .16, 64, 'z'), 0, 0, .035 * k * k / 6);   // the disk flares into a shallow bowl
   merge(bh, ring(.5, 48, 'x')); merge(bh, ring(.5, 48, 'y'));
   MESH.blackhole = fin(bh);
 })();

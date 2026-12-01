@@ -1227,7 +1227,7 @@ function renderHUD() {
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center'; ctx.fillStyle = goalLine ? '#fff' : rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
-    ctx.fillText(goalLine ? 'EAT · GROW · ESCAPE' : btxt, W / 2, 44);
+    ctx.fillText(goalLine ? 'EAT · FIGHT · GROW · HUNT' : btxt, W / 2, 44);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1248,7 +1248,7 @@ function renderHUD() {
   for (let i = 0; i < n; i++) {
     const x = x0 + i * (sz + gap) + sz / 2, y = y0 + sz / 2;
     const got = TI.ordered ? i < held.length : held.filter(h => h.type === recipe[i]).length > recipe.slice(0, i).filter(r => r === recipe[i]).length;
-    drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : .3);
+    drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : .3, .6);
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
   ctx.restore();
@@ -1383,9 +1383,9 @@ function title(text, y, size, col = menuCol()) {
 }
 // the one-line pitch under the logo: caps, letter-spaced; splits in two when it doesn't fit
 function tagline(y) {
-  const parts = ['EAT WHAT IS SMALLER', 'OUTGROW WHAT HUNTS YOU'];
+  const parts = ['EAT · FIGHT · GROW · HUNT'];
   ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(255,255,255,.78)';
-  ctx.font = `700 ${LAND ? 10 : 11}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+  ctx.font = `800 ${LAND ? 11 : 12}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = W < 420 ? '3px' : '5px';
   const one = parts.join('  ·  '), lines = ctx.measureText(one).width < W - 40 ? [one] : parts;
   ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 4; ctx.lineJoin = 'round';   // dark edge keeps it readable over the glowing form
   lines.forEach((t, i) => { ctx.strokeText(t, W / 2 + 1.5, y + i * 18); ctx.fillText(t, W / 2 + 1.5, y + i * 18); });

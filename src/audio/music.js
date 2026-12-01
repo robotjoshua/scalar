@@ -258,7 +258,7 @@ export const Mus = (() => {
     const sp = S(), d = Math.min(spb() * 2, .24), t0 = nextT > ac.currentTime ? nextT : now(), r = base() + 12, w = sp.arp.w === 'sine' ? 'triangle' : sp.arp.w;
     kick(t0, .8, cur);
     [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t0 + i * d, d * 2.5, .05, w, true));
-    swell(t0, d * 7.5, .07, 600, 7000, .93);
+    swell(t0, d * 7.5, .045, 700, 3200, .93);
     const tc = t0 + d * 7; [12, 16, 19].forEach(n => pluck(mtof(r + n), tc, 1.6, .035, 'triangle', true, 0, .01));
     noise(tc, .7, .07, 5000); kick(tc, .7, cur);
     stingUntil = tc + .6;
@@ -291,22 +291,23 @@ export const Mus = (() => {
     hit() { if (!gate('hit', 0.12)) return; const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); },
     dash() { if (!gate('dash', 0.08)) return; noise(now(), .18, .06, 3000); },
     shot() { if (!gate('shot', 0.05)) return; const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); },
+    // weapon shots: short and dry. Long pitch sweeps through the echo stacked into a siren under rapid fire
     weapon(i, strong) {
       if (!gate('weapon', 0.05)) return; const t = now(), r = base(), g = strong ? 1.2 : 1;
       switch (i) {
         case 0: [0, 4, 7].forEach((n, j) => pluck(mtof(r + 36 + n), t + j * .012, .09, .02 * g, 'triangle', false)); break;     // color triplet
-        case 1: pluck(1900, t, .07, .03 * g, 'sine', false, .45); break;                                                       // beta stream
-        case 2: pluck(900, t, .22, .035 * g, 'sawtooth', true, .2); noise(t, .08, .03, 6000); break;                           // bond lance
-        case 3: pluck(mtof(r + 19), t, .16, .045 * g, 'square', true, 1.8); break;                                             // enzyme blob
+        case 1: pluck(1500, t, .06, .022 * g, 'triangle', false, .8); break;                                                      // beta stream
+        case 2: pluck(900, t, .14, .028 * g, 'sawtooth', false, .55); noise(t, .08, .03, 6000); break;                          // bond lance
+        case 3: pluck(mtof(r + 19), t, .12, .035 * g, 'square', false, 1.2); break;                                            // enzyme blob
         case 4: noise(t, .1, .07 * g, 1400); pluck(220, t, .08, .03, 'triangle', false, .6); break;                            // spore shotgun
         case 5: pluck(1300, t, .03, .035 * g, 'square', false); pluck(1700, t + .03, .03, .025 * g, 'square', false); break;   // cilia darts
-        case 6: pluck(800, t, .14, .035 * g, 'sine', true, 2.3); break;                                                         // drones
+        case 6: pluck(900, t, .09, .026 * g, 'triangle', false, 1.25); break;                                                        // drones
         case 7: pluck(140, t, .22, .12 * g, 'sine', false, .5); noise(t, .12, .04, 700); break;                                // spit
-        case 8: pluck(520, t, .16, .06 * g, 'sine', false, .35); noise(t, .06, .03, 2200); break;                               // tongue
-        case 9: pluck(1250, t, .9, .05 * g, 'sine', true, .55); break;                                                          // sonar
+        case 8: pluck(520, t, .12, .045 * g, 'sine', false, .65); noise(t, .06, .03, 2200); break;                              // tongue
+        case 9: pluck(1250, t, .22, .03 * g, 'sine', false, .9); break;                                                         // sonar
         case 10: noise(t, .18, .1 * g, 5200); pluck(160, t, .22, .06 * g, 'sawtooth', false, .4); break;                     // lightning
         case 11: pluck(75, t, .35, .16 * g, 'sine', false, .6); noise(t, .3, .08, 300); break;                                 // meteor
-        case 12: pluck(380, t, .28, .04 * g, 'sawtooth', true, 4); noise(t, .2, .03, 4000); break;                             // flare
+        case 12: pluck(380, t, .16, .03 * g, 'triangle', false, 1.5); noise(t, .2, .03, 4000); break;                            // flare
         case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
       }
     },
