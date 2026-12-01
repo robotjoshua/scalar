@@ -173,9 +173,9 @@ void main(){
 }`;
 
 function compile(gl, vs, fs) {
-  const p = gl.createProgram();
+  const p = gl.createProgram(); if (!p) throw new Error(gl.isContextLost() ? 'context lost at start' : 'createProgram failed');
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    const s = gl.createShader(type); if (!s) throw new Error(gl.isContextLost() ? 'context lost at start' : 'createShader failed'); gl.shaderSource(s, src); gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
     gl.attachShader(p, s);
   }
@@ -467,8 +467,9 @@ function webgl(gl, cv) {
   };
   function blendMode(m) { gl.enable(gl.BLEND); if (m === LIGHTER) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
 
-  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
-  cv.addEventListener('webglcontextrestored', () => { try { init(); } catch (e) { console.error(e); } });
+  let self = null;
+  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; self && self.onLost && self.onLost(); });
+  cv.addEventListener('webglcontextrestored', () => { try { init(); self && self.onRestored && self.onRestored(); } catch (e) { console.error(e); } });
   init();
 
   function pass(prog, src, dst, uni) {
@@ -481,7 +482,7 @@ function webgl(gl, cv) {
   }
 
   let frames = 0;
-  return {
+  return self = {
     gl: true, V,
     // draw a white square and a white line through the whole pipeline, read them back
     selfTest() {
@@ -542,27 +543,53 @@ function webgl(gl, cv) {
 }
 
 // ------------------------------------------------------------------ public: GPU first, canvas 2D if anything goes wrong
+const GL_OPTS = { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
+
 export function createGfx(cv, ui) {
-  const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', resize, begin, end };
-  let impl = null, tainted = false, size = null;
+  const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', diag: '', resize, begin, end };
+  let impl = null, size = null, tested = false, tries = 0;
   const force2d = /[?&]canvas2d\b/.test(location.search);
+  const msg = e => String(e && e.message || e).slice(0, 80);
+  // the visible canvas can be swapped at any time: input lives on the overlay
+  function show(c) { if (api.canvas !== c) { api.canvas.replaceWith(c); api.canvas = c; } }
   function use2D(reason) {
-    if (tainted) {   // a canvas that once held WebGL can't give a 2D context: swap in a fresh one
-      const n = api.canvas.cloneNode(false); api.canvas.replaceWith(n); api.canvas = n; tainted = false;
-    }
-    impl = canvasFallback(api.canvas); api.gl = false; api.V = impl.V;
+    const c = document.createElement('canvas'); c.id = 'c'; show(c);
+    impl = canvasFallback(c); api.gl = false; api.V = impl.V;
     if (reason) { api.note = 'GPU off · ' + reason; console.warn(api.note); }
     if (size) impl.resize(...size);
   }
-  try {
-    if (!force2d) {
-      const gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false });
-      if (gl) { tainted = true; impl = webgl(gl, cv); api.gl = true; api.V = impl.V; }
-    }
-  } catch (e) { impl = null; api.note = 'GPU off · ' + (e && e.message || e); }
-  if (!impl) use2D(force2d ? '' : (api.note ? api.note.slice(10) : 'no WebGL2'));
-  const guard = fn => (...a) => { try { return fn(...a); } catch (e) { if (!api.gl) throw e; use2D(String(e && e.message || e).slice(0, 80)); } };
-  let tested = false;
+  // build the GPU renderer on a canvas; it only goes on screen once it has passed the self-test
+  function tryGL(c) {
+    const gl = c.getContext('webgl2', GL_OPTS);
+    if (!gl) throw new Error('no WebGL2');
+    waitRestore(c);
+    try { const d = gl.getExtension('WEBGL_debug_renderer_info'); api.diag = (d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) + ' · samples ' + gl.getParameter(gl.MAX_SAMPLES); } catch (e) {}
+    if (gl.isContextLost()) throw new Error('context lost at start');
+    const g = webgl(gl, c); c.__built = true;
+    if (size) { g.resize(...size); g.selfTest(); tested = true; }
+    // phones drop the GPU context (backgrounding, memory): keep playing on canvas, come back when it returns
+    g.onLost = () => { if (impl === g) use2D('context lost'); };
+    g.onRestored = () => { if (api.gl || force2d) return; try { g.resize(...size); g.selfTest(); impl = g; api.gl = true; api.V = g.V; show(c); api.note = ''; } catch (e) { api.note = 'GPU off · ' + msg(e); } };
+    impl = g; api.gl = true; api.V = g.V; show(c); api.note = '';
+    return true;
+  }
+  function waitRestore(c) {
+    if (c.__waiting) return; c.__waiting = true;
+    c.addEventListener('webglcontextlost', e => e.preventDefault());
+    c.addEventListener('webglcontextrestored', () => { if (!api.gl && !force2d && !c.__built) { try { tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e); } } });
+  }
+  // a context that arrives lost sometimes comes back on a fresh canvas: retry a few times
+  function retry() {
+    if (api.gl || force2d || tries >= 3) return;
+    tries++;
+    setTimeout(() => { if (api.gl) return; try { const c = document.createElement('canvas'); c.id = 'c'; tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e) + ` (try ${tries + 1})`; retry(); } }, 1200 * tries);
+  }
+  if (force2d) use2D('');
+  else {
+    try { tryGL(cv); }
+    catch (e) { use2D(msg(e)); retry(); }
+  }
+  const guard = fn => (...a) => { try { return fn(...a); } catch (e) { if (!api.gl) throw e; use2D(msg(e)); } };
   function resize(w, h, d) {
     size = [w, h, d]; ui.width = Math.max(1, Math.round(w * d)); ui.height = Math.max(1, Math.round(h * d));
     guard(() => { impl.resize(w, h, d); if (api.gl && !tested) { tested = true; impl.selfTest(); } })();
@@ -570,7 +597,7 @@ export function createGfx(cv, ui) {
   function begin() { guard(() => impl.begin())(); }
   function end(o) { guard(() => impl.end(o))(); }
   // the game calls this if a frame throws while drawing on the GPU
-  api.fail = e => { if (api.gl) { use2D(String(e && e.message || e).slice(0, 80)); return true; } return false; };
+  api.fail = e => { if (api.gl) { use2D(msg(e)); return true; } return false; };
   return api;
 }
 

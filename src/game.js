@@ -895,7 +895,13 @@ function overlay() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
-  if (gfx.note && (state === 'title' || /[?&]debug/.test(location.search))) { ctx.fillStyle = 'rgba(255,120,100,.8)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.fillText(gfx.note, W - 10, 10); }
+  const dbg = /[?&]debug/.test(location.search);
+  if ((gfx.note && state === 'title') || dbg) {
+    const lines = [gfx.note || (gfx.gl ? 'GPU on' : 'canvas 2D')].concat(dbg ? [gfx.diag, navigator.userAgent] : []);
+    ctx.fillStyle = 'rgba(255,120,100,.85)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+    let y = 10; const per = Math.max(20, Math.floor((W - 20) / 6.2));
+    for (const L of lines) for (let i = 0; i < L.length; i += per) { ctx.fillText(L.slice(i, i + per), 10, y); y += 13; }
+  }
 }
 
 function renderWarp(u) {
