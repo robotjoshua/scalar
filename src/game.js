@@ -1,6 +1,6 @@
 // SCALAR: game state, rules, input, and the frame. Rendering goes through ./engine/gl.js.
 import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix } from './util.js';
-import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS } from './data.js';
+import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, CURVE, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS } from './data.js';
 import { MESH, mat } from './geom/meshes.js';
 import { R, drawMesh, drawForm, drawPiece, drawFood } from './render/forms.js';
 import { Mus } from './audio/music.js';
@@ -48,6 +48,10 @@ let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, 
 let inv = [], usePulse = 0;
 let boss = null, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
+let tierT = 0, earlyPrey = false, noSave = false;
+// first-run tutorial: three in-world labels (EAT, AVOID, COLLECT), each shown once ever
+let tutSeen = {}, tutL = null;
+try { tutSeen = JSON.parse(localStorage.getItem('scalar_tut') || '{}') || {}; } catch (e) {}
 let fx = [], ghosts = [], ghostT = 0, morph = null, shots = [], fireCD = 0, armed = false, firing = false, fireId = null, target = null;
 // stakes: a run has 3 lives; LEVELS starts a practice run (no lives lost, no best, no saved run)
 const LIVES = 3;
@@ -59,7 +63,7 @@ function saveBest() {
   return true;
 }
 
-const GOAL = () => 50 + (loop - 1) * 6;
+const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
 const rOf = m => R0 * Math.sqrt(m);
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
@@ -68,8 +72,10 @@ function setupTier(fade = false) {
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
-  const ne = 5 + Math.floor(tier / 3) + (loop - 1);
-  for (let i = 0; i < ne; i++) spawnEnemy(lerp(4.5, 22, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
+  const C = CURVE[tier], ne = C.ne + (loop - 1);
+  for (let i = 0; i < ne; i++) spawnEnemy(lerp(C.lo, C.hi, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
+  for (let i = 0; i < C.prey; i++) spawnPrey(i * PI + rnd(-.6, .6));
+  tierT = 0; earlyPrey = false; tutL = null;
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   shots = []; fx = []; boss = null; bossDead = 0; bBullets = [];
@@ -96,9 +102,14 @@ function farPoint(min) {
   while (Math.hypot(x - P.x, y - P.y) < min && i < 30);
   return [x, y];
 }
-function spawnEnemy(mass) {
-  const [x, y] = farPoint(520);
-  enemies.push({ x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0 });
+function spawnEnemy(mass, at) {
+  const [x, y] = at || farPoint(520);
+  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0 });
+}
+// a small edible enemy close by, so the first kill comes early
+function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
+  const x = clamp(P.x + Math.cos(a) * d, -ARENA * .7, ARENA * .7), y = clamp(P.y + Math.sin(a) * d, -ARENA * .7, ARENA * .7);
+  spawnEnemy(P.mass * rnd(.45, .62), [x, y]);
 }
 function topUp(initial = false) {
   const TI = TIERS[tier];
@@ -110,8 +121,9 @@ function topUp(initial = false) {
 }
 function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380); pieces.push({ type, x, y, vx: rnd(-14, 14), vy: rnd(-14, 14), r: 20, seed: rnd(0, 9), born: initial ? 1 : 0 }); }
 
+// run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
-  muts = Object.assign({}, mm);
+  muts = Object.assign({}, mm); noSave = !!run.playtest;
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
@@ -119,8 +131,8 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
-// practice runs never touch the saved run, so Continue keeps the real one
-function saveRun() { if (practice) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT) })); } catch (e) {} }
+// practice and playtest runs never touch the saved run, so Continue keeps the real one
+function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT) })); } catch (e) {} }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
 function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0 }); else start(0); }
@@ -319,7 +331,7 @@ function update(rdt) {
   if (TIERS[tier].gravity) for (const e of enemies) {
     if (e.r <= P.r * 1.05) continue;
     const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy), reach = e.r * 6;
-    if (d < reach && d > 1) { const g = 260 * (1 - d / reach) ** 1.5; P.vx += dx / d * g * dt; P.vy += dy / d * g * dt; danger = Math.max(danger, 1 - d / reach); }
+    if (d < reach && d > 1) { const g = 260 * CURVE[tier].grav * (1 - d / reach) ** 1.5; P.vx += dx / d * g * dt; P.vy += dy / d * g * dt; danger = Math.max(danger, 1 - d / reach); }
   }
   P.x += P.vx * dt; P.y += P.vy * dt;
   if (Math.hypot(P.vx, P.vy) > 25) P.h += angDiff(Math.atan2(P.vy, P.vx), P.h) * (1 - Math.exp(-dt * 9));
@@ -386,10 +398,7 @@ function update(rdt) {
       if (isNeeded(p.type)) {
         held.push({ type: p.type, a: Math.atan2(dy, dx) }); p.dead = true; bumpCombo();
         grow(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
-      } else if (d > 0) {
-        const push = (P.r + p.r - d) / d; p.x += dx * push; p.y += dy * push; p.vx += dx / d * 140; p.vy += dy / d * 140;
-        if (!p.bump || T - p.bump > .5) { p.bump = T; Mus.bump(); }
-      }
+      }   // pieces you don't need drift through you
     }
   }
   foods = foods.filter(f => !f.dead); pieces = pieces.filter(p => !p.dead);
@@ -405,7 +414,7 @@ function update(rdt) {
   held.forEach(h => { h.a += dt * 1.6; });
 
   // --- enemies
-  const base = (130 + 10 * Math.min(tier, 7)) * (1 + .22 * (loop - 1)) * (TIERS[tier].gravity ? .45 : 1);
+  const C = CURVE[tier], base = (130 + 10 * Math.min(tier, 7)) * C.spd * (1 + .22 * (loop - 1)) * (TIERS[tier].gravity ? .45 : 1);
   const range = 460 + 80 * (loop - 1);
   for (const e of enemies) {
     if (e.dead) continue;
@@ -420,8 +429,8 @@ function update(rdt) {
     e.h += clamp(angDiff(want, e.h), -dt * 2.4, dt * 2.4);
     let sp = base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : .45);
     e.cd -= dt;
-    if (e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = loop > 1 ? 2.2 : 3.8; }
-    if (e.lunge > 0) { e.lunge -= dt; sp *= 2.1; }
+    if (e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
+    if (e.lunge > 0) { e.lunge -= dt; sp *= C.lunge; }
     const [fx, fy] = flow(e.x, e.y);
     e.vx += (Math.cos(e.h) * sp - e.vx) * (1 - Math.exp(-dt * 3)) + fx * dt * .5; e.vy += (Math.sin(e.h) * sp - e.vy) * (1 - Math.exp(-dt * 3)) + fy * dt * .5;
     e.x += e.vx * dt; e.y += e.vy * dt;
@@ -449,7 +458,7 @@ function update(rdt) {
   if (!boss && !bossDead) for (let i = 0; i < lost; i++) spawnEnemy(P.mass * rnd(1.2, 1.7));
   foods = foods.filter(f => !f.dead);
 
-  if (!flipped && enemies.some(e => P.r > e.r * 1.08)) {
+  if (!flipped && enemies.some(e => e.hunter && P.r > e.r * 1.08)) {
     flipped = true; slow = .9; Mus.flip();
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.4, col: COL.wht }); rings.push({ x: P.x, y: P.y, r: P.r * 1.5, t: 0, dur: 1.8, col: TIERS[tier].col });
   }
@@ -470,6 +479,83 @@ function update(rdt) {
   if (bossDead > 0 && (bossDead -= dt) <= 0) levelClear();
   if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt);
+  tierT += dt;
+  // QUARK: if nothing edible is near after a few seconds, a small one drifts in
+  if (tier === 0 && !earlyPrey && tierT > 3.5 && !boss) {
+    earlyPrey = true;
+    if (!enemies.some(e => P.r > e.r * 1.08 && Math.hypot(e.x - P.x, e.y - P.y) < 450)) spawnPrey(P.h + rnd(-.5, .5), rnd(220, 280));
+  }
+  tutUpdate(dt);
+}
+
+// ---- tutorial labels
+const toScr = (x, y) => [W / 2 + (x - cam.x) * VS, H / 2 + (y - cam.y) * VS];
+function onScreen(x, y) { const [sx, sy] = toScr(x, y), m = 40; return sx > m && sx < W - m && sy > (LAND ? 60 : 80) && sy < H - (LAND ? 40 : JR * 2 + 50); }
+function tutMark(k) { tutSeen[k] = 1; try { localStorage.setItem('scalar_tut', JSON.stringify(tutSeen)); } catch (e) {} }
+function tutShow(k, o, dur) { tutMark(k); tutL = { k, o, t: 0, dur }; }
+function tutUpdate(dt) {
+  if (tutSeen.EAT && tutSeen.AVOID && tutSeen.COLLECT && !tutL) return;
+  if (boss || trans) { tutL = null; return; }
+  if (tutL) {
+    tutL.t += dt;
+    if (tutL.o.dead && tutL.t < tutL.dur - .4) tutL.t = tutL.dur - .4;   // eaten or collected: fade out
+    if (tutL.t >= tutL.dur) tutL = null;
+  }
+  // AVOID: the first red-ringed hunter that closes in (it may cut in on another label)
+  if (!tutSeen.AVOID && (!tutL || tutL.t > 1.2)) {
+    let best = null, bd = 1e9;
+    for (const e of enemies) { if (!e.chase || e.dead || !onScreen(e.x, e.y)) continue; const d = Math.hypot(e.x - P.x, e.y - P.y) - e.r; if (d < bd) { bd = d; best = e; } }
+    if (best) { tutShow('AVOID', best, 3.4); return; }
+  }
+  if (tutL) return;
+  // EAT: the nearest food, a moment after you arrive
+  if (!tutSeen.EAT && tierT > .8) {
+    let best = null, bd = 1e9;
+    for (const f of foods) { if (f.dead || !onScreen(f.x, f.y)) continue; const d = Math.hypot(f.x - P.x, f.y - P.y); if (d > P.r * 2.6 && d < bd) { bd = d; best = f; } }
+    if (best) tutShow('EAT', best, 4);
+    return;
+  }
+  // COLLECT: the first recipe piece you need that comes on screen
+  if (!tutSeen.COLLECT && tutSeen.EAT) {
+    const p = pieces.find(p => !p.dead && isNeeded(p.type) && onScreen(p.x, p.y));
+    if (p) tutShow('COLLECT', p, 4.2);
+  }
+}
+// label in screen space on the overlay: white caps on a black chip, a thin leader and an arrowhead to the object
+function tutDraw() {
+  if (!tutL || state !== 'play') return;
+  const L = tutL, o = L.o, a = clamp(Math.min(L.t / .25, (L.dur - L.t) / .4), 0, 1);
+  if (a <= 0) return;
+  const [sx, sy] = toScr(o.x, o.y), sr = Math.max(9, o.r * VS * (L.k === 'AVOID' ? 1.35 : 1.7));
+  ctx.save(); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'source-over';
+  ctx.font = `800 12px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+  const tw = ctx.measureText(L.k).width, bw = tw + 18, bh = 24, gap = sr + 40;
+  const top = LAND ? 56 : 74, bottom = H - (LAND ? 30 : JR * 2 + 44);
+  // place the chip above, below, right or left of the object: the first spot that fits on screen and keeps clear of you
+  const [px, py] = toScr(P.x, P.y), pr = P.r * VS + 14;
+  const cx = x => clamp(x, 12 + bw / 2, W - 12 - bw / 2);   // above/below slide sideways to stay on screen; left/right must fit as they are
+  const inside = ([x, y, h]) => y - bh / 2 >= top && y + bh / 2 <= bottom && (!h || cx(x) === x);
+  const clear = ([x, y]) => Math.abs(px - cx(x)) > bw / 2 + pr || Math.abs(py - y) > bh / 2 + pr;
+  const spots = [[sx, sy - gap], [sx, sy + gap], [sx + sr + 30 + bw / 2, sy, 1], [sx - sr - 30 - bw / 2, sy, 1]];
+  const pick = spots.find(q => inside(q) && clear(q)) || spots.find(inside) || spots[0];
+  const lx = cx(pick[0]), ly = clamp(pick[1], top + bh / 2, bottom - bh / 2);
+  const side = Math.abs(ly - sy) < bh;   // chip beside the object: the leader leaves from its near side
+  // ring on the object (dashed and turning for AVOID)
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1.2;
+  if (L.k === 'AVOID') { ctx.setLineDash([5, 4]); ctx.lineDashOffset = -T * 20; }
+  ctx.beginPath(); ctx.arc(sx, sy, sr * (1 + .06 * Math.sin(T * 6)), 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  // leader from the label's edge to the ring, arrowhead on the object
+  const ex = side ? lx + (lx < sx ? bw / 2 : -bw / 2) : lx, ey = side ? ly : ly + (ly < sy ? bh / 2 : -bh / 2);
+  const dx = sx - ex, dy = sy - ey, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+  const tx = sx - ux * (sr + 3), ty = sy - uy * (sr + 3);
+  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(tx, ty); ctx.stroke();
+  const head = (hx, hy, vx, vy) => { ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - vx * 7 - vy * 4, hy - vy * 7 + vx * 4); ctx.lineTo(hx - vx * 7 + vy * 4, hy - vy * 7 - vx * 4); ctx.closePath(); ctx.fillStyle = '#fff'; ctx.fill(); };
+  head(tx, ty, ux, uy);
+  ctx.fillStyle = 'rgba(0,0,0,.78)'; ctx.fillRect(lx - bw / 2, ly - bh / 2, bw, bh);
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 1; ctx.strokeRect(lx - bw / 2 + .5, ly - bh / 2 + .5, bw - 1, bh - 1);
+  ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(L.k, lx + 2, ly + 1);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+  ctx.restore();
 }
 
 function boostPool() { return Object.keys(BOOSTS).filter(k => BOOSTS[k].from <= tier || loop > 1); }
@@ -559,7 +645,7 @@ function killBoss() {
 // ---- hazards: each scale has its own terrain
 function makeHazards() {
   hazards = [];
-  const cfg = HZ[tier], n = cfg.n + Math.min(3, loop - 1);
+  const cfg = HZ[tier], n = (CURVE[tier].hz ?? cfg.n) + Math.min(3, loop - 1);
   for (let i = 0; i < n; i++) {
     const a = rnd(0, TAU), d = rnd(380, ARENA - 160), x = Math.cos(a) * d, y = Math.sin(a) * d;
     if (cfg.kind === 'zap' || cfg.kind === 'wall') { const ang = rnd(0, PI), L = rnd(240, 420); hazards.push({ kind: cfg.kind, x1: x - Math.cos(ang) * L / 2, y1: y - Math.sin(ang) * L / 2, x2: x + Math.cos(ang) * L / 2, y2: y + Math.sin(ang) * L / 2, col: cfg.col, ph: rnd(0, 9) }); }
@@ -651,7 +737,7 @@ function levelUp() {
   ghostT = 1.6; morph = { from: oldTier, t: 1, h: P.h };
   const wrap = tier === NT - 1;
   if (wrap) { loop++; tier = 0; } else tier++;
-  levelScore = score; saveRun(); if (tier > unlocked) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
+  levelScore = score; saveRun(); if (tier > unlocked && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
   setupTier(true);
   P.h = morph.h;
   VS = Math.min(oldVS * oldR / R0, K * 2.2); cam.x = cam.y = 0;
@@ -704,14 +790,6 @@ function damage(e, dmg, kx, ky, hx, hy) {
   e.hitT = .12; e.mass -= dmg; e.vx += kx * .25; e.vy += ky * .25;
   burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(); impact(hx, hy, Math.atan2(ky, kx));
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
-}
-function oldFire(a, strong) {
-  if (!strong && P.mass > 1.3) grow(-.012);
-  const sp = (strong ? 1050 : 900) * (P.r / R0) ** .35;
-  const spread = strong ? rnd(-.05, .05) : 0;
-  shots.push({ x: P.x + Math.cos(a) * P.r, y: P.y + Math.sin(a) * P.r, vx: Math.cos(a + spread) * sp + P.vx * .4, vy: Math.sin(a + spread) * sp + P.vy * .4, life: .8, dmg: strong ? .6 + .05 * P.mass : .32 + .025 * P.mass, big: strong });
-  fireCD = strong ? .09 : .24; Mus.shot();
-  P.vx -= Math.cos(a) * (strong ? 6 : 10); P.vy -= Math.sin(a) * (strong ? 6 : 10);
 }
 function hit(e) {
   P.inv = 1.5; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
@@ -1088,18 +1166,6 @@ function renderWarp(u) {
   }
   ctx.restore();
 }
-function renderName(u) {
-  const a = Math.sin(clamp(u, 0, 1) * PI);
-  ctx.globalAlpha = a * .9; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.min(28, W * .07)}px ${SANS}`;
-  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '6px';
-  ctx.fillText(TIERS[tier].name, W / 2, H * .3);
-  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
-  ctx.fillStyle = rgba(TIERS[tier].col, 1); ctx.font = `${Math.min(12, W * .03)}px ${MONO}`;
-  ctx.fillText(loop > 1 ? `${TIERS[tier].scale}  ·  ${loop}×` : TIERS[tier].scale, W / 2, H * .3 + 26);
-  ctx.globalAlpha = 1;
-}
-
 function renderHUD() {
   const TI = TIERS[tier], m = 14;
   // growth line across the very top, with flip ticks
@@ -1144,10 +1210,11 @@ function renderHUD() {
     const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), nL = +banner.slice(2);
     const bcol = isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
     const btxt = isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const goalLine = banner === 'w:0';   // QUARK opens with the goal, not the weapon's name
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
-    ctx.textAlign = 'center'; ctx.fillStyle = rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
+    ctx.textAlign = 'center'; ctx.fillStyle = goalLine ? '#fff' : rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
-    ctx.fillText(btxt, W / 2, 44);
+    ctx.fillText(goalLine ? 'EAT · GROW · ESCAPE' : btxt, W / 2, 44);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1161,6 +1228,7 @@ function renderHUD() {
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
   ctx.restore();
+  tutDraw();
   if (clearCard) renderClearCard();
   drawControls();
 }
@@ -1250,24 +1318,6 @@ function drawControls() {
   }
   ctx.restore();
 }
-function renderTitle() {
-  ctx.save(); ctx.translate(W / 2, H * .42); ctx.globalCompositeOperation = 'lighter';
-  const s = Math.min(W, H) / 700; R.LW = 1; A = 1;
-  for (let i = 0; i < NT; i++) {
-    const a = -PI / 2 + i * TAU / NT + T * .06, r = 235 * s;
-    drawForm(FORMS[i], r * Math.cos(a), r * Math.sin(a), 26 * s, T, a + PI / 2, i);
-  }
-  ctx.restore();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#fff'; ctx.font = `900 ${Math.min(84, W * .16)}px ${SANS}`; ctx.fillText('SCALAR', W / 2, H * .42);
-  ctx.fillStyle = '#999'; ctx.font = `${Math.min(13, W * .032)}px ${MONO}`;
-  ctx.fillText('eat what is smaller · outgrow what hunts you', W / 2, H * .42 + Math.min(W, H) / 700 * 235 + 46);
-  ctx.fillStyle = '#666'; ctx.fillText('left stick: move  ·  right stick: aim & fire', W / 2, H * .42 + Math.min(W, H) / 700 * 235 + 66);
-  ctx.globalAlpha = .6 + .4 * Math.sin(T * 3); ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.min(14, W * .035)}px ${MONO}`;
-  ctx.fillText('TAP TO BEGIN', W / 2, H * .82); ctx.globalAlpha = 1;
-  if (best) { ctx.fillStyle = '#555'; ctx.font = `${Math.min(11, W * .028)}px ${MONO}`; ctx.fillText(String(best), W / 2, H * .82 + 24); }
-}
-
 // ------------------------------------------------------------------ menus
 let ui = [], focus = 0, inGameMenu = false, menuFrom = 'title';
 function pause() { if (state !== 'play') return; state = 'paused'; inGameMenu = true; focus = 0; js_release(); }
@@ -1304,6 +1354,17 @@ function title(text, y, size, col = menuCol()) {
   for (const [w, a] of [[size * .16, .05], [size * .08, .1]]) { ctx.strokeStyle = rgba(col, a); ctx.lineWidth = w; ctx.strokeText(text, x, y); }
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = '#fff'; ctx.fillText(text, x, y);
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+// the one-line pitch under the logo: caps, letter-spaced; splits in two when it doesn't fit
+function tagline(y) {
+  const parts = ['EAT WHAT IS SMALLER', 'OUTGROW WHAT HUNTS YOU'];
+  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(255,255,255,.78)';
+  ctx.font = `700 ${LAND ? 10 : 11}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+  const one = parts.join('  ·  '), lines = ctx.measureText(one).width < W - 40 ? [one] : parts;
+  ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 4; ctx.lineJoin = 'round';   // dark edge keeps it readable over the glowing form
+  lines.forEach((t, i) => { ctx.strokeText(t, W / 2 + 1.5, y + i * 18); ctx.fillText(t, W / 2 + 1.5, y + i * 18); });
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.restore();
 }
@@ -1412,8 +1473,10 @@ function renderMenus(overGame = false) {
   const cx = W / 2, big = LAND ? Math.min(90, H * .2) : Math.min(110, W * .165);
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
-    title('SCALAR', LAND ? H * .27 : H * .36, big);
-    let y = LAND ? H * .27 + big * .85 : Math.max(H * .36 + big * 1.35, H * .58);
+    const tY = LAND ? H * .24 : H * .36;
+    title('SCALAR', tY, big);
+    tagline(tY + big * (LAND ? .62 : .66));
+    let y = LAND ? tY + big * .85 + 14 : Math.max(tY + big * 1.35, H * .58);
     const mo = { w: 170, size: 12, gap: 2 };
     const run = loadRun(), canCont = run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
     if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
@@ -1509,5 +1572,8 @@ requestAnimationFrame(frame);
 // leaving the app mid-run (home screen, app switcher) still keeps the best score
 addEventListener('pagehide', () => { if (state === 'play' || state === 'paused') saveBest(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'play' || state === 'paused')) saveBest(); });
+// playtest helper: ?tier=n (0-13) starts a practice run at that scale, ?loop=n optional. It leaves the saved run, best and unlocks alone.
+{ const q = new URLSearchParams(location.search), t = q.get('tier');
+  if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
 // read-only hooks for automated tests
 window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
