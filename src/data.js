@@ -66,6 +66,33 @@ export const TIERS = [
 ];
 export const NT = TIERS.length;
 
+// Difficulty curve, one row per scale (same order as TIERS). Tune here.
+//   goal   mass to reach before the boss (+6 per loop)
+//   ne     hunters at the start (+1 per loop)
+//   lo/hi  hunter sizes at the start, as multiples of your starting mass (spread evenly from lo to hi)
+//   spd    enemy speed multiplier
+//   lunge  speed multiplier during a lunge; cd = seconds between lunges (gravity scales don't lunge)
+//   grav   pull strength of big bodies on the gravity scales
+//   prey   small edible enemies spawned close to you at the start
+//   hz     terrain pieces (overrides HZ[i].n)
+// Three peaks (CELL, VORTEX, GALAXY), each followed by a breather (XENOBOT, PLANET, and the loop back to QUARK).
+export const CURVE = [
+  { goal: 20, ne: 4,  lo: 2.5, hi: 8,  spd: .85, lunge: 1.7, cd: 4.6, grav: 1,   prey: 2, hz: 3 },  // QUARK     onboarding
+  { goal: 20, ne: 5,  lo: 3,   hi: 10, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1, hz: 4 },  // NUCLEUS
+  { goal: 25, ne: 5,  lo: 3.5, hi: 12, spd: .97, lunge: 2.0, cd: 4.0, grav: 1,   prey: 0 },         // ATOM
+  { goal: 30, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // PROTEIN
+  { goal: 35, ne: 9,  lo: 4.5, hi: 18, spd: 1.12, lunge: 2.6, cd: 2.6, grav: 1,  prey: 0, peak: 1 }, // CELL      peak 1
+  { goal: 28, ne: 5,  lo: 4,   hi: 12, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1 },         // XENOBOT   breather
+  { goal: 32, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // SWARM
+  { goal: 35, ne: 7,  lo: 4.5, hi: 15, spd: 1.02, lunge: 2.2, cd: 3.6, grav: 1,  prey: 0 },         // ORGANISM
+  { goal: 38, ne: 7,  lo: 4.5, hi: 17, spd: 1.04, lunge: 2.2, cd: 3.5, grav: 1,  prey: 0 },         // LATTICE
+  { goal: 40, ne: 8,  lo: 4.5, hi: 18, spd: 1.05, lunge: 2.3, cd: 3.4, grav: 1,  prey: 0 },         // SERPENT
+  { goal: 50, ne: 11, lo: 6,   hi: 26, spd: 1.2, lunge: 2.8, cd: 2.3, grav: 1,   prey: 0, peak: 1 }, // VORTEX    peak 2
+  { goal: 38, ne: 6,  lo: 4.5, hi: 15, spd: .9,  lunge: 2.1, cd: 3.8, grav: .75, prey: 2, hz: 6 }, // PLANET    breather
+  { goal: 48, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
+  { goal: 55, ne: 12, lo: 6,   hi: 26, spd: 1.3, lunge: 2.1, cd: 3.6, grav: 1.6, prey: 0, peak: 1 },  // GALAXY    peak 3
+];
+
 // stored power-ups: the middle button
 export const BOOSTS = {
   bloom:   { col: [110, 255, 150], mesh: 'skin',  from: 0, life: 18 },   // food fountain
