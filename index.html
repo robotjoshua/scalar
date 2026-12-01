@@ -43,16 +43,27 @@ const rgba = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${clamp(a, 0, 1
 const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 // ------------------------------------------------------------------ layout
+let LAND = false, UIS = 1;
 let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, FX, FY, VS = 1, LW = 1, A = 1, ms = null, as = null;
 function resize() {
   DPR = Math.min(2, devicePixelRatio || 1);
   W = innerWidth; H = (window.visualViewport && visualViewport.height) || innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
-  JR = clamp(Math.min(W, H) * 0.11, 44, 70);
-  LX = JR + 28; RX = W - JR - 28; JX = W / 2; JY = H - JR - 28;
-  DR = JR * .66; DX = W / 2; DY = H - DR - 30; FX = RX; FY = JY;
-  if (ms) { ms.cx = LX; ms.cy = JY; } if (as) { as.cx = RX; as.cy = JY; }
-  K = Math.min(W, H - JR * 2) / 520;
+  LAND = W > H * 1.15;
+  UIS = LAND && H < 560 ? .74 : 1;
+  if (LAND) {
+    // sideways: sticks on the left and right edges at thumb height, boost at the bottom centre
+    JR = clamp(H * .16, 46, 78);
+    LX = JR + 34; RX = W - JR - 34; JX = W / 2; JY = H * .66;
+    DR = JR * .58; DX = W / 2; DY = H - DR - 16; FX = RX; FY = JY;
+    K = Math.min(W * .78, H) / 430;
+  } else {
+    JR = clamp(Math.min(W, H) * 0.11, 44, 70);
+    LX = JR + 28; RX = W - JR - 28; JX = W / 2; JY = H - JR - 28;
+    DR = JR * .66; DX = W / 2; DY = H - DR - 30; FX = RX; FY = JY;
+    K = Math.min(W, H - JR * 2) / 520;
+  }
+  if (ms) { ms.cx = SET.swap ? RX : LX; ms.cy = JY; } if (as) { as.cx = SET.swap ? LX : RX; as.cy = JY; }
 }
 addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize); resize();
 
@@ -581,7 +592,7 @@ cv.addEventListener('pointerdown', e => {
   const inL = Math.hypot(e.clientX - LX, e.clientY - JY) < JR * 1.6, inR = Math.hypot(e.clientX - RX, e.clientY - JY) < JR * 1.6;
   const moveSide = SET.swap ? e.clientX >= W / 2 : e.clientX < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = e.clientX; ptr.y = e.clientY; return; }
-  if (e.clientY < H * .3 && !inL && !inR) return;
+  if (e.clientY < H * (LAND ? .16 : .3) && !inL && !inR) return;
   if (moveSide) { if (ms.id === null) grab(ms, mH(), e); }
   else if (as.id === null) grab(as, aH(), e);
 });
@@ -1315,7 +1326,7 @@ function menuKey(k) {
   else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto') go(menuFrom); }
 }
 function btn(label, cx, y, act, opts = {}) {
-  const i = ui.length, sel = focus === i, size = opts.size || 18;
+  const i = ui.length, sel = focus === i, size = (opts.size || 18) * (opts.size ? 1 : UIS);
   ctx.font = `800 ${size}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
   const w = Math.max(opts.w || 0, ctx.measureText(label).width + 40), h = size + 26, x = cx - w / 2;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -1324,7 +1335,7 @@ function btn(label, cx, y, act, opts = {}) {
   ctx.fillText(label, cx + 2.5, y + h / 2 + 1);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ui.push({ x, y, w, h, act: opts.dim ? () => {} : act });
-  return y + h + (opts.gap ?? 6);
+  return y + h + (opts.gap ?? (LAND ? 2 : 6));
 }
 function title(text, y, size, col = menuCol()) {
   ctx.save();
@@ -1366,11 +1377,11 @@ function menuBackdrop(overGame) {
 function renderMenus(overGame = false) {
   ui = [];
   menuBackdrop(overGame && state !== 'title');
-  const cx = W / 2, big = Math.min(110, W * .165);
+  const cx = W / 2, big = LAND ? Math.min(90, H * .2) : Math.min(110, W * .165);
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
-    title('SCALAR', H * .36, big);
-    let y = Math.max(H * .36 + big * 1.35, H * .58);
+    title('SCALAR', LAND ? H * .27 : H * .36, big);
+    let y = LAND ? H * .27 + big * .85 : Math.max(H * .36 + big * 1.35, H * .58);
     const mo = { w: 170, size: 12, gap: 2 };
     y = btn('PLAY', cx, y, () => start(0), mo);
     y = btn('LEVELS', cx, y, () => go('levels'), mo);
@@ -1379,26 +1390,28 @@ function renderMenus(overGame = false) {
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
   } else if (state === 'paused') {
     menuFrom = 'paused';
-    title('PAUSED', H * .3, Math.min(48, W * .1));
-    let y = H * .3 + 50;
+    const pT = LAND ? H * .18 : H * .3;
+    title('PAUSED', pT, Math.min(48, W * .1) * UIS);
+    let y = pT + 50 * UIS;
     y = btn('RESUME', cx, y, () => { state = 'play'; }, { w: 240 });
     y = btn('RESTART LEVEL', cx, y, () => restartLevel(), { w: 240 });
     y = btn('SETTINGS', cx, y, () => go('settings'), { w: 240 });
     y = btn('QUIT TO TITLE', cx, y, () => { inGameMenu = false; go('title'); }, { w: 240 });
   } else if (state === 'settings') {
-    title('SETTINGS', H * .22, Math.min(40, W * .085));
-    let y = H * .22 + 44;
+    const sT = LAND ? H * .12 : H * .22;
+    title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
+    let y = sT + 40 * UIS;
     const tog = (label, key, after) => btn(`${label}   ${SET[key] ? 'ON' : 'OFF'}`, cx, y, () => { SET[key] = !SET[key]; saveSet(); after && after(); }, { w: 300 });
     y = tog('MUSIC', 'music', () => Mus.setMusic(SET.music));
     y = tog('SOUND FX', 'sfx', () => Mus.setSfx(SET.sfx));
     y = tog('SCREEN SHAKE', 'shake');
     y = tog('GLOW', 'glow');
     y = btn(`STICKS   ${SET.swap ? 'AIM LEFT' : 'AIM RIGHT'}`, cx, y, () => { SET.swap = !SET.swap; saveSet(); js_release(); if (ms) { ms.cx = mH(); as.cx = aH(); } }, { w: 300 });
-    y = btn('BACK', cx, y + 14, () => go(menuFrom), { w: 300 });
+    y = btn('BACK', cx, y + (LAND ? 4 : 14), () => go(menuFrom), { w: 300 });
   } else if (state === 'levels') {
-    title('LEVELS', H * .14, Math.min(40, W * .085));
-    const cols = W < 560 ? 2 : 3, cw = Math.min(220, (W - 40) / cols), ch = 44, x0 = W / 2 - cols * cw / 2;
-    let y0 = H * .14 + 40;
+    title('LEVELS', LAND ? H * .1 : H * .14, Math.min(40, W * .085) * UIS);
+    const cols = W < 560 ? 2 : LAND ? 4 : 3, cw = Math.min(220, (W - 40) / cols), ch = LAND ? 40 : 44, x0 = W / 2 - cols * cw / 2;
+    let y0 = LAND ? H * .1 + 30 : H * .14 + 40;
     for (let i = 0; i < NT; i++) {
       const c = i % cols, r = (i / cols) | 0, x = x0 + c * cw, y = y0 + r * (ch + 6), open = i <= unlocked, sel = focus === ui.length;
       ctx.fillStyle = sel ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.025)'; ctx.fillRect(x + 4, y, cw - 8, ch);
@@ -1413,15 +1426,16 @@ function renderMenus(overGame = false) {
     }
     btn('BACK', cx, y0 + Math.ceil(NT / cols) * (ch + 6) + 16, () => go('title'), { w: 220 });
   } else if (state === 'howto') {
-    title('HOW TO PLAY', H * .16, Math.min(36, W * .075));
+    title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
     const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'use a stored boost · empty = dash'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
-    let y = H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
+    let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
+    const step = LAND ? 31 : 40;
     ctx.textBaseline = 'middle';
     for (const [k, v] of lines) {
       ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = `800 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(k, lx, y);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `12px ${MONO}`; ctx.fillText(v, lx, y + 16);
-      y += 40;
+      y += step;
     }
     btn('BACK', cx, y + 10, () => go(menuFrom === 'paused' ? 'paused' : 'title'), { w: 220 });
   }
