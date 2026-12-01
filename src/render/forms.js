@@ -1,5 +1,5 @@
 // Drawing the forms: depth-banded wireframes with a soft volume fill, plus the hand-animated
-// creatures (amoeba, serpent, tadpole tail, star corona). Works on either drawing surface:
+// creatures (amoeba, polyp, serpent, star corona). Works on either drawing surface:
 // the GPU context (VCtx) or a plain 2D canvas, whichever R.ctx points at.
 import { TAU, PI, clamp, lerp, angDiff, rgba, mix } from '../util.js';
 import { COL, PIECE } from '../data.js';
@@ -115,27 +115,64 @@ export const CUSTOM = {
       prev = [px, py];
     }
   },
-  tadTail(x, y, r, t, h, a) {
+  // organism level: an abstract polyp. Six petal loops around a crystal core open and close
+  // like a heartbeat; it swims by pulsing, and turns to face where it is going.
+  polyp(x, y, r, t, h, a, tk) {
     if (a <= .01) return;
-    const cx = Math.cos(h), sx = Math.sin(h), N = 26, top = [], bot = [], mid = [];
-    for (let i = 0; i <= N; i++) {
-      const s = i / N, along = -.05 - 1.9 * s;
-      const wave = Math.sin(t * 9 - s * 5.5) * .22 * s ** 1.3;
-      const half = .07 + .34 * Math.sin(Math.min(1, s * 1.25) * PI) * (1 - s * .55);
-      const px = along, py = wave;
-      const ang = Math.atan2(Math.cos(t * 9 - s * 5.5) * -5.5 * .22 * s ** 1.3, -1.9);
-      const nx = -Math.sin(ang), ny = Math.cos(ang);
-      const P = (u, v) => [x + (u * cx - v * sx) * r, y + (u * sx + v * cx) * r];
-      mid.push(P(px, py)); top.push(P(px + nx * half, py + ny * half)); bot.push(P(px - nx * half, py - ny * half));
+    const ctx = R.ctx, LW = R.LW, col = tk ? mix(COL.olive, COL.danger, tk) : COL.olive;
+    const tip = tk ? mix(COL.gold, COL.danger, tk) : COL.gold, pale = mix(col, [255, 255, 255], .45);
+    const beat = .5 + .5 * Math.sin(t * 2.1), open = .35 + .65 * beat * beat;
+    const m = mat(.95 + .12 * Math.sin(t * .6), .25 * Math.sin(t * .45), h + PI / 2 + t * .15);
+    const pr = (X, Y, Z, out) => {
+      const tx = m[0] * X + m[1] * Y + m[2] * Z, ty = m[3] * X + m[4] * Y + m[5] * Z, tz = m[6] * X + m[7] * Y + m[8] * Z;
+      const q = 1 / (1 - clamp(tz, -2, 2) * .16); out[0] = x + tx * r * q; out[1] = y + ty * r * q; out[2] = tz; return out;
+    };
+    // soft body glow
+    const g = ctx.createRadialGradient(x, y, r * .1, x, y, r * 1.25);
+    g.addColorStop(0, rgba(pale, .2 * a)); g.addColorStop(.5, rgba(col, .07 * a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.25, 0, TAU); ctx.fill();
+    const N = 6, S = 14, P = [0, 0, 0], petals = [];
+    for (let k = 0; k < N; k++) {
+      const ph = k * TAU / N + Math.sin(t * .7 + k) * .06, c = Math.cos(ph), sn = Math.sin(ph), side = [[], []], rib = [];
+      let zs = 0;
+      for (let i = 0; i <= S; i++) {
+        const u = i / S, rho = .22 + 1.0 * u * (.75 + .25 * open), w = .3 * Math.sin(PI * u) * (1 - .35 * u) * (.7 + .3 * open);
+        const lift = (1.15 - 1.5 * open) * u * u + .08 * Math.sin(t * 3 + k + u * 4) * u;   // curls up as it closes
+        for (let sd = 0; sd < 2; sd++) { const ww = sd ? -w : w; pr(rho * c - ww * sn, rho * sn + ww * c, lift, P); side[sd].push([P[0], P[1]]); zs += P[2]; }
+        pr(rho * c, rho * sn, lift - .03, P); rib.push([P[0], P[1]]);
+      }
+      petals.push({ side, rib, z: zs / (2 * (S + 1)) });
     }
-    const fin = newPath(); fin.moveTo(...top[0]); top.forEach(p => fin.lineTo(...p)); bot.slice().reverse().forEach(p => fin.lineTo(...p)); fin.closePath();
-    R.ctx.fillStyle = rgba(COL.olive, .1 * a); R.ctx.fill(fin);
-    R.ctx.strokeStyle = rgba(COL.olive, .55 * a); R.ctx.lineWidth = 1.1 * R.LW; R.ctx.stroke(fin);
-    R.ctx.strokeStyle = rgba(COL.olive, .95 * a); R.ctx.lineWidth = 2.2 * R.LW; R.ctx.beginPath(); mid.forEach((p, i) => i ? R.ctx.lineTo(...p) : R.ctx.moveTo(...p)); R.ctx.stroke();
-    R.ctx.strokeStyle = rgba(COL.olive, .6 * a); R.ctx.lineWidth = 1 * R.LW; R.ctx.beginPath();
-    for (let i = 2; i < N - 3; i += 2) { const [mx, my] = mid[i], [ax, ay] = mid[i - 2], [tx, ty] = top[i], [bx, by] = bot[i];
-      const k = .45; R.ctx.moveTo(mx + (tx - mx) * k, my + (ty - my) * k); R.ctx.lineTo(ax, ay); R.ctx.lineTo(mx + (bx - mx) * k, my + (by - my) * k); }
-    R.ctx.stroke();
+    petals.sort((p, q) => p.z - q.z);   // back petals first
+    const core = () => {
+      drawMesh(MESH.ico1, x, y, r * (.26 + .03 * beat), m, pale, a, 1.3, .35);
+      ctx.strokeStyle = rgba(col, .6 * a); ctx.lineWidth = 1.2 * LW; ctx.beginPath();
+      for (let i = 0; i <= 36; i++) { pr(Math.cos(i / 36 * TAU) * .24, Math.sin(i / 36 * TAU) * .24, 0, P); i ? ctx.lineTo(P[0], P[1]) : ctx.moveTo(P[0], P[1]); } ctx.stroke();
+    };
+    let coreDone = false;
+    for (const pt of petals) {
+      if (!coreDone && pt.z > 0) { core(); coreDone = true; }
+      const k = clamp(.55 + pt.z * .6, .3, 1);
+      const path = newPath(); pt.side[0].forEach((q, i) => i ? path.lineTo(q[0], q[1]) : path.moveTo(q[0], q[1]));
+      for (let i = pt.side[1].length - 1; i >= 0; i--) path.lineTo(pt.side[1][i][0], pt.side[1][i][1]); path.closePath();
+      ctx.fillStyle = rgba(col, .07 * k * a); ctx.fill(path);
+      ctx.strokeStyle = rgba(col, .16 * k * a); ctx.lineWidth = 5 * LW; ctx.stroke(path);
+      ctx.strokeStyle = rgba(col, .95 * k * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(path);
+      ctx.strokeStyle = rgba(pale, .5 * k * a); ctx.lineWidth = LW; ctx.beginPath();
+      pt.rib.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.stroke();
+      // cross veins
+      ctx.strokeStyle = rgba(col, .4 * k * a); ctx.beginPath();
+      for (let i = 3; i < S - 1; i += 3) { ctx.moveTo(pt.side[0][i][0], pt.side[0][i][1]); ctx.lineTo(pt.rib[i + 1][0], pt.rib[i + 1][1]); ctx.lineTo(pt.side[1][i][0], pt.side[1][i][1]); }
+      ctx.stroke();
+      const e = pt.rib[S]; ctx.fillStyle = rgba(tip, (.6 + .4 * beat) * k * a); ctx.beginPath(); ctx.arc(e[0], e[1], r * .05, 0, TAU); ctx.fill();
+    }
+    if (!coreDone) core();
+    // spores shed on each beat, drifting out behind
+    ctx.fillStyle = rgba(tip, .7 * a);
+    for (let i = 0; i < 5; i++) {
+      const u = (t * .5 + i / 5) % 1, ang = h + PI + (i - 2) * .35;
+      ctx.beginPath(); ctx.arc(x + Math.cos(ang) * r * (.5 + u * 1.1), y + Math.sin(ang) * r * (.5 + u * 1.1), r * .03 * (1 - u), 0, TAU); ctx.fill();
+    }
   },
   corona(x, y, r, t, h, a) {
     const pul = 1 + .06 * Math.sin(t * 2.3), g = R.ctx.createRadialGradient(x, y, r * .55, x, y, r * 1.9 * pul);

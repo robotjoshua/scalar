@@ -34,7 +34,7 @@ export const FORMS = [
   [{ mesh: 'membrane', col: COL.grn, fill: .1 }, { mesh: 'nucIn', col: COL.blu, k: .36 }],
   [{ mesh: 'torusC', col: COL.tan, mode: 'head' }],
   [{ mesh: 'torusC', col: COL.amb, mode: 'head' }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .38, ox: -1.05, oy: .55 }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .32, ox: -1.0, oy: -.6 }],
-  [{ custom: 'tadTail' }, { mesh: 'tadBody', col: COL.olive, mode: 'head', ox: .3, k: .95, fill: .2 }],
+  [{ custom: 'polyp' }],
   [{ mesh: 'lattice', col: COL.lattice, k: .95, fill: .14 }],
   [{ custom: 'serpent' }],
   [{ mesh: 'storm', col: COL.storm, mode: 'spin', k: .95, fill: .08 }],
