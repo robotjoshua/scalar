@@ -212,22 +212,38 @@ const MESH = {};
   // amino acids as tiny molecules: N-Ca-C backbone, carbonyl O, side chain shaped by type
   const aa = side => {
     const m = M();
-    polyline(m, [[-.62, .28, 0], [0, 0, 0], [.62, .28, 0]], false); polyline(m, [[.62, .28, 0], [.82, .68, 0]], false); polyline(m, [[0, 0, 0], [0, -.42, 0]], false);
-    merge(m, icosphere(1), 0, 0, 0, .2); merge(m, solid('octa'), -.62, .28, 0, .15); merge(m, solid('octa'), .62, .28, 0, .15); merge(m, solid('octa'), .82, .68, 0, .11);
-    merge(m, side, 0, -.68, 0, .42);
+    polyline(m, [[-.6, .38, 0], [0, .18, 0], [.6, .38, 0]], false); polyline(m, [[0, .18, 0], [0, -.2, 0]], false);
+    merge(m, icosphere(1), 0, .18, 0, .17); merge(m, icosphere(1), -.6, .38, 0, .12); merge(m, icosphere(1), .6, .38, 0, .12);
+    merge(m, side, 0, -.58, 0, .5);
     return fin(m);
   };
   MESH.aa0 = aa(solid('cube')); MESH.aa1 = aa(solid('tetra')); MESH.aa2 = aa(solid('octa')); MESH.aa3 = aa(icosphere(1));
   MESH.atmo = fin(uvSphere(6, 10, 36));
   MESH.nucIn = fin(icosphere(2, (x, y, z) => .08 * noise3(5)(x, y, z)));
-  MESH.channel = fin(merge(helix(2, .2, 3, 50, -.35), helix(2, .2, 3, 50, .35)));
-  const pump = M(); polyline(pump, Array.from({ length: 25 }, (_, i) => { const a = PI + PI * i / 24; return [.6 * Math.cos(a), -.6 * Math.sin(a) + .1, 0]; }), false);
-  polyline(pump, [[-.6, .1, 0], [-.6, -.9, 0]], false); polyline(pump, [[.6, .1, 0], [.6, -.9, 0]], false);
-  merge(pump, ring(.25, 16, 'z'), 0, -.2, 0); MESH.pump = fin(pump);
-  const mot = merge(M(), ring(.55, 28, 'z'), -.3, 0, 0);
-  for (let k = 0; k < 5; k++) { const a = k * TAU / 5; polyline(mot, [[-.3, 0, 0], [-.3 + .55 * Math.cos(a), .55 * Math.sin(a), 0]], false); }
-  polyline(mot, Array.from({ length: 30 }, (_, i) => { const t = i / 29; return [.25 + 1.05 * t, .2 * Math.sin(t * 5 * PI), .2 * Math.cos(t * 5 * PI)]; }), false);
+  // ion channel: a barrel of 7 helices around a pore
+  const chb = M();
+  for (let k = 0; k < 7; k++) { const a = k * TAU / 7, cx2 = .55 * Math.cos(a), cz2 = .55 * Math.sin(a); polyline(chb, Array.from({ length: 41 }, (_, i) => { const t = i / 40, th = t * 3.5 * TAU + a; return [cx2 + .15 * Math.cos(th), -.85 + 1.7 * t, cz2 + .15 * Math.sin(th)]; }), false); }
+  merge(chb, ring(.72, 28, 'y'), 0, -.85, 0); merge(chb, ring(.72, 28, 'y'), 0, .85, 0); merge(chb, ring(.22, 14, 'y'), 0, 0, 0);
+  MESH.channel = fin(chb);
+  // transporter pump: two clamping lobes with a binding site, plus the cytoplasmic head
+  const pump = M();
+  merge(pump, uvSphere(5, 7, 20, (x, y, z) => .1 * noise3(13)(x, y, z)), -.3, -.05, 0, .42, .82, .5);
+  merge(pump, uvSphere(5, 7, 20, (x, y, z) => .1 * noise3(17)(x, y, z)), .3, -.05, 0, .42, .82, .5);
+  merge(pump, icosphere(2), 0, .9, 0, .3); merge(pump, icosphere(1), 0, -.1, 0, .13);
+  MESH.pump = fin(pump);
+  // rotary motor (ATP synthase): membrane c-ring, central stalk, six-lobed head
+  const mot = M();
+  for (let k = 0; k < 10; k++) { const a = k * TAU / 10; polyline(mot, [[.5 * Math.cos(a), .45, .5 * Math.sin(a)], [.5 * Math.cos(a), .9, .5 * Math.sin(a)]], false); }
+  merge(mot, ring(.5, 30, 'y'), 0, .45, 0); merge(mot, ring(.5, 30, 'y'), 0, .9, 0);
+  polyline(mot, [[0, .9, 0], [0, -.2, 0]], false); polyline(mot, [[.62, .7, 0], [.62, -.45, 0], [.3, -.6, 0]], false);
+  for (let k = 0; k < 6; k++) { const a = k * TAU / 6; merge(mot, icosphere(1), .3 * Math.cos(a), -.55, .3 * Math.sin(a), .2); }
+  merge(mot, icosphere(1), 0, -.85, 0, .14);
   MESH.motor = fin(mot);
+  // tadpole body: plump head-body with eyes (the tail is painted live so it can swim)
+  const tb = uvSphere(7, 11, 28, (x, y, z) => .06 * noise3(23)(x, y, z) + .12 * Math.max(0, x), .72, .5, .55);
+  merge(tb, icosphere(1), .5, -.08, .34, .1); merge(tb, icosphere(1), .5, -.08, -.34, .1);
+  for (let k = -1; k <= 1; k += 2) polyline(tb, Array.from({ length: 8 }, (_, i) => { const t = i / 7; return [-.1 + .2 * t, .2, k * (.52 + .08 * Math.sin(t * PI))]; }), false);
+  MESH.tadBody = fin(tb);
   MESH.skin = fin(spikes(icosphere(1, (x, y, z) => .1 * noise3(2)(x, y, z)), 18, 1, 1.55, 4));
   MESH.muscle = fin(uvSphere(9, 6, 22, null, 1.4, .55, .55));
   MESH.torusC = fin(torusC(.72, .26, .62, 22, 8, 1));
@@ -304,7 +320,7 @@ const PIECE = {
   p: { mesh: 'ico2', col: COL.amb }, n: { mesh: 'ico2', col: COL.stl }, e: { mesh: 'electron', col: COL.cyn },
   C: { mesh: 'atom4', col: COL.org, k: .6 }, N: { mesh: 'atom3', col: COL.blu, k: .6 }, O: { mesh: 'atom2', col: COL.coral, k: .6 }, H: { mesh: 'atom1', col: COL.cream, k: .55 },
   a0: { mesh: 'aa0', col: COL.yel, k: 1.05 }, a1: { mesh: 'aa1', col: COL.grn, k: 1.05 }, a2: { mesh: 'aa2', col: COL.blu, k: 1.05 }, a3: { mesh: 'aa3', col: COL.coral, k: 1.05 },
-  chan: { mesh: 'channel', col: COL.yel, k: .8 }, pump: { mesh: 'pump', col: COL.cyn }, motor: { mesh: 'motor', col: COL.mag, k: .8 },
+  chan: { mesh: 'channel', col: COL.yel, k: .85 }, pump: { mesh: 'pump', col: COL.cyn, k: .9 }, motor: { mesh: 'motor', col: COL.mag, k: .95 },
   skin: { mesh: 'skin', col: COL.tan, k: .75 }, musc: { mesh: 'muscle', col: COL.coral, k: .85 },
   bot: { mesh: 'torusS', col: COL.tan, head: true },
   egg: { mesh: 'egg', col: COL.cream }, leaf: { mesh: 'leaf', col: COL.algae, head: true },
@@ -320,7 +336,7 @@ const FORMS = [
   [{ mesh: 'membrane', col: COL.grn, fill: .1 }, { mesh: 'nucIn', col: COL.blu, k: .36 }],
   [{ mesh: 'torusC', col: COL.tan, mode: 'head' }],
   [{ mesh: 'torusC', col: COL.amb, mode: 'head' }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .38, ox: -1.05, oy: .55 }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .32, ox: -1.0, oy: -.6 }],
-  [{ mesh: 'tadpole', col: COL.olive, mode: 'head' }],
+  [{ custom: 'tadTail' }, { mesh: 'tadBody', col: COL.olive, mode: 'head', ox: .3, k: .95, fill: .2 }],
   [{ mesh: 'planet', col: COL.ocean, k: .62, mode: 'tilt' }, { mesh: 'atmo', col: COL.pale, k: .7, mode: 'tilt', fill: .06, a: .22 }],
   [{ custom: 'corona' }, { mesh: 'star', col: COL.sun, k: .72 }],
   [{ mesh: 'galaxy', col: COL.nebula, mode: 'spin', k: .95 }],
@@ -350,7 +366,13 @@ const CUSTOM = {
   // mRNA threading between the subunits, tRNAs docking, and the new chain leaving the exit tunnel
   ribo(x, y, r, t, h, a, tk) {
     if (a <= .01) return;
-    const lw = LW, yy = y - r * .3, sc = (t * .35) % .14;
+    const lw = LW, yy = y - r * .3, sc = (t * .35) % .14, small = r / LW < 46;
+    if (small) {   // at gameplay size: just the strand and a short chain, so it stays readable
+      ctx.lineWidth = 1.6 * lw; ctx.strokeStyle = rgba([120, 230, 255], .8 * a); ctx.beginPath(); ctx.moveTo(x - 1.35 * r, yy); ctx.lineTo(x + 1.35 * r, yy); ctx.stroke();
+      ctx.strokeStyle = rgba([255, 120, 160], .9 * a); ctx.lineWidth = 2 * lw; ctx.beginPath(); ctx.moveTo(x + r * .3, y + r * .85);
+      for (let i = 1; i <= 6; i++) ctx.lineTo(x + r * (.3 + i * .14), y + r * (.85 + i * .08) + Math.sin(t * 3 + i) * r * .06); ctx.stroke();
+      return;
+    }
     ctx.lineWidth = 2 * lw; ctx.strokeStyle = rgba([120, 230, 255], .85 * a); ctx.beginPath();
     for (let i = 0; i <= 60; i++) { const u = i / 60, xx = x + (u * 3.4 - 1.7) * r, w = Math.sin(u * 7 + t) * r * .05; i ? ctx.lineTo(xx, yy + w) : ctx.moveTo(xx, yy + w); } ctx.stroke();
     ctx.lineWidth = 1.2 * lw; ctx.beginPath();
@@ -369,6 +391,28 @@ const CUSTOM = {
       ctx.fillStyle = rgba(c, .95 * a); ctx.beginPath(); ctx.arc(nx, ny, r * .045, 0, TAU); ctx.fill();
       px = nx; py = ny;
     }
+  },
+  tadTail(x, y, r, t, h, a) {
+    if (a <= .01) return;
+    const cx = Math.cos(h), sx = Math.sin(h), N = 26, top = [], bot = [], mid = [];
+    for (let i = 0; i <= N; i++) {
+      const s = i / N, along = -.05 - 1.9 * s;
+      const wave = Math.sin(t * 9 - s * 5.5) * .22 * s ** 1.3;
+      const half = .07 + .34 * Math.sin(Math.min(1, s * 1.25) * PI) * (1 - s * .55);
+      const px = along, py = wave;
+      const ang = Math.atan2(Math.cos(t * 9 - s * 5.5) * -5.5 * .22 * s ** 1.3, -1.9);
+      const nx = -Math.sin(ang), ny = Math.cos(ang);
+      const P = (u, v) => [x + (u * cx - v * sx) * r, y + (u * sx + v * cx) * r];
+      mid.push(P(px, py)); top.push(P(px + nx * half, py + ny * half)); bot.push(P(px - nx * half, py - ny * half));
+    }
+    const fin = new Path2D(); fin.moveTo(...top[0]); top.forEach(p => fin.lineTo(...p)); bot.slice().reverse().forEach(p => fin.lineTo(...p)); fin.closePath();
+    ctx.fillStyle = rgba(COL.olive, .1 * a); ctx.fill(fin);
+    ctx.strokeStyle = rgba(COL.olive, .55 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(fin);
+    ctx.strokeStyle = rgba(COL.olive, .95 * a); ctx.lineWidth = 2.2 * LW; ctx.beginPath(); mid.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.stroke();
+    ctx.strokeStyle = rgba(COL.olive, .6 * a); ctx.lineWidth = 1 * LW; ctx.beginPath();
+    for (let i = 2; i < N - 3; i += 2) { const [mx, my] = mid[i], [ax, ay] = mid[i - 2], [tx, ty] = top[i], [bx, by] = bot[i];
+      const k = .45; ctx.moveTo(mx + (tx - mx) * k, my + (ty - my) * k); ctx.lineTo(ax, ay); ctx.lineTo(mx + (bx - mx) * k, my + (by - my) * k); }
+    ctx.stroke();
   },
   corona(x, y, r, t, h, a) {
     const pul = 1 + .06 * Math.sin(t * 2.3), g = ctx.createRadialGradient(x, y, r * .55, x, y, r * 1.9 * pul);
@@ -557,11 +601,15 @@ function topUp(initial = false) {
 }
 function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380); pieces.push({ type, x, y, vx: rnd(-14, 14), vy: rnd(-14, 14), r: 20, seed: rnd(0, 9), born: initial ? 1 : 0 }); }
 
-function start(from = 0) {
+function start(from = 0, lp = 1, sc = 0, keep = []) {
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
-  tier = from; loop = 1; score = 0; levelScore = 0; state = 'play'; introduced = new Set(); inv = [];
+  tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3);
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
+  saveRun();
 }
+function saveRun() { try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv })); } catch (e) {} }
+function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || []); else start(0); }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -914,7 +962,7 @@ function levelUp() {
   ghostT = 1.6; morph = { from: oldTier, t: 1, h: P.h };
   const wrap = tier === NT - 1;
   if (wrap) { loop++; tier = 0; } else tier++;
-  levelScore = score; if (tier > unlocked) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
+  levelScore = score; saveRun(); if (tier > unlocked) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
   setupTier(true);
   P.h = morph.h;
   VS = Math.min(oldVS * oldR / R0, K * 2.2); cam.x = cam.y = 0;
@@ -1383,7 +1431,9 @@ function renderMenus(overGame = false) {
     title('SCALAR', LAND ? H * .27 : H * .36, big);
     let y = LAND ? H * .27 + big * .85 : Math.max(H * .36 + big * 1.35, H * .58);
     const mo = { w: 170, size: 12, gap: 2 };
-    y = btn('PLAY', cx, y, () => start(0), mo);
+    const run = loadRun();
+    if (run && (run.tier > 0 || run.loop > 1 || run.score > 0)) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
+    y = btn(run && (run.tier > 0 || run.loop > 1 || run.score > 0) ? 'NEW GAME' : 'PLAY', cx, y, () => start(0), mo);
     y = btn('LEVELS', cx, y, () => go('levels'), mo);
     y = btn('SETTINGS', cx, y, () => go('settings'), mo);
     y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
