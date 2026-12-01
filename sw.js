@@ -1,5 +1,5 @@
 // Offline cache for SCALAR. Bump VERSION when you publish a new build.
-const VERSION = 'scalar-v8';
+const VERSION = 'scalar-v9';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png', './social.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {

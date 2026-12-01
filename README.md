@@ -2,7 +2,7 @@
 
 # SCALAR
 
-**Eat what is smaller. Outgrow what hunts you.** A vector-glow arcade climb through 11 scales: quark, nucleus, atom, protein, cell, xenobot, swarm, organism, planet, star, galaxy. Then the black hole warps you back to the quark, and everything is hungrier.
+**Eat what is smaller. Outgrow what hunts you.** A vector-glow arcade climb through 14 scales: quark, nucleus, atom, protein, cell, xenobot, swarm, organism, lattice, serpent, vortex, planet, star, galaxy. Then the black hole warps you back to the quark, and everything is hungrier.
 
 ### ▶ Play: https://robotjoshua.github.io/scalar/
 

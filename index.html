@@ -72,7 +72,7 @@ const COL = {
   red: [255, 74, 58], grn: [77, 255, 122], blu: [90, 140, 255], wht: [244, 244, 244], amb: [255, 160, 64], stl: [154, 176, 216],
   cyn: [90, 224, 255], org: [255, 150, 40], cream: [255, 230, 176], coral: [255, 95, 80], tan: [240, 190, 130], yel: [255, 230, 70],
   mag: [255, 80, 230], vio: [138, 138, 255], gold: [255, 200, 80], pale: [205, 230, 255], ice: [154, 208, 255], danger: [255, 50, 50],
-  olive: [160, 230, 120], algae: [120, 255, 170], ocean: [90, 170, 255], sun: [255, 205, 90], nebula: [190, 160, 255], hole: [255, 140, 70]
+  olive: [160, 230, 120], lattice: [120, 255, 215], serpent: [215, 120, 255], frog: [120, 235, 95], heron: [215, 228, 245], whale: [80, 150, 240], storm: [205, 238, 255], pad: [90, 210, 120], algae: [120, 255, 170], ocean: [90, 170, 255], sun: [255, 205, 90], nebula: [190, 160, 255], hole: [255, 140, 70]
 };
 
 // ------------------------------------------------------------------ mesh library
@@ -219,6 +219,68 @@ const MESH = {};
   };
   MESH.aa0 = aa(solid('cube')); MESH.aa1 = aa(solid('tetra')); MESH.aa2 = aa(solid('octa')); MESH.aa3 = aa(icosphere(1));
   MESH.atmo = fin(uvSphere(6, 10, 36));
+  // LATTICE: a crystal core inside three rotating hex rings, with nodes at the corners
+  const lt = merge(M(), icosphere(1), 0, 0, 0, .45);
+  for (const [ax, ay] of [[0, 0], [PI / 2, 0], [PI / 4, PI / 3]]) {
+    const pts = Array.from({ length: 6 }, (_, i) => { const a = i * TAU / 6; let p = [Math.cos(a) * .95, Math.sin(a) * .95, 0];
+      p = [p[0], p[1] * Math.cos(ax) - p[2] * Math.sin(ax), p[1] * Math.sin(ax) + p[2] * Math.cos(ax)];
+      return [p[0] * Math.cos(ay) + p[2] * Math.sin(ay), p[1], -p[0] * Math.sin(ay) + p[2] * Math.cos(ay)]; });
+    polyline(lt, pts, true); pts.forEach(p => { merge(lt, solid('tetra'), p[0], p[1], p[2], .16); polyline(lt, [[0, 0, 0], p.map(c => c * .5)], false); });
+  }
+  MESH.lattice = fin(lt);
+  MESH.serpSeg = fin(merge(merge(M(), solid('octa')), ring(.7, 18, 'x')));
+  MESH.serpHead = fin(merge(merge(M(), icosphere(1)), ring(1.25, 24, 'x')));
+  const shard = M(); const sv = [[0, -1.2, 0], [.4, .3, 0], [-.2, .3, .35], [-.2, .3, -.35], [0, .9, 0]];
+  [[0, 1], [0, 2], [0, 3], [1, 2], [2, 3], [3, 1], [4, 1], [4, 2], [4, 3]].forEach(([a, b]) => polyline(shard, [sv[a], sv[b]], false)); MESH.shard = fin(shard);
+  const node = merge(M(), icosphere(1), 0, 0, 0, .35); polyline(node, Array.from({ length: 6 }, (_, i) => [Math.cos(i * TAU / 6) * .9, Math.sin(i * TAU / 6) * .9, 0]), true); MESH.node = fin(node);
+  MESH.coil = fin(torusC(.65, .2, .0001, 20, 7, 4));
+  MESH.glyph = fin(merge(merge(M(), solid('cube')), solid('cube'), 0, 0, 0, .5));
+  // FROG: squat body, bulging eyes, folded hind legs and front legs (faces +x)
+  const fr = uvSphere(7, 11, 26, (x, y, z) => .06 * noise3(71)(x, y, z) + .14 * Math.max(0, x) * (y < 0 ? 1 : 0), .95, .5, .7);
+  merge(fr, uvSphere(5, 8, 18), .6, -.38, .3, .22); merge(fr, uvSphere(5, 8, 18), .6, -.38, -.3, .22);
+  merge(fr, icosphere(1), .72, -.42, .36, .08); merge(fr, icosphere(1), .72, -.42, -.36, .08);
+  for (const sz of [1, -1]) {
+    polyline(fr, [[-.55, .1, .55 * sz], [-.2, .35, .95 * sz], [-.85, .42, 1.05 * sz], [-1.25, .3, .85 * sz], [-1.4, .35, 1.1 * sz]], false);
+    polyline(fr, [[-1.25, .3, .85 * sz], [-1.5, .3, .7 * sz]], false);
+    polyline(fr, [[.45, .25, .45 * sz], [.75, .45, .75 * sz], [.95, .45, .7 * sz]], false);
+  }
+  polyline(fr, Array.from({ length: 12 }, (_, i) => { const a = -.9 + 1.8 * i / 11; return [.8 + .12 * Math.cos(a), .05, .42 * Math.sin(a)]; }), false);
+  MESH.frog = fin(fr);
+  // HERON: long neck, dagger beak, wings and stilt legs
+  const hr = uvSphere(5, 8, 22, null, .7, .38, .4);
+  polyline(hr, [[.55, -.1, 0], [.85, -.55, 0], [.75, -.95, 0], [1.05, -1.05, 0]], false);
+  polyline(hr, [[1.05, -1.05, 0], [1.7, -1.0, 0], [1.05, -.97, 0]], false);
+  for (const sz of [1, -1]) {
+    const lead = Array.from({ length: 16 }, (_, i) => { const u = i / 15; return [.25 - 1.35 * u, -.3 * Math.sin(u * PI), sz * (.3 + 1.15 * Math.sin(u * PI * .9))]; });
+    const trail = Array.from({ length: 16 }, (_, i) => { const u = 1 - i / 15; return [.25 - 1.35 * u, -.12 * Math.sin(u * PI), sz * (.3 + .6 * Math.sin(u * PI * .9))]; });
+    polyline(hr, lead.concat(trail), true);
+    for (let k = 1; k < 5; k++) { const u = k / 5; polyline(hr, [[.25 - 1.35 * u, -.3 * Math.sin(u * PI), sz * (.3 + 1.15 * Math.sin(u * PI * .9))], [.25 - 1.35 * u, -.12 * Math.sin(u * PI), sz * (.3 + .6 * Math.sin(u * PI * .9))]], false); }
+  }
+  polyline(hr, [[-.65, 0, 0], [-1.15, .12, 0]], false);
+  for (const sz of [1, -1]) polyline(hr, [[-.1, .35, .12 * sz], [-.15, 1.0, .14 * sz], [-.2, 1.5, .14 * sz], [.05, 1.55, .18 * sz]], false);
+  MESH.heron = fin(hr);
+  // WHALE: long body, flukes, pectoral fins and throat grooves
+  const wh = uvSphere(8, 12, 30, (x, y, z) => -.25 * Math.max(0, -x - .3) ** 1.4 + .05 * noise3(81)(x, y, z), 1.55, .52, .55);
+  for (const sz of [1, -1]) { polyline(wh, [[-1.5, 0, 0], [-1.85, -.05, .55 * sz], [-2.15, .02, .62 * sz], [-1.95, 0, .2 * sz], [-1.85, 0, 0]], false); polyline(wh, [[.35, .3, .45 * sz], [.05, .62, .95 * sz], [-.2, .45, .55 * sz]], false); }
+  for (let k = 0; k < 6; k++) polyline(wh, Array.from({ length: 10 }, (_, i) => { const u = i / 9; return [1.4 - u * .9, .3 + .12 * Math.sin(u * PI), (-.25 + k * .1) * (1 - u * .4)]; }), false);
+  merge(wh, icosphere(1), 1.12, -.15, .42, .06); merge(wh, icosphere(1), 1.12, -.15, -.42, .06);
+  MESH.whale = fin(wh);
+  // STORM: hurricane spiral bands around a clear eye
+  const st = M();
+  for (let arm = 0; arm < 3; arm++) for (const off of [0, .1, .2]) polyline(st, Array.from({ length: 70 }, (_, i) => { const th = i / 69 * 4.3, r = .22 * Math.exp(.37 * th) * (1 + off * (1 - i / 69)) + off * .3; return [r * Math.cos(th + arm * TAU / 3), r * Math.sin(th + arm * TAU / 3), 0]; }), false);
+  merge(st, ring(.2, 30, 'z')); merge(st, ring(.12, 24, 'z'), 0, 0, .08); merge(st, ring(1.2, 64, 'z'));
+  MESH.storm = fin(st);
+  // pieces
+  const fly = merge(M(), uvSphere(3, 5, 12, null, .55, .3, .3)); polyline(fly, Array.from({ length: 13 }, (_, i) => { const a = i / 12 * TAU; return [-.05 + .3 * Math.cos(a), -.35 + .25 * Math.sin(a), .45 + .1 * Math.sin(a)]; }), true); polyline(fly, Array.from({ length: 13 }, (_, i) => { const a = i / 12 * TAU; return [-.05 + .3 * Math.cos(a), -.35 + .25 * Math.sin(a), -.45 - .1 * Math.sin(a)]; }), true);
+  merge(fly, icosphere(1), .55, -.05, 0, .16); MESH.fly = fin(fly);
+  const pad = M(); polyline(pad, Array.from({ length: 34 }, (_, i) => { const a = .28 + (TAU - .56) * i / 33; return [Math.cos(a), 0, Math.sin(a)]; }).concat([[0, 0, 0]]), true);
+  for (let k = 0; k < 7; k++) { const a = .5 + k * .8; polyline(pad, [[0, 0, 0], [Math.cos(a) * .9, 0, Math.sin(a) * .9]], false); } MESH.pad = fin(pad);
+  const kr = M(); polyline(kr, Array.from({ length: 14 }, (_, i) => { const a = -.4 + 2.6 * i / 13; return [.8 * Math.cos(a), .8 * Math.sin(a) - .3, 0]; }), false);
+  for (let i = 0; i < 7; i++) { const a = -.2 + 2.2 * i / 6; polyline(kr, [[.8 * Math.cos(a), .8 * Math.sin(a) - .3, 0], [.55 * Math.cos(a), .55 * Math.sin(a) - .3, .15]], false); }
+  polyline(kr, [[.75, -.6, 0], [1.15, -1.0, 0]], false); polyline(kr, [[.75, -.6, 0], [1.25, -.8, 0]], false); MESH.krill = fin(kr);
+  const sq = merge(M(), uvSphere(4, 6, 16, null, .32, .7, .32), 0, -.3, 0); for (let k = 0; k < 6; k++) { const a = k * TAU / 6; polyline(sq, Array.from({ length: 8 }, (_, i) => { const u = i / 7; return [.18 * Math.cos(a) + .1 * Math.sin(u * 5), .35 + u * .75, .18 * Math.sin(a)]; }), false); } MESH.squid = fin(sq);
+  MESH.cloud = fin(merge(merge(merge(M(), uvSphere(4, 6, 16), -.35, .1, 0, .45), uvSphere(4, 6, 16), .3, .05, 0, .5), uvSphere(4, 6, 16), 0, -.25, 0, .5));
+  const bo = M(); polyline(bo, [[-.2, -1, 0], [.25, -.15, 0], [-.1, -.1, 0], [.3, 1, 0], [-.15, .1, 0], [.15, .05, 0], [-.2, -1, 0]], false); MESH.bolt = fin(bo);
   MESH.nucIn = fin(icosphere(2, (x, y, z) => .08 * noise3(5)(x, y, z)));
   // ion channel: a barrel of 7 helices around a pore
   const chb = M();
@@ -324,6 +386,11 @@ const PIECE = {
   skin: { mesh: 'skin', col: COL.tan, k: .75 }, musc: { mesh: 'muscle', col: COL.coral, k: .85 },
   bot: { mesh: 'torusS', col: COL.tan, head: true },
   egg: { mesh: 'egg', col: COL.cream }, leaf: { mesh: 'leaf', col: COL.algae, head: true },
+  fly: { mesh: 'fly', col: [200, 200, 160] }, pad: { mesh: 'pad', col: COL.pad, k: .9 },
+  krill: { mesh: 'krill', col: [255, 140, 120], k: .8 }, squid: { mesh: 'squid', col: [255, 190, 230], k: .85 },
+  shard: { mesh: 'shard', col: [150, 255, 225], k: .9 }, node: { mesh: 'node', col: [255, 230, 150], k: .9 },
+  coil: { mesh: 'coil', col: [235, 150, 255] }, glyph: { mesh: 'glyph', col: [150, 200, 255], k: .9 },
+  cloud: { mesh: 'cloud', col: COL.storm }, bolt: { mesh: 'bolt', col: [255, 240, 120], k: .9 },
   rock: { mesh: 'rock', col: COL.tan }, crys: { mesh: 'crystal', col: COL.ice },
   gas: { mesh: 'gas', col: COL.nebula }, sunlet: { mesh: 'sunlet', col: COL.sun, k: .7 },
 };
@@ -332,18 +399,21 @@ const FORMS = [
   [{ mesh: 'tri', col: COL.red, mode: 'head' }],
   [{ mesh: 'clusA', col: COL.amb }, { mesh: 'clusB', col: COL.stl }, { mesh: 'orbits', col: COL.cyn, k: .9, fill: 0 }],
   [{ mesh: 'atom4', col: COL.org, k: .6 }],
-  [{ mesh: 'riboL', col: COL.vio, oy: .22, mode: 'rock', fill: .14 }, { mesh: 'riboLrna', col: [255, 140, 210], oy: .22, mode: 'rock', fill: 0, a: .8 }, { mesh: 'riboS', col: COL.gold, oy: -.55, mode: 'rock', fill: .14 }, { mesh: 'riboSrna', col: [255, 236, 170], oy: -.55, mode: 'rock', fill: 0, a: .8 }, { custom: 'ribo' }],
+  [{ custom: 'amoeba' }],
   [{ mesh: 'membrane', col: COL.grn, fill: .1 }, { mesh: 'nucIn', col: COL.blu, k: .36 }],
   [{ mesh: 'torusC', col: COL.tan, mode: 'head' }],
   [{ mesh: 'torusC', col: COL.amb, mode: 'head' }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .38, ox: -1.05, oy: .55 }, { mesh: 'torusS', col: COL.tan, mode: 'head', k: .32, ox: -1.0, oy: -.6 }],
   [{ custom: 'tadTail' }, { mesh: 'tadBody', col: COL.olive, mode: 'head', ox: .3, k: .95, fill: .2 }],
+  [{ mesh: 'lattice', col: COL.lattice, k: .95, fill: .14 }],
+  [{ custom: 'serpent' }],
+  [{ mesh: 'storm', col: COL.storm, mode: 'spin', k: .95, fill: .08 }],
   [{ mesh: 'planet', col: COL.ocean, k: .62, mode: 'tilt' }, { mesh: 'atmo', col: COL.pale, k: .7, mode: 'tilt', fill: .06, a: .22 }],
   [{ custom: 'corona' }, { mesh: 'star', col: COL.sun, k: .72 }],
   [{ mesh: 'galaxy', col: COL.nebula, mode: 'spin', k: .95 }],
 ];
 const SPECIAL_ENEMY = {
   6: [{ mesh: 'cone', col: COL.pale, fill: 0, mode: 'upright' }],
-  10: [{ mesh: 'blackhole', col: COL.hole, mode: 'spin', fill: .05 }],
+  13: [{ mesh: 'blackhole', col: COL.hole, mode: 'spin', fill: .05 }],
 };
 const enemyForm = ti => SPECIAL_ENEMY[ti] || FORMS[ti + 1];
 
@@ -356,6 +426,9 @@ const TIERS = [
   { name: 'XENOBOT', scale: '10⁻³ m', col: COL.tan, food: COL.cream, pieces: ['skin', 'musc'], recipe: () => ['skin', 'skin', 'skin', 'musc', 'musc'] },
   { name: 'SWARM', scale: '10⁻² m', col: COL.amb, food: COL.ice, pieces: ['bot'], recipe: L => Array(3 + L).fill('bot') },
   { name: 'ORGANISM', scale: '10⁻¹ m', col: COL.olive, food: COL.algae, pieces: ['egg', 'leaf'], recipe: () => ['egg', 'egg', 'leaf', 'leaf'] },
+  { name: 'LATTICE', scale: '10⁰ m', col: COL.lattice, food: [190, 255, 235], pieces: ['shard', 'node'], recipe: () => ['shard', 'shard', 'shard', 'node', 'node'] },
+  { name: 'SERPENT', scale: '10¹ m', col: COL.serpent, food: [240, 200, 255], pieces: ['coil', 'glyph'], recipe: () => ['coil', 'coil', 'coil', 'glyph', 'glyph'] },
+  { name: 'VORTEX', scale: '10⁵ m', col: COL.storm, food: [220, 240, 255], pieces: ['cloud', 'bolt'], recipe: () => ['cloud', 'cloud', 'cloud', 'bolt', 'bolt'] },
   { name: 'PLANET', scale: '10⁷ m', col: COL.ocean, food: COL.pale, pieces: ['rock', 'crys'], recipe: () => ['rock', 'rock', 'rock', 'crys', 'crys'], gravity: true },
   { name: 'STAR', scale: '10⁹ m', col: COL.sun, food: COL.cream, pieces: ['gas', 'rock'], recipe: () => ['gas', 'gas', 'gas', 'gas'], gravity: true },
   { name: 'GALAXY', scale: '10²¹ m', col: COL.nebula, food: COL.wht, pieces: ['sunlet', 'gas'], recipe: () => ['sunlet', 'sunlet', 'sunlet', 'sunlet', 'sunlet'], gravity: true },
@@ -390,6 +463,56 @@ const CUSTOM = {
       ctx.strokeStyle = rgba(c, .9 * a); ctx.lineWidth = 2 * lw; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx, ny); ctx.stroke();
       ctx.fillStyle = rgba(c, .95 * a); ctx.beginPath(); ctx.arc(nx, ny, r * .045, 0, TAU); ctx.fill();
       px = nx; py = ny;
+    }
+  },
+  // protein level: a living amoeba. Pseudopods push out and pull back; layered contours give it volume
+  amoeba(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const vio = tk ? mix(COL.vio, COL.danger, tk) : COL.vio, gold = tk ? mix(COL.gold, COL.danger, tk) : COL.gold, pink = [255, 140, 210];
+    const pods = [0, 1, 2, 3].map(k => [k * 1.62 + Math.sin(t * .31 + k * 2.1) * .6 + h * .3, Math.max(0, Math.sin(t * .72 + k * 1.9)) ** 1.5]);
+    const rad = (th, lag = 0) => {
+      let v = 1 + .1 * Math.sin(3 * th + (t - lag) * .9) + .07 * Math.sin(5 * th - (t - lag) * 1.3 + 1) + .04 * Math.sin(8 * th + (t - lag) * 2.1);
+      for (const [ph, ext] of pods) { const d = angDiff(th, ph); v += .42 * ext * Math.exp(-d * d / .07); }
+      return v;
+    };
+    const path = (k, lag, oy) => { const p = new Path2D(); for (let i = 0; i <= 72; i++) { const th = i / 72 * TAU, rr = r * k * rad(th, lag); const px = x + Math.cos(th) * rr, py = y + oy + Math.sin(th) * rr * .86; i ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); return p; };
+    const outer = path(1, 0, 0), small = r / LW < 46;
+    const g = ctx.createRadialGradient(x - r * .3, y - r * .35, r * .1, x, y, r * 1.3);
+    g.addColorStop(0, rgba(gold, .18 * a)); g.addColorStop(.55, rgba(vio, .12 * a)); g.addColorStop(1, rgba(vio, .02 * a));
+    ctx.fillStyle = g; ctx.fill(outer);
+    ctx.strokeStyle = rgba(vio, .18 * a); ctx.lineWidth = 7 * LW; ctx.stroke(outer);
+    ctx.strokeStyle = rgba(vio, .95 * a); ctx.lineWidth = 2 * LW; ctx.stroke(outer);
+    // inner contours (ectoplasm -> endoplasm), lagging behind the membrane
+    ctx.strokeStyle = rgba(mix(vio, gold, .4), .55 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(path(.86, .35, r * .02));
+    ctx.strokeStyle = rgba(gold, .45 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(path(.66, .7, r * .04));
+    if (!small) ctx.strokeStyle = rgba(gold, .3 * a), ctx.lineWidth = LW, ctx.stroke(path(.45, 1.1, r * .06));
+    // granules streaming in the cytoplasm
+    ctx.fillStyle = rgba([255, 235, 200], .7 * a);
+    for (let i = 0; i < (small ? 10 : 34); i++) { const th = i * 2.399 + t * (.12 + (i % 3) * .05), q = .15 + ((i * .37) % .6); const rr = r * q * rad(th, .5); ctx.beginPath(); ctx.arc(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .86, r * (.018 + (i % 4) * .006), 0, TAU); ctx.fill(); }
+    // nucleus
+    const nx = x + Math.cos(t * .2) * r * .12, ny = y + Math.sin(t * .17) * r * .1;
+    ctx.strokeStyle = rgba(gold, .9 * a); ctx.lineWidth = 1.6 * LW; ctx.beginPath(); ctx.ellipse(nx, ny, r * .22, r * .18, t * .1, 0, TAU); ctx.stroke();
+    ctx.fillStyle = rgba(gold, .25 * a); ctx.fill();
+    if (small) return;
+    // RNA coils drifting inside
+    ctx.strokeStyle = rgba(pink, .75 * a); ctx.lineWidth = 1.3 * LW;
+    for (let j = 0; j < 4; j++) { const th0 = j * 1.7 + t * .15, rr0 = r * .45; ctx.beginPath(); for (let i = 0; i <= 26; i++) { const u = i / 26, cx2 = x + Math.cos(th0) * rr0 + Math.cos(th0 + 1.3) * r * .3 * u, cy2 = y + (Math.sin(th0) * rr0 + Math.sin(th0 + 1.3) * r * .3 * u) * .86, w = Math.sin(u * 22 + t * 3) * r * .04; const px = cx2 - Math.sin(th0 + 1.3) * w, py = cy2 + Math.cos(th0 + 1.3) * w; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke(); }
+    // new protein chain leaving from the trailing edge
+    const back = h + PI, br = r * rad(back); let px = x + Math.cos(back) * br * .95, py = y + Math.sin(back) * br * .86;
+    for (let i = 1; i <= 12; i++) { const u = i / 12, ang = back + Math.sin(t * 2 + i * .7) * .25, nx2 = px + Math.cos(ang) * r * .1, ny2 = py + Math.sin(ang) * r * .1, c = [lerp(80, 255, u), lerp(140, 80, Math.abs(u - .5) * 2), lerp(255, 80, u)];
+      ctx.strokeStyle = rgba(c, .9 * a); ctx.lineWidth = 2 * LW; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(nx2, ny2); ctx.stroke();
+      ctx.fillStyle = rgba(c, .95 * a); ctx.beginPath(); ctx.arc(nx2, ny2, r * .04, 0, TAU); ctx.fill(); px = nx2; py = ny2; }
+  },
+  serpent(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const col = tk ? mix(COL.serpent, COL.danger, tk) : COL.serpent, cx = Math.cos(h), sx = Math.sin(h), n = 9;
+    let prev = null;
+    for (let i = n - 1; i >= 0; i--) {
+      const u = i / (n - 1), along = .55 - u * 2.3, side = Math.sin(t * 4 - u * 5) * .38 * u;
+      const px = x + (along * cx - side * sx) * r, py = y + (along * sx + side * cx) * r, sz = r * (i === 0 ? .42 : .3 * (1 - u * .45));
+      if (prev) { ctx.strokeStyle = rgba(col, .5 * a); ctx.lineWidth = 1.4 * LW; ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(px, py); ctx.stroke(); }
+      drawMesh(i === 0 ? MESH.serpHead : MESH.serpSeg, px, py, sz, mat(.5, t * .8 + i * .5, h), i === 0 ? mix(col, [255, 255, 255], .3) : col, a, 1.25, .2);
+      prev = [px, py];
     }
   },
   tadTail(x, y, r, t, h, a) {
@@ -448,7 +571,7 @@ function drawPiece(type, x, y, r, t, seed, a = 1) {
 // ------------------------------------------------------------------ generative music
 const Mus = (() => {
   let ac = null, master, send, padF, padG, oscs = [], on = true, musG, sfxG, cur, mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, key = 0, inten = 0, danger = 0, noiseBuf = null, pat = [];
-  const ROOTS = [45, 47, 43, 48, 50, 46, 52, 41, 44, 49, 40], SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22], CH = [0, -4, 3, -2];
+  const ROOTS = [45, 47, 43, 48, 50, 46, 52, 41, 39, 43, 38, 44, 49, 40], SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22], CH = [0, -4, 3, -2];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   function setPattern() { let s = tier * 7919 + 13; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280; pat = Array.from({ length: 16 }, () => r()); }
   function init() {
@@ -525,9 +648,12 @@ const Mus = (() => {
         case 5: pluck(1300, t, .03, .035 * g, 'square', false); pluck(1700, t + .03, .03, .025 * g, 'square', false); break;   // cilia darts
         case 6: pluck(800, t, .14, .035 * g, 'sine', true, 2.3); break;                                                         // drones
         case 7: pluck(140, t, .22, .12 * g, 'sine', false, .5); noise(t, .12, .04, 700); break;                                // spit
-        case 8: pluck(75, t, .35, .16 * g, 'sine', false, .6); noise(t, .3, .08, 300); break;                                  // meteor
-        case 9: pluck(380, t, .28, .04 * g, 'sawtooth', true, 4); noise(t, .2, .03, 4000); break;                              // flare
-        case 10: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
+        case 8: pluck(520, t, .16, .06 * g, 'sine', false, .35); noise(t, .06, .03, 2200); break;                               // tongue
+        case 9: pluck(1250, t, .9, .05 * g, 'sine', true, .55); break;                                                          // sonar
+        case 10: noise(t, .18, .1 * g, 5200); pluck(160, t, .22, .06 * g, 'sawtooth', false, .4); break;                     // lightning
+        case 11: pluck(75, t, .35, .16 * g, 'sine', false, .6); noise(t, .3, .08, 300); break;                                 // meteor
+        case 12: pluck(380, t, .28, .04 * g, 'sawtooth', true, 4); noise(t, .2, .03, 4000); break;                             // flare
+        case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
       }
     },
     zap() { if (!ac) return; noise(ac.currentTime, .06, .04, 5000); },
@@ -548,6 +674,7 @@ let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], hel
 let cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
+let boss = null, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let ghosts = [], ghostT = 0, morph = null, shots = [], fireCD = 0, armed = false, firing = false, fireId = null, target = null;
 try { best = +localStorage.getItem('scalar_best3') || 0; } catch (e) {}
@@ -565,7 +692,9 @@ function setupTier(fade = false) {
   for (let i = 0; i < ne; i++) spawnEnemy(lerp(4.5, 22, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
-  shots = [];
+  shots = []; boss = null; bossDead = 0; bBullets = [];
+  makeHazards(); makeAllies();
+  if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
   // currents: a few slow vortices per tier
   let s = tier * 131 + loop * 17 + 7; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
@@ -601,15 +730,16 @@ function topUp(initial = false) {
 }
 function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380); pieces.push({ type, x, y, vx: rnd(-14, 14), vy: rnd(-14, 14), r: 20, seed: rnd(0, 9), born: initial ? 1 : 0 }); }
 
-function start(from = 0, lp = 1, sc = 0, keep = []) {
+function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}) {
+  muts = Object.assign({}, mm);
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
-  tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3);
+  tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
-function saveRun() { try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv })); } catch (e) {} }
+function saveRun() { try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts })); } catch (e) {} }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || []); else start(0); }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}); else start(0); }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -664,6 +794,7 @@ addEventListener('keydown', e => {
   if (k === 'f' || k === 'j') firing = true;
   if (k === 'n' && e.shiftKey && state === 'play' && !trans) grow(GOAL() - P.mass + .01);
   if (k === 'g' && e.shiftKey && state === 'play' && !trans) grow(3);
+  if (k === 'k' && e.shiftKey && state === 'play' && boss) for (const p of boss.pts) hitWeak(p, 999, p.x || 0, p.y || 0);
   if (k === 'b' && e.shiftKey && state === 'play') { const ks = Object.keys(BOOSTS); dbgB = (dbgB + 1) % ks.length; collectBoost({ type: ks[dbgB], x: P.x + 40, y: P.y }); }
 });
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if ((k === 'f' || k === 'j') && fireId === null) firing = false; });
@@ -719,6 +850,12 @@ function update(rdt) {
     }
     if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
     b.x += b.vx * dt; b.y += b.vy * dt;
+    if (boss && b.life > 0) {
+      for (const p of boss.pts) { if (p.hp <= 0 || b.life <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(b.x - px, b.y - py) < wpR() * 1.35) { hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0; } }
+      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }
+    }
+    for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
+    hazards = hazards.filter(h => !h.dead);
     for (const e of enemies) {
       if (b.life <= 0 || e.dead || b.hit.has(e)) continue;
       if (Math.hypot(b.x - e.x, b.y - e.y) < e.r * .85) {
@@ -741,11 +878,12 @@ function update(rdt) {
   if (wantDash && inv.length) { activate(inv.shift()); wantDash = false; }
   if (wantDash && P.dash <= 0 && !trans) {
     const dl = Math.hypot(ix, iy), dxn = dl > .1 ? ix / dl : Math.cos(P.h), dyn = dl > .1 ? iy / dl : Math.sin(P.h);
-    P.vx = dxn * 1100 * (R0 / P.r) ** .1; P.vy = dyn * 1100 * (R0 / P.r) ** .1; P.dash = 1.4; P.inv = Math.max(P.inv, .3);
+    P.vx = dxn * 1100 * (R0 / P.r) ** .1; P.vy = dyn * 1100 * (R0 / P.r) ** .1; P.dash = 1.4 * (.7 ** mu('reflex')); P.inv = Math.max(P.inv, .3);
     burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash();
   }
   wantDash = false;
-  const spd = 480 * (R0 / P.r) ** .15 * (1 - .012 * held.length);
+  let spd = 480 * (R0 / P.r) ** .15 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
+  for (const h of hazards) if (h.kind === 'slow' && Math.hypot(P.x - h.x, P.y - h.y) < h.r) spd *= .55;
   const pushing = Math.hypot(ix, iy) > .05;
   const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? 11 : 6));
   P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k;
@@ -792,7 +930,7 @@ function update(rdt) {
   blasterT = Math.max(0, blasterT - dt);
 
   // --- food
-  const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2;
+  const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw'));
   for (const f of foods) {
     f.born = Math.min(1, f.born + dt * 2);
     const [fx, fy] = flow(f.x, f.y);
@@ -802,7 +940,7 @@ function update(rdt) {
     const d = Math.hypot(f.x - P.x, f.y - P.y);
     if (d < magR && d > 1) { const pull = (magnet > 0 ? 900 : 260) * dt / d; f.x -= (f.x - P.x) * pull * .5; f.y -= (f.y - P.y) * pull * .5; }
     if (d < P.r + f.r) {
-      f.dead = true; const mlt = bumpCombo(); grow(.09); score += Math.round(10 * mlt * loop);
+      f.dead = true; const mlt = bumpCombo(); grow(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop);
       burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo);
     }
   }
@@ -878,7 +1016,7 @@ function update(rdt) {
   }
   const lost = enemies.filter(e => e.dead && !e.eatenByPlayer).length;
   enemies = enemies.filter(e => !e.dead);
-  for (let i = 0; i < lost; i++) spawnEnemy(P.mass * rnd(1.2, 1.7));
+  if (!boss && !bossDead) for (let i = 0; i < lost; i++) spawnEnemy(P.mass * rnd(1.2, 1.7));
   foods = foods.filter(f => !f.dead);
 
   if (!flipped && enemies.some(e => P.r > e.r * 1.08)) {
@@ -897,7 +1035,10 @@ function update(rdt) {
   rings = rings.filter(r => (r.t += dt) < r.dur);
   topUp();
 
-  if (P.mass >= GOAL()) levelUp();
+  if (!boss && !bossDead && P.mass >= GOAL()) spawnBoss();
+  if (boss) updateBoss(dt);
+  if (bossDead > 0 && (bossDead -= dt) <= 0) offerMutations();
+  updateHazards(dt); updateAllies(dt);
 }
 
 const BOOSTS = {
@@ -921,6 +1062,7 @@ function shatter(e) {
   spawnFood(e.x, e.y, Math.round(8 + e.mass * 1.5), 240);
 }
 function blast(x, y, rad, dmgFrac, col) {
+  if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(px - x, py - y) < rad + wpR()) hitWeak(p, p.max * .45 * dmgFrac * 2, px, py); }
   rings.push({ x, y, r: 10, t: 0, dur: .7, col, blast: rad }); rings.push({ x, y, r: rad * .2, t: 0, dur: 1, col: COL.wht });
   burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat();
   for (const e of enemies) {
@@ -940,7 +1082,7 @@ function collectBoost(b) {
   const B = BOOSTS[b.type];
   burst(b.x, b.y, B.col, 20, 220, .5); rings.push({ x: b.x, y: b.y, r: 20, t: 0, dur: .7, col: B.col }); Mus.pickup(8);
   if (!introduced.has(b.type)) { introduced.add(b.type); banner = b.type; bannerT = 2; }
-  if (inv.length >= 3) activate(b.type); else { inv.push(b.type); usePulse = .6; }
+  if (inv.length >= 3 + mu('cell')) activate(b.type); else { inv.push(b.type); usePulse = .6; }
 }
 function activate(type) {
   const B = BOOSTS[type], b = { type, x: P.x, y: P.y };
@@ -950,6 +1092,154 @@ function activate(type) {
   if (b.type === 'blaster') blasterT = 8;
   if (b.type === 'mines') for (let i = 0; i < 5; i++) { const a = i * TAU / 5 + rnd(-.3, .3); mines.push({ x: P.x, y: P.y, vx: Math.cos(a) * 320 + P.vx * .3, vy: Math.sin(a) * 320 + P.vy * .3, t: 0, arm: .8 }); }
   if (b.type === 'nova') { novaT = .9; P.inv = Math.max(P.inv, 1.4); }
+}
+const MUTS = {
+  swift:  ['SWIFT', 'move 12% faster'],
+  maw:    ['WIDE MAW', 'pull food from farther away'],
+  skin:   ['THICK SKIN', 'hits cost 30% less mass'],
+  trig:   ['HAIR TRIGGER', 'fire 20% faster'],
+  split:  ['SPLIT SHOT', '+1 projectile per shot'],
+  dense:  ['DENSE CORE', 'shots hit 20% harder'],
+  forage: ['FORAGER', 'food is worth 20% more'],
+  cell:   ['BOOST CELL', 'hold +1 boost; start each level with one'],
+  reflex: ['REFLEX', 'dash recharges 30% faster'],
+  escort: ['ESCORT', '+1 ally follows and fights'],
+};
+const mu = k => muts[k] || 0;
+function offerMutations() {
+  const keys = Object.keys(MUTS).filter(k => !(k === 'escort' && allyCount() >= 5));
+  for (let i = keys.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [keys[i], keys[j]] = [keys[j], keys[i]]; }
+  mutChoices = keys.slice(0, 3); state = 'mutate'; inGameMenu = true; focus = 0; js_release();
+}
+function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; levelUp(); }
+const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort'));
+
+// ---- bosses: a giant of the next scale with weak points; break them all to grow up
+const BOSS_NAMES = ['GIANT NUCLEUS', 'HEAVY ATOM', 'THE AMOEBA', 'MOTHER CELL', 'ALPHA XENOBOT', 'THE HIVE', 'THE PIPETTE', 'THE LATTICE', 'WORLD SERPENT', 'THE MAELSTROM', 'WORLD-EATER', 'RED GIANT', 'GALACTIC CORE', 'THE SINGULARITY'];
+function spawnBoss() {
+  for (const e of enemies) { burst(e.x, e.y, COL.danger, 14, 200, .5); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .7, col: COL.danger }); }
+  enemies = [];
+  const a = rnd(0, TAU), d = 560 * (P.r / R0) ** .5;
+  const n = 3 + Math.floor(tier / 3) + Math.min(2, loop - 1), r = P.r * 2.5;
+  boss = { x: P.x + Math.cos(a) * d, y: P.y + Math.sin(a) * d, vx: 0, vy: 0, r, h: 0, t: 0, atk: 2.4, pat: 0, born: 0, seed: rnd(0, 9),
+    pts: Array.from({ length: n }, (_, i) => ({ a: i * TAU / n, hp: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), max: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), hitT: 0 })) };
+  banner = 'b:' + tier; bannerT = 2.6; shake = 1; Mus.rise();
+}
+const wpPos = p => [boss.x + Math.cos(p.a + boss.t * .55) * boss.r * .92, boss.y + Math.sin(p.a + boss.t * .55) * boss.r * .92];
+const wpR = () => boss.r * .17;
+function hitWeak(p, dmg, x, y) {
+  if (p.hp <= 0) return;
+  p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3);
+  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); spawnFood(px, py, 10, 260); shake = .6; Mus.eat(); score += 400 * loop; }
+  if (boss.pts.every(q => q.hp <= 0)) killBoss();
+}
+function killBoss() {
+  const b = boss; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2;
+  for (let i = 0; i < 4; i++) rings.push({ x: b.x, y: b.y, r: b.r * (.4 + i * .3), t: -i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
+  burst(b.x, b.y, TIERS[tier].col, 90, b.r * 4, 1.2); burst(b.x, b.y, COL.wht, 40, b.r * 3, .8);
+  spawnFood(b.x, b.y, 60, b.r * 3); Mus.build(); Mus.eat();
+  score += 3000 * (tier + 1) * loop;
+}
+
+// ---- hazards: each scale has its own terrain
+const HZ = [
+  { kind: 'zap', n: 5, col: [255, 90, 200] },              // quark: gluon flux tubes
+  { kind: 'drain', n: 5, col: [190, 255, 80] },            // nucleus: decay zones
+  { kind: 'slow', n: 5, col: [110, 190, 255] },            // atom: static clouds
+  { kind: 'drain', n: 4, col: [255, 140, 60], pulse: 1 },  // protein: heat pockets
+  { kind: 'wall', n: 6, col: [90, 255, 140] },             // cell: membrane walls
+  { kind: 'drain', n: 6, col: [210, 255, 120], move: 1 },  // xenobot: acid droplets
+  { kind: 'pull', n: 3, col: [200, 230, 255] },            // swarm: suction currents
+  { kind: 'wall', n: 6, col: [190, 160, 110] },            // organism: stones
+  { kind: 'slow', n: 6, col: [110, 240, 200] },            // lattice: crystal fields
+  { kind: 'pull', n: 3, col: [210, 130, 255] },            // serpent: gravity knots
+  { kind: 'zap', n: 6, col: [255, 245, 150] },             // vortex: lightning walls
+  { kind: 'rock', n: 10, col: [220, 190, 150] },           // planet: asteroids
+  { kind: 'drain', n: 4, col: [255, 200, 80], pulse: 1 },  // star: flare zones
+  { kind: 'pull', n: 3, col: [255, 140, 70], core: 1 },    // galaxy: black-hole storms
+];
+function makeHazards() {
+  hazards = [];
+  const cfg = HZ[tier], n = cfg.n + Math.min(3, loop - 1);
+  for (let i = 0; i < n; i++) {
+    const a = rnd(0, TAU), d = rnd(380, ARENA - 160), x = Math.cos(a) * d, y = Math.sin(a) * d;
+    if (cfg.kind === 'zap' || cfg.kind === 'wall') { const ang = rnd(0, PI), L = rnd(240, 420); hazards.push({ kind: cfg.kind, x1: x - Math.cos(ang) * L / 2, y1: y - Math.sin(ang) * L / 2, x2: x + Math.cos(ang) * L / 2, y2: y + Math.sin(ang) * L / 2, col: cfg.col, ph: rnd(0, 9) }); }
+    else if (cfg.kind === 'rock') hazards.push({ kind: 'rock', x, y, vx: rnd(-60, 60), vy: rnd(-60, 60), r: rnd(24, 42), hp: 3, col: cfg.col, spin: rnd(0, 9) });
+    else hazards.push({ kind: cfg.kind, x, y, vx: cfg.move ? rnd(-30, 30) : 0, vy: cfg.move ? rnd(-30, 30) : 0, r: cfg.kind === 'pull' ? rnd(230, 300) : rnd(130, 210), col: cfg.col, pulse: !!cfg.pulse, core: !!cfg.core, ph: rnd(0, 9) });
+  }
+}
+const zoneOn = z => !z.pulse || ((T + z.ph) % 5) < 3;
+function segDist(px, py, h) { const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L2 = dx * dx + dy * dy, t = clamp(((px - h.x1) * dx + (py - h.y1) * dy) / L2, 0, 1); const qx = h.x1 + dx * t, qy = h.y1 + dy * t; return [Math.hypot(px - qx, py - qy), qx, qy]; }
+function hazardHit(fx, fy, frac) {
+  if (P.inv > 0) return;
+  P.inv = 1; shake = .7; hurt = .7; Mus.hit();
+  const a = Math.atan2(P.y - fy, P.x - fx); P.vx += Math.cos(a) * 420; P.vy += Math.sin(a) * 420;
+  burst(P.x, P.y, COL.danger, 16, 240, .5);
+  if (P.mass > 1.2) grow(-Math.max(.3, P.mass * frac * (.7 ** mu('skin'))));
+}
+function updateHazards(dt) {
+  for (const h of hazards) {
+    if (h.kind === 'zap' || h.kind === 'wall') {
+      const [d, qx, qy] = segDist(P.x, P.y, h);
+      if (h.kind === 'wall' && d < P.r * .85) { const nx = (P.x - qx) / (d || 1), ny = (P.y - qy) / (d || 1), push = P.r * .85 - d; P.x += nx * push; P.y += ny * push; const vn = P.vx * nx + P.vy * ny; if (vn < 0) { P.vx -= vn * nx * 1.5; P.vy -= vn * ny * 1.5; } }
+      if (h.kind === 'zap' && d < P.r * .55 + 8) hazardHit(qx, qy, .1);
+      continue;
+    }
+    if (h.vx || h.vy) { h.x += h.vx * dt; h.y += h.vy * dt; const r = Math.hypot(h.x, h.y); if (r > ARENA - (h.r || 40)) { h.vx *= -1; h.vy *= -1; h.x *= (ARENA - (h.r || 40)) / r; h.y *= (ARENA - (h.r || 40)) / r; } }
+    const d = Math.hypot(P.x - h.x, P.y - h.y);
+    if (h.kind === 'rock') { h.spin += dt; if (d < h.r + P.r * .6) hazardHit(h.x, h.y, .12); continue; }
+    if (h.kind === 'drain' && zoneOn(h) && d < h.r) { if (P.mass > 1.3) grow(-.35 * dt * Math.sqrt(P.mass) * (.7 ** mu('skin'))); if (Math.random() < .3) burst(P.x, P.y, h.col, 1, 90, .4); }
+    if (h.kind === 'pull' && d < h.r && d > 1) { const g = (h.core ? 420 : 300) * (1 - d / h.r) ** 1.4; P.vx += (h.x - P.x) / d * g * dt; P.vy += (h.y - P.y) / d * g * dt; if (h.core && d < h.r * .16) hazardHit(h.x, h.y, .15); }
+  }
+}
+
+// ---- allies: small copies of you that trail, eat and shoot
+function makeAllies() { allies = Array.from({ length: allyCount() }, (_, i) => ({ x: P.x - 40 - i * 20, y: P.y, vx: 0, vy: 0, cd: rnd(.2, 1), h: 0 })); }
+function updateAllies(dt) {
+  const n = allies.length;
+  allies.forEach((al, i) => {
+    const ang = P.h + PI + (i - (n - 1) / 2) * .55, dist = P.r * 1.9 + 14 * Math.abs(i - (n - 1) / 2);
+    const tx = P.x + Math.cos(ang) * dist, ty = P.y + Math.sin(ang) * dist, k = 1 - Math.exp(-dt * 5);
+    al.vx += ((tx - al.x) * 6 - al.vx) * k; al.vy += ((ty - al.y) * 6 - al.vy) * k; al.x += al.vx * dt; al.y += al.vy * dt;
+    if (Math.hypot(al.vx, al.vy) > 20) al.h = Math.atan2(al.vy, al.vx);
+    const ar = P.r * .38;
+    for (const f of foods) if (!f.dead && Math.abs(f.x - al.x) < ar + f.r && Math.hypot(f.x - al.x, f.y - al.y) < ar + f.r) { f.dead = true; grow(.05 * (1 + .2 * mu('forage'))); score += 5 * loop; burst(f.x, f.y, TIERS[tier].food, 3, 80, .3); }
+    al.cd -= dt;
+    if (al.cd <= 0) {
+      let tx2 = null, ty2 = null, bd = 520 * (P.r / R0) ** .5;
+      if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p), d = Math.hypot(px - al.x, py - al.y); if (d < bd * 1.4) { bd = d; tx2 = px; ty2 = py; } }
+      if (tx2 === null) for (const e of enemies) { if (e.dead) continue; const d = Math.hypot(e.x - al.x, e.y - al.y) - e.r; if (d < bd) { bd = d; tx2 = e.x; ty2 = e.y; } }
+      if (tx2 !== null) {
+        const a = Math.atan2(ty2 - al.y, tx2 - al.x), sp = 820 * (P.r / R0) ** .35;
+        shots.push({ style: 'dot', x: al.x, y: al.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: .75, max: .75, dmg: .18 * (1 + .06 * P.mass) * (1 + .2 * mu('dense')), col: mix(TIERS[tier].col, [255, 255, 255], .4), homing: 0, pierce: false, drag: 1, hit: new Set(), big: false, sz: (P.r / R0) ** .4 * .8, spin: 0 });
+        al.cd = .95;
+      } else al.cd = .3;
+    }
+  });
+  foods = foods.filter(f => !f.dead);
+}
+function updateBoss(dt) {
+  const b = boss; b.t += dt; b.born = Math.min(1, b.born + dt);
+  const dx = P.x - b.x, dy = P.y - b.y, d = Math.hypot(dx, dy);
+  b.h += clamp(angDiff(Math.atan2(dy, dx), b.h), -dt * 1.2, dt * 1.2);
+  const sp = 70 * (1 + .2 * (loop - 1)) * (d > b.r * 2 ? 1 : .4);
+  b.vx += (Math.cos(b.h) * sp - b.vx) * (1 - Math.exp(-dt * 2)); b.vy += (Math.sin(b.h) * sp - b.vy) * (1 - Math.exp(-dt * 2));
+  b.x += b.vx * dt; b.y += b.vy * dt;
+  const rr = Math.hypot(b.x, b.y); if (rr > ARENA - b.r * .5) { b.x *= (ARENA - b.r * .5) / rr; b.y *= (ARENA - b.r * .5) / rr; }
+  for (const p of b.pts) p.hitT = Math.max(0, p.hitT - dt);
+  b.atk -= dt;
+  if (b.atk <= 0 && b.born >= 1) {
+    const bsp = 230 * (P.r / R0) ** .35 * (1 + .12 * (loop - 1)), br = 10 * (P.r / R0) ** .5;
+    if (b.pat % 2 === 0) { const n = 12 + tier; for (let i = 0; i < n; i++) { const a = i * TAU / n + b.t; bBullets.push({ x: b.x + Math.cos(a) * b.r * .7, y: b.y + Math.sin(a) * b.r * .7, vx: Math.cos(a) * bsp, vy: Math.sin(a) * bsp, r: br, life: 5 }); } }
+    else { const a0 = Math.atan2(dy, dx); for (let i = -2; i <= 2; i++) { const a = a0 + i * .16; bBullets.push({ x: b.x + Math.cos(a) * b.r * .7, y: b.y + Math.sin(a) * b.r * .7, vx: Math.cos(a) * bsp * 1.5, vy: Math.sin(a) * bsp * 1.5, r: br, life: 4 }); } }
+    b.pat++; b.atk = Math.max(1.3, 2.8 - .25 * loop - .05 * tier); Mus.hit();
+  }
+  for (const q of bBullets) {
+    q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
+    if (Math.hypot(q.x - P.x, q.y - P.y) < P.r * .75 + q.r && P.inv <= 0) { q.life = 0; hit(q); }
+  }
+  bBullets = bBullets.filter(q => q.life > 0);
+  if (d < b.r * .8 + P.r * .5 && P.inv <= 0) hit(b);
 }
 function levelUp() {
   score += 1000 * loop;
@@ -980,15 +1270,18 @@ const WEAPONS = [
   { name: 'CILIA DARTS',   rate: .2, sp: 1150, dmg: .2, n: 2, twin: 9, life: .6, style: 'dart', cols: [COL.cream] },
   { name: 'DRONES',        rate: .42, sp: 480, dmg: .4, n: 1, life: 2.2, style: 'drone', homing: 6, cols: [COL.tan] },
   { name: 'SPIT',          rate: .55, sp: 620, dmg: .9, n: 1, life: .8, style: 'blob', drag: .985, cols: [COL.olive] },
+  { name: 'PRISM BEAM',    rate: .42, beam: 360, dmg: .75, n: 1, style: 'beam', cols: [[120, 255, 215]] },
+  { name: 'PULSE RINGS',   rate: .7, sp: 520, dmg: .55, n: 1, life: 1.1, style: 'sonar', pierce: true, cols: [COL.serpent] },
+  { name: 'LIGHTNING',     rate: .4, beam: 500, dmg: .6, n: 1, style: 'beam', zig: true, cols: [[255, 245, 150]] },
   { name: 'METEOR',        rate: .8, sp: 560, dmg: 1.6, n: 1, life: 1.3, style: 'rock', cols: [COL.tan] },
   { name: 'FLARE',         rate: .6, sp: 900, dmg: .7, n: 1, life: .9, style: 'flare', pierce: true, cols: [COL.sun] },
   { name: 'STELLAR SPIRAL', rate: .32, sp: 700, dmg: .3, n: 4, spiral: true, life: .9, style: 'star', cols: [COL.wht, COL.nebula] },
 ];
 // food is ammo: shots spend a sliver of mass; Blaster makes them free, faster and harder
 function fire(a, strong) {
-  const Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1);
+  const Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense'));
   if (!strong && P.mass > 1.3) grow(-.008 * Wp.rate * 4);
-  fireCD = Wp.rate * (strong ? .45 : 1);
+  fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
   Mus.weapon(tier, strong);
   P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8;
   if (Wp.beam) {
@@ -999,7 +1292,8 @@ function fire(a, strong) {
       const qx = P.x + Math.cos(a) * L * t, qy = P.y + Math.sin(a) * L * t;
       if (Math.hypot(e.x - qx, e.y - qy) < e.r * .9) damage(e, Wp.dmg * dmgK, Math.cos(a) * 300, Math.sin(a) * 300, qx, qy);
     }
-    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong });
+    if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p); const t = clamp(((px - P.x) * Math.cos(a) + (py - P.y) * Math.sin(a)) / L, 0, 1); if (Math.hypot(px - (P.x + Math.cos(a) * L * t), py - (P.y + Math.sin(a) * L * t)) < wpR() * 1.3) hitWeak(p, Wp.dmg * dmgK, px, py); }
+    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
     return;
   }
   for (let i = 0; i < Wp.n; i++) {
@@ -1011,6 +1305,11 @@ function fire(a, strong) {
     const sp = Wp.sp * sc ** .35 * (strong ? 1.15 : 1);
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r + ox, y: P.y + Math.sin(aa) * P.r + oy, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
       life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4, spin: rnd(0, 9) });
+  }
+  for (let j = 0; j < mu('split'); j++) {   // split shot: extra side projectiles
+    const side = (j % 2 ? 1 : -1) * (.2 + .1 * (j >> 1)), aa = a + side, sp = Wp.sp * sc ** .35;
+    shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r, y: P.y + Math.sin(aa) * P.r, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
+      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9) });
   }
 }
 function damage(e, dmg, kx, ky, hx, hy) {
@@ -1038,7 +1337,7 @@ function hit(e) {
     score = Math.max(0, score - 300 * loop);
     setupTier(true); P.inv = 2.5;
   } else {
-    grow(-Math.max(.6, P.mass * .22));
+    grow(-Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))));
     for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
 }
@@ -1050,7 +1349,7 @@ function eatEnemy(e) {
   rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .9, col: TIERS[tier].col });
   Mus.eat();
   const prog = P.mass / GOAL();
-  spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
+  if (!boss && !bossDead) spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
 }
 
 // ------------------------------------------------------------------ render
@@ -1085,6 +1384,30 @@ function drawWorld(ti, playerA = 1) {
       if (g.k === 'e') drawForm(enemyForm(g.ti), g.x, g.y, g.r, T, g.h, g.seed, ga);
       else if (g.k === 'p') drawPiece(g.type, g.x, g.y, g.r, T, g.seed, ga * .7);
       else drawMesh(MESH.mote, g.x, g.y, g.r, mat(T + g.seed, T * .7, 0), TIERS[g.ti].food, ga, 1, .35, false);
+    }
+  }
+  for (const h of hazards) {
+    const c = h.col;
+    if (h.kind === 'zap' || h.kind === 'wall') {
+      const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L;
+      if (h.kind === 'zap') {
+        ctx.strokeStyle = rgba(c, .25 * A); ctx.lineWidth = 9 * LW; ctx.beginPath(); ctx.moveTo(h.x1, h.y1); ctx.lineTo(h.x2, h.y2); ctx.stroke();
+        ctx.strokeStyle = rgba(c, .95 * A); ctx.lineWidth = 1.8 * LW; ctx.beginPath();
+        for (let i = 0; i <= 40; i++) { const u = i / 40, o = Math.sin(u * 22 + T * 14 + h.ph) * 7 * Math.sin(u * PI); const x = h.x1 + dx * u + nx * o, y = h.y1 + dy * u + ny * o; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke();
+      } else {
+        for (const off of [-9, 0, 9]) { ctx.strokeStyle = rgba(c, (off ? .45 : .9) * A); ctx.lineWidth = (off ? 1 : 2.2) * LW; ctx.beginPath(); ctx.moveTo(h.x1 + nx * off, h.y1 + ny * off); ctx.lineTo(h.x2 + nx * off, h.y2 + ny * off); ctx.stroke(); }
+        ctx.strokeStyle = rgba(c, .35 * A); ctx.lineWidth = LW; ctx.beginPath(); for (let u = 0; u <= 1; u += 18 / L) { const x = h.x1 + dx * u, y = h.y1 + dy * u; ctx.moveTo(x - nx * 9, y - ny * 9); ctx.lineTo(x + nx * 9, y + ny * 9); } ctx.stroke();
+      }
+    } else if (h.kind === 'rock') drawMesh(MESH.rock, h.x, h.y, h.r, mat(h.spin * .7, h.spin * .5, 0), c, A, 1.3, .25);
+    else {
+      const on = zoneOn(h), k = on ? 1 : .35;
+      const g = ctx.createRadialGradient(h.x, h.y, 0, h.x, h.y, h.r); g.addColorStop(0, rgba(c, (h.kind === 'pull' ? .02 : .12) * k * A)); g.addColorStop(.85, rgba(c, .06 * k * A)); g.addColorStop(1, rgba(c, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, TAU); ctx.fill();
+      ctx.setLineDash([8 * LW, 7 * LW]); ctx.lineDashOffset = (h.kind === 'pull' ? 1 : -1) * T * 30 * LW;
+      ctx.strokeStyle = rgba(c, .5 * k * A); ctx.lineWidth = 1.2 * LW; ctx.beginPath(); ctx.arc(h.x, h.y, h.r, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+      if (h.kind === 'pull') { ctx.strokeStyle = rgba(c, .45 * A); ctx.lineWidth = 1.2 * LW; ctx.beginPath(); for (let j = 0; j < 4; j++) { for (let i = 0; i <= 30; i++) { const u = i / 30, a = j * TAU / 4 + u * 4 - T * 1.5, rr = h.r * (1 - u * .85); const x = h.x + Math.cos(a) * rr, y = h.y + Math.sin(a) * rr; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } } ctx.stroke();
+        if (h.core) { ctx.fillStyle = rgba([0, 0, 0], .0); ctx.strokeStyle = rgba(COL.wht, .8 * A); ctx.lineWidth = 2 * LW; ctx.beginPath(); ctx.arc(h.x, h.y, h.r * .16, 0, TAU); ctx.stroke(); } }
+      if (h.kind === 'slow') { ctx.strokeStyle = rgba(c, .35 * A); ctx.lineWidth = LW; ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = i * 1.7 + T * .3, rr = h.r * (.3 + (i % 3) * .2); ctx.moveTo(h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr); ctx.lineTo(h.x + Math.cos(a + .4) * rr * 1.1, h.y + Math.sin(a + .4) * rr * 1.1); } ctx.stroke(); }
     }
   }
   for (const f of foods) drawMesh(MESH.mote, f.x, f.y, f.r, mat(T + f.seed, T * .7 + f.seed, 0), TI.food, A * f.born, 1, .35, false);
@@ -1125,6 +1448,26 @@ function drawWorld(ti, playerA = 1) {
       ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     }
   }
+  // allies
+  allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
+  // boss
+  if (boss) {
+    const b = boss, ba = A * ease(b.born);
+    const g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(COL.danger, .12 * ba)); g.addColorStop(1, rgba(COL.danger, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();
+    drawForm(enemyForm(ti), b.x, b.y, b.r, T * .7, b.h, b.seed, ba, COL.danger, .25 + .1 * Math.sin(T * 3));
+    for (const p of b.pts) {
+      if (p.hp <= 0) continue;
+      const [px, py] = wpPos(p), wr = wpR() * (1 + .12 * Math.sin(T * 6 + p.a)), hk = p.hitT > 0;
+      const g2 = ctx.createRadialGradient(px, py, 0, px, py, wr * 2); g2.addColorStop(0, rgba(hk ? COL.wht : [255, 240, 120], .9 * ba)); g2.addColorStop(.4, rgba([255, 120, 60], .6 * ba)); g2.addColorStop(1, rgba([255, 60, 40], 0));
+      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(px, py, wr * 2, 0, TAU); ctx.fill();
+      ctx.strokeStyle = rgba(COL.wht, .8 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath(); ctx.arc(px, py, wr * 1.3, -PI / 2, -PI / 2 + TAU * p.hp / p.max); ctx.stroke();
+    }
+  }
+  for (const q of bBullets) {
+    const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.r * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
+    ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, q.r * 2, 0, TAU); ctx.fill();
+  }
   held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA;
   const g = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
@@ -1141,8 +1484,16 @@ function drawWorld(ti, playerA = 1) {
   for (const b of shots) {
     const k = Math.min(1, b.life / Math.min(.3, b.max)), col = b.col, wB = b.big ? 1.5 : 1, z = b.sz || 1;
     if (b.style === 'beam') {
-      ctx.strokeStyle = rgba(col, .35 * k * A); ctx.lineWidth = 9 * wB * LW; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.x, b.y);
+      if (b.zig) { const dx = b.ex - b.x, dy = b.ey - b.y, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L; let q = b.seed; for (let i = 1; i < 10; i++) { q = (q * 9301 + 49297) % 233280; const o = (q / 233280 - .5) * L * .12; ctx.lineTo(b.x + dx * i / 10 + nx * o, b.y + dy * i / 10 + ny * o); } }
+      ctx.lineTo(b.ex, b.ey);
+      ctx.strokeStyle = rgba(col, .35 * k * A); ctx.lineWidth = 9 * wB * LW; ctx.stroke();
       ctx.strokeStyle = rgba(COL.wht, k * A); ctx.lineWidth = 2 * wB * LW; ctx.stroke(); continue;
+    }
+    if (b.style === 'sonar') {
+      const age = 1 - b.life / b.max, ang = Math.atan2(b.vy, b.vx), rr = (14 + age * 46) * z * wB;
+      for (let j = 0; j < 3; j++) { ctx.strokeStyle = rgba(col, (.9 - j * .28) * k * A); ctx.lineWidth = (2.4 - j * .6) * LW; ctx.beginPath(); ctx.arc(b.x - Math.cos(ang) * j * 10 * z, b.y - Math.sin(ang) * j * 10 * z, rr * (1 - j * .18), ang - .8, ang + .8); ctx.stroke(); }
+      continue;
     }
     if (b.style === 'orb' || b.style === 'blob') {
       const rr = (b.style === 'blob' ? 10 : 6) * z * wB;
@@ -1213,7 +1564,7 @@ function render() {
     const px = W / 2 + (P.x - cam.x) * VS * scale * (1 - v), py = H / 2 + (P.y - cam.y) * VS * scale * (1 - v);
     const endR = R0 * K * .32;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; LW = 1;
-    const nextForm = tier === NT - 1 ? SPECIAL_ENEMY[10] : FORMS[tier + 1];
+    const nextForm = tier === NT - 1 ? SPECIAL_ENEMY[13] : FORMS[tier + 1];
     drawForm(nextForm, px, py, lerp(P.r * VS * scale * .6, endR, v), T, -PI / 2 + T * .2, 0, v);
     ctx.restore();
   }
@@ -1256,6 +1607,7 @@ function renderHUD() {
   const prog = clamp((P.mass - 1) / (GOAL() - 1), 0, 1);
   ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
   ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
+  if (boss) { const tot = boss.pts.reduce((s, p) => s + Math.max(0, p.hp), 0), mx = boss.pts.reduce((s, p) => s + p.max, 0); ctx.fillStyle = 'rgba(255,40,40,.25)'; ctx.fillRect(0, 0, W, 4); ctx.fillStyle = '#ff3b30'; ctx.fillRect(0, 0, W * tot / mx, 4); }
   for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (GOAL() - 1); if (fm > 0 && fm < 1) { ctx.fillStyle = P.r > e.r * 1.08 ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)'; ctx.fillRect(W * fm - 1, 0, 2, 7); } }
   // name + score
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
@@ -1278,7 +1630,7 @@ function renderHUD() {
     bx += 20;
   }
   if (bannerT > 0 && banner) {
-    const isW = banner.startsWith('w:'), bcol = isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col, btxt = isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), bcol = isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col, btxt = isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center'; ctx.fillStyle = rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
@@ -1368,8 +1720,8 @@ function go(st) { state = st; focus = 0; }
 function uiTap(x, y) { for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
 function menuKey(k) {
   const n = ui.length; if (!n) return;
-  if (k === 'arrowdown' || k === 's') focus = (focus + 1) % n;
-  else if (k === 'arrowup' || k === 'w') focus = (focus - 1 + n) % n;
+  if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
+  else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
   else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); }
   else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto') go(menuFrom); }
 }
@@ -1438,6 +1790,22 @@ function renderMenus(overGame = false) {
     y = btn('SETTINGS', cx, y, () => go('settings'), mo);
     y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
+  } else if (state === 'mutate') {
+    const tY = LAND ? H * .13 : H * .2;
+    title('EVOLVE', tY, Math.min(44, W * .09) * UIS, TIERS[tier].col);
+    ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `600 ${11 * UIS + 1}px ${MONO}`; ctx.textAlign = 'center'; ctx.fillText('choose one mutation', W / 2, tY + 30 * UIS);
+    const across = LAND || W > 700, cw = across ? Math.min(240, (W - 60) / 3) : Math.min(320, W - 48), ch = across ? 120 * UIS + 20 : 82;
+    mutChoices.forEach((k, i) => {
+      const x = across ? W / 2 - (cw * 3 + 24) / 2 + i * (cw + 12) : W / 2 - cw / 2, y = across ? tY + 50 * UIS : tY + 52 + i * (ch + 12), sel = focus === ui.length, c = TIERS[tier].col;
+      ctx.fillStyle = sel ? rgba(c, .16) : 'rgba(255,255,255,.04)'; ctx.fillRect(x, y, cw, ch);
+      ctx.strokeStyle = rgba(c, sel ? 1 : .45); ctx.lineWidth = sel ? 2 : 1; ctx.strokeRect(x + .5, y + .5, cw - 1, ch - 1);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.font = `800 ${15 * UIS + 2}px ${SANS}`;
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(MUTS[k][0], x + 16, y + 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+      ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `${12 * UIS + 1}px ${MONO}`; ctx.fillText(MUTS[k][1], x + 16, y + 42 * UIS + 4, cw - 28);
+      if (mu(k)) { ctx.fillStyle = rgba(c, 1); ctx.textAlign = 'right'; ctx.font = `700 11px ${MONO}`; ctx.fillText(`LV ${mu(k) + 1}`, x + cw - 12, y + 18); }
+      ctx.textBaseline = 'middle';
+      ui.push({ x, y, w: cw, h: ch, act: () => chooseMut(k) });
+    });
   } else if (state === 'paused') {
     menuFrom = 'paused';
     const pT = LAND ? H * .18 : H * .3;
