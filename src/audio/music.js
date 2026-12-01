@@ -280,7 +280,7 @@ export const Mus = (() => {
     setLoop(n) { if (n !== loopN) { loopN = Math.max(1, n); swapVoice(); } },
     set(i, d) { inten = i; danger = d; if (ac) lastSet = ac.currentTime; },
     flip() { key = 2; if (gate('flip', 1)) flipSting(); },
-    boss(v) { v = !!v; if (v === bossOn) return; bossOn = v; if (!v && gate('kill', 1)) killSting(); },
+    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the boss left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
     _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t % SCALES.length; loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(),

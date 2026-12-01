@@ -49,20 +49,20 @@ export const SPECIAL_ENEMY = {
 export const enemyForm = ti => SPECIAL_ENEMY[ti] || FORMS[ti + 1];
 
 export const TIERS = [
-  { name: 'QUARK', scale: '10⁻¹⁸ m', col: COL.red, food: COL.cream, pieces: ['qr', 'qg', 'qb'], recipe: () => ['qr', 'qg', 'qb'] },
-  { name: 'NUCLEUS', scale: '10⁻¹⁵ m', col: COL.amb, food: COL.cyn, pieces: ['p', 'n', 'e'], recipe: () => ['p', 'p', 'n', 'n', 'e'] },
-  { name: 'ATOM', scale: '10⁻¹⁰ m', col: COL.org, food: COL.cream, pieces: ['C', 'N', 'O', 'H'], recipe: () => ['N', 'C', 'C', 'O', 'O'] },
-  { name: 'PROTEIN', scale: '10⁻⁹ m', col: COL.vio, food: COL.gold, pieces: ['a0', 'a1', 'a2', 'a3'], ordered: true, recipe: L => Array.from({ length: 4 + (L > 1 ? 1 : 0) }, () => 'a' + (Math.random() * 4 | 0)) },
-  { name: 'CELL', scale: '10⁻⁵ m', col: COL.grn, food: COL.mag, pieces: ['chan', 'pump', 'motor'], recipe: () => ['chan', 'pump', 'motor'] },
-  { name: 'XENOBOT', scale: '10⁻³ m', col: COL.tan, food: COL.cream, pieces: ['skin', 'musc'], recipe: () => ['skin', 'skin', 'skin', 'musc', 'musc'] },
-  { name: 'SWARM', scale: '10⁻² m', col: COL.amb, food: COL.ice, pieces: ['bot'], recipe: L => Array(3 + L).fill('bot') },
-  { name: 'ORGANISM', scale: '10⁻¹ m', col: COL.olive, food: COL.algae, pieces: ['egg', 'leaf'], recipe: () => ['egg', 'egg', 'leaf', 'leaf'] },
-  { name: 'LATTICE', scale: '10⁰ m', col: COL.lattice, food: [190, 255, 235], pieces: ['shard', 'node'], recipe: () => ['shard', 'shard', 'shard', 'node', 'node'] },
-  { name: 'SERPENT', scale: '10¹ m', col: COL.serpent, food: [240, 200, 255], pieces: ['coil', 'glyph'], recipe: () => ['coil', 'coil', 'coil', 'glyph', 'glyph'] },
-  { name: 'VORTEX', scale: '10⁵ m', col: COL.storm, food: [220, 240, 255], pieces: ['cloud', 'bolt'], recipe: () => ['cloud', 'cloud', 'cloud', 'bolt', 'bolt'] },
-  { name: 'PLANET', scale: '10⁷ m', col: COL.ocean, food: COL.pale, pieces: ['rock', 'crys'], recipe: () => ['rock', 'rock', 'rock', 'crys', 'crys'], gravity: true },
-  { name: 'STAR', scale: '10⁹ m', col: COL.sun, food: COL.cream, pieces: ['gas', 'rock'], recipe: () => ['gas', 'gas', 'gas', 'gas'], gravity: true },
-  { name: 'GALAXY', scale: '10²¹ m', col: COL.nebula, food: COL.wht, pieces: ['sunlet', 'gas'], recipe: () => ['sunlet', 'sunlet', 'sunlet', 'sunlet', 'sunlet'], gravity: true },
+  { name: 'QUARK', boss: 'chaser', scale: '10⁻¹⁸ m', col: COL.red, food: COL.cream, pieces: ['qr', 'qg', 'qb'], recipe: () => ['qr', 'qg', 'qb'] },
+  { name: 'NUCLEUS', boss: 'turret', scale: '10⁻¹⁵ m', col: COL.amb, food: COL.cyn, pieces: ['p', 'n', 'e'], recipe: () => ['p', 'p', 'n', 'n', 'e'] },
+  { name: 'ATOM', boss: 'devourer', scale: '10⁻¹⁰ m', col: COL.org, food: COL.cream, pieces: ['C', 'N', 'O', 'H'], recipe: () => ['N', 'C', 'C', 'O', 'O'] },
+  { name: 'PROTEIN', boss: 'spawner', scale: '10⁻⁹ m', col: COL.vio, food: COL.gold, pieces: ['a0', 'a1', 'a2', 'a3'], ordered: true, recipe: L => Array.from({ length: 4 + (L > 1 ? 1 : 0) }, () => 'a' + (Math.random() * 4 | 0)) },
+  { name: 'CELL', boss: 'chaser', scale: '10⁻⁵ m', col: COL.grn, food: COL.mag, pieces: ['chan', 'pump', 'motor'], recipe: () => ['chan', 'pump', 'motor'] },
+  { name: 'XENOBOT', boss: 'spawner', scale: '10⁻³ m', col: COL.tan, food: COL.cream, pieces: ['skin', 'musc'], recipe: () => ['skin', 'skin', 'skin', 'musc', 'musc'] },
+  { name: 'SWARM', boss: 'devourer', scale: '10⁻² m', col: COL.amb, food: COL.ice, pieces: ['bot'], recipe: L => Array(3 + L).fill('bot') },
+  { name: 'ORGANISM', boss: 'turret', scale: '10⁻¹ m', col: COL.olive, food: COL.algae, pieces: ['egg', 'leaf'], recipe: () => ['egg', 'egg', 'leaf', 'leaf'] },
+  { name: 'LATTICE', boss: 'chaser', scale: '10⁰ m', col: COL.lattice, food: [190, 255, 235], pieces: ['shard', 'node'], recipe: () => ['shard', 'shard', 'shard', 'node', 'node'] },
+  { name: 'SERPENT', boss: 'turret', scale: '10¹ m', col: COL.serpent, food: [240, 200, 255], pieces: ['coil', 'glyph'], recipe: () => ['coil', 'coil', 'coil', 'glyph', 'glyph'] },
+  { name: 'VORTEX', boss: 'devourer', scale: '10⁵ m', col: COL.storm, food: [220, 240, 255], pieces: ['cloud', 'bolt'], recipe: () => ['cloud', 'cloud', 'cloud', 'bolt', 'bolt'] },
+  { name: 'PLANET', boss: 'spawner', scale: '10⁷ m', col: COL.ocean, food: COL.pale, pieces: ['rock', 'crys'], recipe: () => ['rock', 'rock', 'rock', 'crys', 'crys'], gravity: true },
+  { name: 'STAR', boss: 'turret', scale: '10⁹ m', col: COL.sun, food: COL.cream, pieces: ['gas', 'rock'], recipe: () => ['gas', 'gas', 'gas', 'gas'], gravity: true },
+  { name: 'GALAXY', boss: 'devourer', scale: '10²¹ m', col: COL.nebula, food: COL.wht, pieces: ['sunlet', 'gas'], recipe: () => ['sunlet', 'sunlet', 'sunlet', 'sunlet', 'sunlet'], gravity: true },
 ];
 export const NT = TIERS.length;
 
@@ -116,6 +116,7 @@ export const MUTS = {
   escort: ['ESCORT', '+1 ally follows and fights'],
 };
 
+// boss archetype per scale is TIERS[i].boss (spawner / chaser / turret / devourer, see src/boss.js)
 export const BOSS_NAMES = ['GIANT NUCLEUS', 'HEAVY ATOM', 'THE AMOEBA', 'MOTHER CELL', 'ALPHA XENOBOT', 'THE HIVE', 'THE PIPETTE', 'THE LATTICE', 'WORLD SERPENT', 'THE MAELSTROM', 'WORLD-EATER', 'RED GIANT', 'GALACTIC CORE', 'THE SINGULARITY'];
 
 // each scale has its own terrain
