@@ -6,6 +6,7 @@ import { R, drawMesh, drawForm, drawPiece, drawFood } from './render/forms.js';
 import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
+import * as BS from './boss.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -260,7 +261,13 @@ function update(rdt) {
     (b.tr || (b.tr = [])).unshift(b.x, b.y); if (b.tr.length > 16) b.tr.length = 16;   // trail: last 8 positions
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (boss && b.life > 0) {
-      for (const p of boss.pts) { if (p.hp <= 0 || b.life <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(b.x - px, b.y - py) < wpR() * 1.35) { hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0; } }
+      for (const p of boss.pts) {
+        if (p.hp <= 0 || b.life <= 0 || b.hit.has(p)) continue; const [px, py] = wpPos(p);
+        if (Math.hypot(b.x - px, b.y - py) < wpR() * 1.35) {
+          if (!wpOpen(p, P.x, P.y)) { if (!b.pierce) { b.life = 0; burst(b.x, b.y, COL.wht, 3, 90, .15); } continue; }   // shut: it pings off
+          b.hit.add(p); hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0;   // a piercing shot hits each weak point once
+        }
+      }
       if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }
     }
     for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
@@ -310,9 +317,10 @@ function update(rdt) {
   const pr = Math.hypot(P.x, P.y); if (pr > ARENA - P.r) { P.x *= (ARENA - P.r) / pr; P.y *= (ARENA - P.r) / pr; }
   P.inv = Math.max(0, P.inv - dt);
   { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf);
-    // boss fights pull the camera back to frame the whole arena
+    // boss fights frame the boss and you (not the whole arena)
     bossCam += ((boss ? 1 : 0) - bossCam) * (1 - Math.exp(-dt * 2.2));
-    const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, 0, k), ty = lerp(P.y + cam.ly, 0, k);
+    if (boss) bossFrame();
+    const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, bossView.x, k), ty = lerp(P.y + cam.ly, bossView.y, k);
     const cf = 1 - Math.exp(-dt * 7); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
 
   // --- boosts (introduced periodically)
@@ -455,6 +463,18 @@ function update(rdt) {
   updateHazards(dt); updateAllies(dt);
 }
 
+// the box around the boss (and its telegraphs) and you, with padding, fitted to the screen below the HUD strip.
+// Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
+let bossView = { x: 0, y: 0, vs: 1 };
+function bossFrame() {
+  const [x0, y0, x1, y1] = BS.bossBox(boss), pad = P.r * 1.7 + 24;
+  const minx = Math.min(x0, P.x - pad), miny = Math.min(y0, P.y - pad), maxx = Math.max(x1, P.x + pad), maxy = Math.max(y1, P.y + pad);
+  const top = 62, bot = LAND ? 14 : 24, side = 12;
+  // no zoom floor: boss bullets draw at least ~6 px across at any zoom (see drawWorld), so the fit always wins
+  const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
+  const vs = clamp(Math.min((W - side * 2) / (maxx - minx), (H - top - bot) / (maxy - miny)), .05, followVS * 1.15);
+  bossView.vs = vs; bossView.x = (minx + maxx) / 2; bossView.y = (miny + maxy) / 2 - (top - bot) / 2 / vs;
+}
 function boostPool() { return Object.keys(BOOSTS).filter(k => BOOSTS[k].from <= tier || loop > 1); }
 function spawnFood(x, y, n, sp, spiral = false) {
   for (let i = 0; i < n; i++) {
@@ -469,7 +489,7 @@ function shatter(e) {
   spawnFood(e.x, e.y, Math.round(8 + e.mass * 1.5), 240);
 }
 function blast(x, y, rad, dmgFrac, col) {
-  if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(px - x, py - y) < rad + wpR()) hitWeak(p, p.max * .45 * dmgFrac * 2, px, py); }
+  if (boss) for (const p of boss.pts) { if (p.hp <= 0 || !wpOpen(p, x, y)) continue; const [px, py] = wpPos(p); if (Math.hypot(px - x, py - y) < rad + wpR()) hitWeak(p, p.max * .45 * dmgFrac * 2, px, py); }
   rings.push({ x, y, r: 10, t: 0, dur: .7, col, blast: rad }); rings.push({ x, y, r: rad * .2, t: 0, dur: 1, col: COL.wht });
   burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat(); buzz(.25, .5, 90);
   for (const e of enemies) {
@@ -509,22 +529,27 @@ function offerMutations() {
 function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; levelUp(); }
 const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort'));
 
-// ---- bosses: a giant of the next scale with weak points; break them all to grow up
+// ---- bosses: four archetypes (src/boss.js), one per scale; break every weak point to grow up
+const G = {
+  get P() { return P; }, get tier() { return tier; }, get loop() { return loop; }, get foods() { return foods; }, get enemies() { return enemies; },
+  get bBullets() { return bBullets; }, get boss() { return boss; }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
+  get shake() { return shake; }, set shake(v) { shake = v; },
+  hit: e => hit(e), burst, ring: r => rings.push(r), eR,
+};
 function spawnBoss() {
   for (const e of enemies) { burst(e.x, e.y, COL.danger, 14, 200, .5); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .7, col: COL.danger }); }
   enemies = [];
-  const a = rnd(0, TAU), d = 560 * (P.r / R0) ** .5;
-  const n = 3 + Math.floor(tier / 3) + Math.min(2, loop - 1), r = P.r * 2.5;
-  boss = { x: P.x + Math.cos(a) * d, y: P.y + Math.sin(a) * d, vx: 0, vy: 0, r, h: 0, t: 0, atk: 2.4, pat: 0, born: 0, seed: rnd(0, 9),
-    pts: Array.from({ length: n }, (_, i) => ({ a: i * TAU / n, hp: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), max: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), hitT: 0 })) };
+  boss = BS.makeBoss(G, LAND);
   banner = 'b:' + tier; bannerT = 2.6; shake = 1; Mus.rise();
 }
-const wpPos = p => [boss.x + Math.cos(p.a + boss.t * .55) * boss.r * .92, boss.y + Math.sin(p.a + boss.t * .55) * boss.r * .92];
-const wpR = () => boss.r * .17;
+const wpPos = p => BS.wpPos(boss, p);
+const wpR = () => BS.wpR(boss);
+const wpOpen = (p, sx, sy) => BS.wpOpen(boss, p, sx, sy);
 function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
   p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
   if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); spawnFood(px, py, 10, 260); shake = .6; Mus.eat(); score += 400 * loop; }
+  BS.onWeakHit(G, boss, p);
   if (boss.pts.every(q => q.hp <= 0)) killBoss();
 }
 function killBoss() {
@@ -585,7 +610,7 @@ function updateAllies(dt) {
     al.cd -= dt;
     if (al.cd <= 0) {
       let tx2 = null, ty2 = null, bd = 520 * (P.r / R0) ** .5;
-      if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p), d = Math.hypot(px - al.x, py - al.y); if (d < bd * 1.4) { bd = d; tx2 = px; ty2 = py; } }
+      if (boss) for (const p of boss.pts) { if (p.hp <= 0 || !wpOpen(p, al.x, al.y)) continue; const [px, py] = wpPos(p), d = Math.hypot(px - al.x, py - al.y); if (d < bd * 1.4) { bd = d; tx2 = px; ty2 = py; } }
       if (tx2 === null) for (const e of enemies) { if (e.dead) continue; const d = Math.hypot(e.x - al.x, e.y - al.y) - e.r; if (d < bd) { bd = d; tx2 = e.x; ty2 = e.y; } }
       if (tx2 !== null) {
         const a = Math.atan2(ty2 - al.y, tx2 - al.x), sp = 820 * (P.r / R0) ** .35;
@@ -597,27 +622,15 @@ function updateAllies(dt) {
   foods = foods.filter(f => !f.dead);
 }
 function updateBoss(dt) {
-  const b = boss; b.t += dt; b.born = Math.min(1, b.born + dt);
-  const dx = P.x - b.x, dy = P.y - b.y, d = Math.hypot(dx, dy);
-  b.h += clamp(angDiff(Math.atan2(dy, dx), b.h), -dt * 1.2, dt * 1.2);
-  const sp = 70 * (1 + .2 * (loop - 1)) * (d > b.r * 2 ? 1 : .4);
-  b.vx += (Math.cos(b.h) * sp - b.vx) * (1 - Math.exp(-dt * 2)); b.vy += (Math.sin(b.h) * sp - b.vy) * (1 - Math.exp(-dt * 2));
-  b.x += b.vx * dt; b.y += b.vy * dt;
-  const rr = Math.hypot(b.x, b.y); if (rr > ARENA - b.r * .5) { b.x *= (ARENA - b.r * .5) / rr; b.y *= (ARENA - b.r * .5) / rr; }
-  for (const p of b.pts) p.hitT = Math.max(0, p.hitT - dt);
-  b.atk -= dt;
-  if (b.atk <= 0 && b.born >= 1) {
-    const bsp = 230 * (P.r / R0) ** .35 * (1 + .12 * (loop - 1)), br = 10 * (P.r / R0) ** .5;
-    if (b.pat % 2 === 0) { const n = 12 + tier; for (let i = 0; i < n; i++) { const a = i * TAU / n + b.t; bBullets.push({ x: b.x + Math.cos(a) * b.r * .7, y: b.y + Math.sin(a) * b.r * .7, vx: Math.cos(a) * bsp, vy: Math.sin(a) * bsp, r: br, life: 5 }); } }
-    else { const a0 = Math.atan2(dy, dx); for (let i = -2; i <= 2; i++) { const a = a0 + i * .16; bBullets.push({ x: b.x + Math.cos(a) * b.r * .7, y: b.y + Math.sin(a) * b.r * .7, vx: Math.cos(a) * bsp * 1.5, vy: Math.sin(a) * bsp * 1.5, r: br, life: 4 }); } }
-    b.pat++; b.atk = Math.max(1.3, 2.8 - .25 * loop - .05 * tier); Mus.hit();
-  }
+  BS.updateBoss(G, boss, dt);
+  if (!boss) return;   // a hit can reset the level
   for (const q of bBullets) {
     q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
-    if (Math.hypot(q.x - P.x, q.y - P.y) < P.r * .75 + q.r && P.inv <= 0) { q.life = 0; hit(q); }
+    if (Math.hypot(q.x - P.x, q.y - P.y) < P.r * .75 + q.r && P.inv <= 0) { q.life = 0; hit(q); if (!boss) return; }
   }
   bBullets = bBullets.filter(q => q.life > 0);
-  if (d < b.r * .8 + P.r * .5 && P.inv <= 0) hit(b);
+  const b = boss, d = Math.hypot(P.x - b.x, P.y - b.y);
+  if (d < b.r * (b.kind === 'chaser' && b.ph === 'lunge' ? .7 : .8) + P.r * .5 && P.inv <= 0) hit(b);
 }
 function levelUp() {
   score += 1000 * loop;
@@ -655,7 +668,17 @@ function fire(a, strong) {
       const qx = P.x + Math.cos(a) * L * t, qy = P.y + Math.sin(a) * L * t;
       if (Math.hypot(e.x - qx, e.y - qy) < e.r * .9) damage(e, Wp.dmg * dmgK, Math.cos(a) * 300, Math.sin(a) * 300, qx, qy);
     }
-    if (boss) for (const p of boss.pts) { if (p.hp <= 0) continue; const [px, py] = wpPos(p); const t = clamp(((px - P.x) * Math.cos(a) + (py - P.y) * Math.sin(a)) / L, 0, 1); if (Math.hypot(px - (P.x + Math.cos(a) * L * t), py - (P.y + Math.sin(a) * L * t)) < wpR() * 1.3) hitWeak(p, Wp.dmg * dmgK, px, py); }
+    if (boss) {   // a beam stops at the first open weak point in front of the boss's body
+      const ca = Math.cos(a), sa = Math.sin(a), bt = (boss.x - P.x) * ca + (boss.y - P.y) * sa, bp = Math.abs((boss.x - P.x) * sa - (boss.y - P.y) * ca), br = boss.r * .78;
+      const bodyT = bp < br ? bt - Math.sqrt(br * br - bp * bp) : 1e9;
+      let hp_ = null, ht = 1e9;
+      for (const p of boss.pts) {
+        if (p.hp <= 0 || !wpOpen(p, P.x, P.y)) continue; const [px, py] = wpPos(p), t = (px - P.x) * ca + (py - P.y) * sa;
+        if (t < 0 || t > L + wpR() || t > bodyT + wpR() || Math.abs((px - P.x) * sa - (py - P.y) * ca) > wpR() * 1.3) continue;
+        if (t < ht) { ht = t; hp_ = p; }
+      }
+      if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
+    }
     shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
     return;
   }
@@ -916,22 +939,11 @@ function drawWorld(ti, playerA = 1) {
   // allies
   allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
   // boss
-  if (boss) {
-    const b = boss, ba = A * ease(b.born);
-    const g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(COL.danger, .12 * ba)); g.addColorStop(1, rgba(COL.danger, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();
-    drawForm(enemyForm(ti), b.x, b.y, b.r, T * .7, b.h, b.seed, ba, COL.danger, .25 + .1 * Math.sin(T * 3));
-    for (const p of b.pts) {
-      if (p.hp <= 0) continue;
-      const [px, py] = wpPos(p), wr = wpR() * (1 + .12 * Math.sin(T * 6 + p.a)), hk = p.hitT > 0;
-      const g2 = ctx.createRadialGradient(px, py, 0, px, py, wr * 2); g2.addColorStop(0, rgba(hk ? COL.wht : [255, 240, 120], .9 * ba)); g2.addColorStop(.4, rgba([255, 120, 60], .6 * ba)); g2.addColorStop(1, rgba([255, 60, 40], 0));
-      ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(px, py, wr * 2, 0, TAU); ctx.fill();
-      ctx.strokeStyle = rgba(COL.wht, .8 * ba); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(px, py, wr * 1.3, -PI / 2, -PI / 2 + TAU * p.hp / p.max); ctx.stroke();
-    }
-  }
+  if (boss) BS.drawBoss(G, boss);
   for (const q of bBullets) {
-    const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, q.r * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
-    ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, q.r * 2, 0, TAU); ctx.fill();
+    const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
+    const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
+    ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
   }
   held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA;
@@ -979,8 +991,8 @@ function render() {
     overlay(); renderMenus(); return;
   }
   const scale = 1, alpha = 1, pA = 1;
-  const followVS = K * clamp((R0 / P.r) ** .62, .26, 1), fitVS = Math.min(W, H - (LAND ? 56 : 0)) / (2 * (ARENA + 80));
-  const targetVS = lerp(followVS, Math.min(followVS, fitVS), ease(clamp(bossCam, 0, 1)));
+  const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
+  const targetVS = lerp(followVS, bossView.vs, ease(clamp(bossCam, 0, 1)));
   VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
@@ -1086,6 +1098,17 @@ function renderHUD() {
     ctx.textAlign = 'center'; ctx.fillStyle = rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
     ctx.fillText(btxt, W / 2, 44);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    ctx.globalAlpha = 1; ctx.textAlign = 'right';
+  }
+  if (boss && boss.t < 6) {   // what kind of boss this is, and how to beat it
+    const k = BS.bossKind(tier), a = clamp(Math.min((boss.t - .5) * 2, (6 - boss.t) * 1.5), 0, 1);
+    ctx.globalAlpha = a; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,90,70,1)'; ctx.font = `800 10px ${SANS}`;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+    ctx.fillText(BS.KIND_NAME[k], W / 2, 62);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1px';
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `600 10px ${SANS}`; ctx.fillText(BS.HINT[k], W / 2, 77);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
