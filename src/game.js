@@ -42,7 +42,7 @@ try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
 const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick home positions (swap for left-handed)
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
-let cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
+let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
 let boss = null, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
@@ -55,7 +55,7 @@ const rOf = m => R0 * Math.sqrt(m);
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
 function setupTier(fade = false) {
-  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 };
+  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
@@ -270,7 +270,11 @@ function update(rdt) {
   if (Math.hypot(P.vx, P.vy) > 25) P.h += angDiff(Math.atan2(P.vy, P.vx), P.h) * (1 - Math.exp(-dt * 9));
   const pr = Math.hypot(P.x, P.y); if (pr > ARENA - P.r) { P.x *= (ARENA - P.r) / pr; P.y *= (ARENA - P.r) / pr; }
   P.inv = Math.max(0, P.inv - dt);
-  { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf); const cf = 1 - Math.exp(-dt * 7); cam.x += (P.x + cam.lx - cam.x) * cf; cam.y += (P.y + cam.ly - cam.y) * cf; }
+  { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf);
+    // boss fights pull the camera back to frame the whole arena
+    bossCam += ((boss ? 1 : 0) - bossCam) * (1 - Math.exp(-dt * 2.2));
+    const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, 0, k), ty = lerp(P.y + cam.ly, 0, k);
+    const cf = 1 - Math.exp(-dt * 7); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
 
   // --- boosts (introduced periodically)
   powerT -= dt; bannerT = Math.max(0, bannerT - dt);
@@ -858,7 +862,8 @@ function render() {
     overlay(); renderMenus(); return;
   }
   const scale = 1, alpha = 1, pA = 1;
-  const targetVS = K * clamp((R0 / P.r) ** .62, .26, 1);
+  const followVS = K * clamp((R0 / P.r) ** .62, .26, 1), fitVS = Math.min(W, H - (LAND ? 56 : 0)) / (2 * (ARENA + 80));
+  const targetVS = lerp(followVS, Math.min(followVS, fitVS), ease(clamp(bossCam, 0, 1)));
   VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
