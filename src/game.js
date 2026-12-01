@@ -47,7 +47,7 @@ let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, 
 let inv = [], usePulse = 0;
 let boss = null, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
-let ghosts = [], ghostT = 0, morph = null, shots = [], fireCD = 0, armed = false, firing = false, fireId = null, target = null;
+let fx = [], ghosts = [], ghostT = 0, morph = null, shots = [], fireCD = 0, armed = false, firing = false, fireId = null, target = null;
 try { best = +localStorage.getItem('scalar_best3') || 0; } catch (e) {}
 
 const GOAL = () => 50 + (loop - 1) * 6;
@@ -63,7 +63,7 @@ function setupTier(fade = false) {
   for (let i = 0; i < ne; i++) spawnEnemy(lerp(4.5, 22, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
-  shots = []; boss = null; bossDead = 0; bBullets = [];
+  shots = []; fx = []; boss = null; bossDead = 0; bBullets = [];
   makeHazards(); makeAllies();
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
@@ -211,6 +211,8 @@ function update(rdt) {
   }
   fireCD -= dt;
   if (aim !== null && fireCD <= 0) fire(aim, blasterT > 0);
+  for (const f of fx) f.t += dt;
+  fx = fx.filter(f => f.t < f.dur);
   for (const b of shots) {
     b.life -= dt;
     if (b.style === 'beam') continue;
@@ -220,6 +222,7 @@ function update(rdt) {
       if (best) { const sp = Math.hypot(b.vx, b.vy), cur = Math.atan2(b.vy, b.vx), want = Math.atan2(best.y - b.y, best.x - b.x), na = cur + clamp(angDiff(want, cur), -b.homing * dt, b.homing * dt); b.vx = Math.cos(na) * sp; b.vy = Math.sin(na) * sp; }
     }
     if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
+    (b.tr || (b.tr = [])).unshift(b.x, b.y); if (b.tr.length > 16) b.tr.length = 16;   // trail: last 8 positions
     b.x += b.vx * dt; b.y += b.vy * dt;
     if (boss && b.life > 0) {
       for (const p of boss.pts) { if (p.hp <= 0 || b.life <= 0) continue; const [px, py] = wpPos(p); if (Math.hypot(b.x - px, b.y - py) < wpR() * 1.35) { hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0; } }
@@ -484,7 +487,7 @@ const wpPos = p => [boss.x + Math.cos(p.a + boss.t * .55) * boss.r * .92, boss.y
 const wpR = () => boss.r * .17;
 function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
-  p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3);
+  p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
   if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); spawnFood(px, py, 10, 260); shake = .6; Mus.eat(); score += 400 * loop; }
   if (boss.pts.every(q => q.hp <= 0)) killBoss();
 }
@@ -607,6 +610,7 @@ function fire(a, strong) {
   fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
   Mus.weapon(tier, strong);
   P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8;
+  fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
   if (Wp.beam) {
     const L = Wp.beam * sc ** .5, ex = P.x + Math.cos(a) * L, ey = P.y + Math.sin(a) * L;
     for (const e of enemies) {
@@ -635,9 +639,13 @@ function fire(a, strong) {
       life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9) });
   }
 }
+function impact(x, y, a, big = 1) {
+  if (fx.length > 60) return;
+  fx.push({ k: 'hit', x, y, a, col: WEAPONS[tier].cols[0], t: 0, dur: .26, s: (P.r / R0) ** .4 * big, seed: Math.random() * 99 });
+}
 function damage(e, dmg, kx, ky, hx, hy) {
   e.hitT = .12; e.mass -= dmg; e.vx += kx * .25; e.vy += ky * .25;
-  burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap();
+  burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(); impact(hx, hy, Math.atan2(ky, kx));
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function oldFire(a, strong) {
@@ -696,6 +704,102 @@ function drawBackground(ti) {
   g.addColorStop(0, rgba(c, 0)); g.addColorStop(.8, rgba(c, .1 * A)); g.addColorStop(1, rgba(c, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA + 40, 0, TAU); ctx.fill();
   ctx.strokeStyle = rgba(c, .5 * A); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
+}
+
+// ---- weapon visuals: every shot is drawn as layers (soft glow, colour body, white-hot core)
+function glowDot(x, y, r, col, a, core = .9) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, rgba(COL.wht, core * a)); g.addColorStop(.3, rgba(col, .75 * a)); g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+}
+// a tapered streak through the shot's recent positions
+function tracer(b, len, width, col, a) {
+  const tr = b.tr || [], n = Math.min(tr.length / 2, len);
+  if (!n) return;
+  const pts = [[b.x, b.y]]; for (let i = 0; i < n; i++) pts.push([tr[i * 2], tr[i * 2 + 1]]);
+  for (const [w, al, c] of [[width * 3.2, .14, col], [width, .9, col], [width * .38, 1, COL.wht]]) {
+    for (let i = 0; i < pts.length - 1; i++) {
+      const u = i / (pts.length - 1), taper = 1 - u;
+      ctx.strokeStyle = rgba(c, al * a * taper); ctx.lineWidth = Math.max(.4, w * (.35 + .65 * taper)) * R.LW;
+      ctx.beginPath(); ctx.moveTo(pts[i][0], pts[i][1]); ctx.lineTo(pts[i + 1][0], pts[i + 1][1]); ctx.stroke();
+    }
+  }
+}
+function drawShot(b) {
+  const k = Math.min(1, b.life / Math.min(.3, b.max)), col = b.col, wB = b.big ? 1.5 : 1, z = b.sz || 1, A0 = k * A;
+  if (b.style === 'beam') {
+    const u = 1 - b.life / b.max, env = Math.min(1, u * 6) * (1 - u) ** .6, dx = b.ex - b.x, dy = b.ey - b.y, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L;
+    const path = [[b.x, b.y]];
+    if (b.zig) { let q = b.seed; for (let i = 1; i < 14; i++) { q = (q * 9301 + 49297) % 233280; const o = (q / 233280 - .5) * L * .09 * (.4 + Math.sin(i / 14 * PI)); path.push([b.x + dx * i / 14 + nx * o, b.y + dy * i / 14 + ny * o]); } }
+    path.push([b.ex, b.ey]);
+    const line = () => { ctx.beginPath(); path.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); };
+    const wob = 1 + .15 * Math.sin(T * 60 + b.seed);
+    for (const [w, al, c] of [[16, .12, col], [7, .45, col], [3.2, .95, col], [1.4, 1, COL.wht]]) {
+      ctx.strokeStyle = rgba(c, al * env * A); ctx.lineWidth = w * wB * wob * R.LW; line(); ctx.stroke();
+    }
+    // energy pulses racing down the beam
+    ctx.setLineDash([3 * R.LW, 22 * R.LW]); ctx.lineDashOffset = -T * 900 * R.LW;
+    ctx.strokeStyle = rgba(COL.wht, .9 * env * A); ctx.lineWidth = 3 * wB * R.LW; line(); ctx.stroke(); ctx.setLineDash([]);
+    if (b.zig) {   // lightning forks
+      let q = b.seed * 7 + 3;
+      for (let f = 0; f < 3; f++) {
+        q = (q * 9301 + 49297) % 233280; const i0 = 3 + (Math.floor(q) % 8), p0 = path[i0]; let fx0 = p0[0], fy0 = p0[1];
+        const side = f % 2 ? 1 : -1, fa = Math.atan2(dy, dx) + side * (.5 + (Math.floor(q) % 50) / 100);
+        ctx.strokeStyle = rgba(col, .8 * env * A); ctx.lineWidth = 1.3 * R.LW; ctx.beginPath(); ctx.moveTo(fx0, fy0);
+        for (let j = 1; j <= 4; j++) { q = (q * 9301 + 49297) % 233280; const jj = (q / 233280 - .5) * .9; fx0 += Math.cos(fa + jj) * L * .05; fy0 += Math.sin(fa + jj) * L * .05; ctx.lineTo(fx0, fy0); }
+        ctx.stroke();
+      }
+    }
+    glowDot(b.x, b.y, 16 * z * wB * env, col, A);   // muzzle
+    glowDot(b.ex, b.ey, 22 * z * wB * env * wob, col, A);   // where it lands
+    ctx.strokeStyle = rgba(COL.wht, .8 * env * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+    for (let i = 0; i < 5; i++) { const aa = i * TAU / 5 + b.seed + u * 3, r0 = 6 * z, r1 = (12 + 14 * u) * z * wB; ctx.moveTo(b.ex + Math.cos(aa) * r0, b.ey + Math.sin(aa) * r0); ctx.lineTo(b.ex + Math.cos(aa) * r1, b.ey + Math.sin(aa) * r1); }
+    ctx.stroke();
+    return;
+  }
+  if (b.style === 'sonar') {
+    const age = 1 - b.life / b.max, ang = Math.atan2(b.vy, b.vx), rr = (14 + age * 46) * z * wB;
+    for (let j = 0; j < 3; j++) {
+      const cx = b.x - Math.cos(ang) * j * 10 * z, cy = b.y - Math.sin(ang) * j * 10 * z, r2 = rr * (1 - j * .18);
+      for (const [w, al, c] of [[7, .15, col], [2.4 - j * .6, .9 - j * .28, col], [.8, .8 - j * .25, COL.wht]]) { ctx.strokeStyle = rgba(c, al * A0); ctx.lineWidth = w * R.LW; ctx.beginPath(); ctx.arc(cx, cy, r2, ang - .8, ang + .8); ctx.stroke(); }
+    }
+    return;
+  }
+  if (b.style === 'orb' || b.style === 'blob') {
+    const rr = (b.style === 'blob' ? 10 : 6) * z * wB, tr = b.tr || [];
+    for (let i = 1; i < Math.min(tr.length / 2, 6); i++) glowDot(tr[i * 2], tr[i * 2 + 1], rr * (1.6 - i * .18), col, A0 * (.35 - i * .05), .3);
+    glowDot(b.x, b.y, rr * 2.4, col, A0);
+    ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .8 * A0); ctx.lineWidth = 1.2 * R.LW;   // spinning energy shell
+    for (let j = 0; j < 2; j++) { const s0 = T * 9 * (j ? -1 : 1) + b.spin + j * PI; ctx.beginPath(); ctx.arc(b.x, b.y, rr * (1.15 + j * .3), s0, s0 + 2.1); ctx.stroke(); }
+    return;
+  }
+  if (b.style === 'rock' || b.style === 'drone' || b.style === 'star') {
+    tracer(b, 7, (b.style === 'rock' ? 5 : 2.5) * wB, col, A0 * .7);
+    if (b.style === 'rock') { glowDot(b.x, b.y, 22 * z * wB, [255, 140, 60], A0 * .7, .5); drawMesh(MESH.rock, b.x, b.y, 12 * z * wB, mat(T * 3 + b.spin, T * 2, 0), col, A0, 1.4, .4); }
+    else if (b.style === 'drone') { glowDot(b.x, b.y, 14 * z * wB, col, A0 * .6, .4); drawMesh(MESH.torusS, b.x, b.y, 9 * z * wB, mat(.5, 0, Math.atan2(b.vy, b.vx)), col, A0, 1.3, .3); }
+    else { glowDot(b.x, b.y, 12 * z * wB, col, A0); drawMesh(MESH.sunlet, b.x, b.y, 6 * z * wB, mat(T * 4 + b.spin, T * 3, 0), col, A0, 1.2, .5, false); }
+    return;
+  }
+  // bolts, dots, darts, flares: tracer rounds with a hot head
+  const len = b.style === 'flare' ? 8 : b.style === 'dart' ? 6 : b.style === 'dot' ? 3 : 5;
+  const wdt = (b.style === 'flare' ? 5 : b.style === 'dot' ? 3.4 : b.style === 'dart' ? 2 : 2.6) * wB;
+  tracer(b, len, wdt, col, A0);
+  glowDot(b.x, b.y, (b.style === 'flare' ? 13 : 7.5) * z * wB, col, A0);
+}
+function drawFx(f) {
+  const u = f.t / f.dur, a = (1 - u) * A, s = f.s || 1;
+  if (f.k === 'muzzle') {
+    glowDot(f.x, f.y, 15 * s * (1 - u * .5), f.col, a);
+    ctx.strokeStyle = rgba(COL.wht, .85 * a); ctx.lineWidth = 1.3 * R.LW; ctx.beginPath();
+    for (const o of [-.45, 0, .45]) { const r1 = (o ? 12 : 20) * s * (.6 + u); ctx.moveTo(f.x + Math.cos(f.a + o) * 4 * s, f.y + Math.sin(f.a + o) * 4 * s); ctx.lineTo(f.x + Math.cos(f.a + o) * r1, f.y + Math.sin(f.a + o) * r1); }
+    ctx.stroke();
+  } else {
+    glowDot(f.x, f.y, 18 * s * (1 - u * .3), f.col, a * .9);
+    ctx.strokeStyle = rgba(f.col, .9 * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.arc(f.x, f.y, (5 + 26 * ease(u)) * s, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = rgba(COL.wht, a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+    for (let i = 0; i < 6; i++) { const aa = f.a + PI + (i - 2.5) * .55 + Math.sin(f.seed + i) * .2, r0 = (4 + 22 * u) * s, r1 = r0 + 9 * s * (1 - u); ctx.moveTo(f.x + Math.cos(aa) * r0, f.y + Math.sin(aa) * r0); ctx.lineTo(f.x + Math.cos(aa) * r1, f.y + Math.sin(aa) * r1); }
+    ctx.stroke();
+  }
 }
 
 function drawWorld(ti, playerA = 1) {
@@ -804,33 +908,8 @@ function drawWorld(ti, playerA = 1) {
     drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k);
     drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k));
   } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) drawForm(FORMS[ti], P.x, P.y, P.r, T, P.h, 0, pa);
-  for (const b of shots) {
-    const k = Math.min(1, b.life / Math.min(.3, b.max)), col = b.col, wB = b.big ? 1.5 : 1, z = b.sz || 1;
-    if (b.style === 'beam') {
-      ctx.beginPath(); ctx.moveTo(b.x, b.y);
-      if (b.zig) { const dx = b.ex - b.x, dy = b.ey - b.y, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L; let q = b.seed; for (let i = 1; i < 10; i++) { q = (q * 9301 + 49297) % 233280; const o = (q / 233280 - .5) * L * .12; ctx.lineTo(b.x + dx * i / 10 + nx * o, b.y + dy * i / 10 + ny * o); } }
-      ctx.lineTo(b.ex, b.ey);
-      ctx.strokeStyle = rgba(col, .35 * k * A); ctx.lineWidth = 9 * wB * R.LW; ctx.stroke();
-      ctx.strokeStyle = rgba(COL.wht, k * A); ctx.lineWidth = 2 * wB * R.LW; ctx.stroke(); continue;
-    }
-    if (b.style === 'sonar') {
-      const age = 1 - b.life / b.max, ang = Math.atan2(b.vy, b.vx), rr = (14 + age * 46) * z * wB;
-      for (let j = 0; j < 3; j++) { ctx.strokeStyle = rgba(col, (.9 - j * .28) * k * A); ctx.lineWidth = (2.4 - j * .6) * R.LW; ctx.beginPath(); ctx.arc(b.x - Math.cos(ang) * j * 10 * z, b.y - Math.sin(ang) * j * 10 * z, rr * (1 - j * .18), ang - .8, ang + .8); ctx.stroke(); }
-      continue;
-    }
-    if (b.style === 'orb' || b.style === 'blob') {
-      const rr = (b.style === 'blob' ? 10 : 6) * z * wB;
-      const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, rr * 2.2); g.addColorStop(0, rgba(COL.wht, .9 * k * A)); g.addColorStop(.35, rgba(col, .8 * k * A)); g.addColorStop(1, rgba(col, 0));
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, rr * 2.2, 0, TAU); ctx.fill(); continue;
-    }
-    if (b.style === 'rock') { drawMesh(MESH.rock, b.x, b.y, 12 * z * wB, mat(T * 3 + b.spin, T * 2, 0), col, k * A, 1.4, .4); continue; }
-    if (b.style === 'drone') { drawMesh(MESH.torusS, b.x, b.y, 9 * z * wB, mat(.5, 0, Math.atan2(b.vy, b.vx)), col, k * A, 1.3, .3); continue; }
-    if (b.style === 'star') { drawMesh(MESH.sunlet, b.x, b.y, 6 * z * wB, mat(T * 4 + b.spin, T * 3, 0), col, k * A, 1.2, .5, false); continue; }
-    const tail = b.style === 'dart' ? .05 : b.style === 'flare' ? .09 : b.style === 'dot' ? .012 : .035;
-    const wdt = (b.style === 'flare' ? 5 : b.style === 'dot' ? 3.2 : 2.2) * wB;
-    ctx.strokeStyle = rgba(col, .9 * k * A); ctx.lineWidth = wdt * R.LW; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - b.vx * tail, b.y - b.vy * tail); ctx.stroke();
-    ctx.strokeStyle = rgba(COL.wht, k * A); ctx.lineWidth = wdt * .5 * R.LW; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.x - b.vx * tail * .35, b.y - b.vy * tail * .35); ctx.stroke();
-  }
+  for (const b of shots) drawShot(b);
+  for (const f of fx) drawFx(f);
   for (const p of parts) {
     const k = p.life / p.max;
     ctx.strokeStyle = rgba(p.col, k * A); ctx.lineWidth = 1.6 * R.LW;
@@ -1194,12 +1273,12 @@ function renderMenus(overGame = false) {
 let last = performance.now();
 const perf = { u: 0, r: 0, n: 0 };
 function frame(now) {
+  requestAnimationFrame(frame);   // first, so one bad frame can never stop the game
   const dt = clamp((now - last) / 1000, 0, 1 / 30); last = now;
   const t0 = performance.now(); update(dt); const t1 = performance.now();
-  try { render(); } catch (e) { if (!gfx.fail(e)) throw e; }
+  try { render(); } catch (e) { if (!gfx.fail(e)) console.error(e); }
   const t2 = performance.now();
   perf.u += t1 - t0; perf.r += t2 - t1; perf.n++;
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 // read-only hooks for automated tests
