@@ -255,10 +255,29 @@ export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0
     drawMesh(MESH[L.mesh], x + px, y + py, rr, m, col, a * (L.a ?? 1), 1.25, L.fill === undefined ? .17 : L.fill);
   }
 }
+// Recipe pieces: hand-drawn in the food's leaf language (see PIECE_PAINT below), a little
+// bolder and with a soft halo, since they are the valuable things. Anything without a
+// painter falls back to its wireframe mesh.
 export function drawPiece(type, x, y, r, t, seed, a = 1) {
-  const P = PIECE[type];
-  const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
-  drawMesh(MESH[P.mesh], x, y, r * (P.k || 1), m, P.col, a, 1.15, .2);
+  const P = PIECE[type], paint = PIECE_PAINT[type];
+  if (!paint) {
+    const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
+    drawMesh(MESH[P.mesh], x, y, r * (P.k || 1), m, P.col, a, 1.15, .2); return;
+  }
+  if (a <= .01) return;
+  const ctx = R.ctx, LW = R.LW, px = r / LW, O = newPath(), D = newPath(), col = P.col, pale = mix(col, [255, 255, 255], .5);
+  fdots.length = 0;
+  paint(O, D, fdots, x, y, r, t, seed);
+  if (px > 6) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.35);
+    g.addColorStop(0, rgba(col, .18 * a)); g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.35, 0, TAU); ctx.fill();
+  }
+  ctx.fillStyle = rgba(col, .16 * a); ctx.fill(O);
+  ctx.strokeStyle = rgba(col, a); ctx.lineWidth = 1.5 * LW; ctx.stroke(O);
+  if (px > 3) { ctx.strokeStyle = rgba(pale, .7 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(D); }
+  ctx.fillStyle = rgba(pale, a);
+  for (let i = 0; i < fdots.length; i += 3) if (fdots[i + 2] / LW > .6) { ctx.beginPath(); ctx.arc(fdots[i], fdots[i + 1], fdots[i + 2], 0, TAU); ctx.fill(); }
 }
 
 // ------------------------------------------------------------------ food
@@ -425,3 +444,157 @@ export function drawFood(ti, x, y, r, t, seed, col, a = 1) {
   ctx.fillStyle = rgba(pale, a);
   for (let i = 0; i < fdots.length; i += 3) if (fdots[i + 2] / LW > .6) { ctx.beginPath(); ctx.arc(fdots[i], fdots[i + 1], fdots[i + 2], 0, TAU); ctx.fill(); }
 }
+
+// ------------------------------------------------------------------ recipe pieces
+// Same vocabulary as the food, one silhouette per piece. Rules: a piece never looks like its
+// scale's food, and pieces in one recipe differ in shape as well as colour. Shapes fit in ~r.
+function veins(p, x, y, L, W, ang, bend, n) {
+  for (let k = 1; k <= n; k++) {
+    const u = k / (n + 1) * .85, m = onLeaf(x, y, L, W, ang, bend, u, 0);
+    for (const w of [-.85, .85]) { const e = onLeaf(x, y, L, W, ang, bend, u + .14, w); p.moveTo(m[0], m[1]); p.lineTo(e[0], e[1]); }
+  }
+}
+function ring(p, x, y, rad, n, f) {   // a closed loop whose radius f(theta) can wobble
+  for (let i = 0; i <= n; i++) { const th = i / n * TAU, rr = f ? f(th) : rad; i ? p.lineTo(x + Math.cos(th) * rr, y + Math.sin(th) * rr) : p.moveTo(x + Math.cos(th) * rr, y + Math.sin(th) * rr); }
+  p.closePath();
+}
+// quark: an almond seed inside a vibrating closed string (the hero's strings)
+const quark = (O, D, dots, x, y, r, t, s) => {
+  const a = s * 2 + t * .5; leaf(O, x - Math.cos(a) * r * .7, y - Math.sin(a) * r * .7, r * 1.4, r * .48, a, 0, 6);
+  ring(D, x, y, 0, 28, th => r * (.95 + .09 * Math.sin(th * 3 + t * 9 + s)));
+  dots.push(x, y, r * .13);
+};
+// atom: a core with one leaf per bond (C 4, N 3, O 2, H 1) inside its electron shell
+const atom = n => (O, D, dots, x, y, r, t, s) => {
+  const a0 = s + t * .4; circ(O, x, y, r * .3);
+  for (let k = 0; k < n; k++) { const a = a0 + k * TAU / n, [dx, dy] = dir(a, r * .3); leaf(O, x + dx, y + dy, r * .7, r * .26, a, r * .08 * Math.sin(t * 2 + k + s), 5); }
+  circ(D, x, y, r * .86); dots.push(x, y, r * .12);
+};
+const lobes = (O, x, y, r, a) => { for (let k = 0; k < 3; k++) { const [dx, dy] = dir(a + k * TAU / 3, r * .36); circ(O, x + dx, y + dy, r * .46); } };
+
+const PIECE_PAINT = {
+  qr: quark, qg: quark, qb: quark,
+  // NUCLEUS: proton and neutron are both three-lobed (three quarks); the proton carries a +
+  p: (O, D, dots, x, y, r, t, s) => { lobes(O, x, y, r, s + t * .6); D.moveTo(x - r * .3, y); D.lineTo(x + r * .3, y); D.moveTo(x, y - r * .3); D.lineTo(x, y + r * .3); },
+  n: (O, D, dots, x, y, r, t, s) => { lobes(O, x, y, r, s - t * .6); circ(D, x, y, r * .2); },
+  // electron: a bead riding a tilted orbit
+  e: (O, D, dots, x, y, r, t, s) => {
+    const rot = s + t * 1.2, c = Math.cos(rot), sn = Math.sin(rot), u = t * 3 + s, ex = Math.cos(u) * r * .95, ey = Math.sin(u) * r * .35;
+    circ(O, x, y, r * .24); D.moveTo(x + c * r * .95, y + sn * r * .95); D.ellipse(x, y, r * .95, r * .35, rot, 0, TAU);
+    dots.push(x + c * ex - sn * ey, y + sn * ex + c * ey, r * .14);
+  },
+  C: atom(4), N: atom(3), O: atom(2), H: atom(1),
+  // PROTEIN (ordered recipe, so four clearly different shapes)
+  a0: (O, D, dots, x, y, r, t, s) => { const a = s + t * .5; for (let k = 0; k < 4; k++) leaf(O, x, y, r * .95, r * .34, a + k * PI / 2, 0, 5); dots.push(x, y, r * .14); },   // cross bud
+  a1: (O, D, dots, x, y, r, t, s) => {   // tendril curling out to a leaf
+    const a0 = s + t * .4; circ(O, x, y, r * .22); let px = x, py = y, ang = a0;
+    for (let i = 0; i <= 12; i++) { const u = i / 12; ang = a0 + u * 4.6; px = x + Math.cos(ang) * r * (.22 + .62 * u); py = y + Math.sin(ang) * r * (.22 + .62 * u); i ? D.lineTo(px, py) : D.moveTo(px, py); }
+    leaf(O, px, py, r * .55, r * .2, ang + PI / 2, 0, 4);
+  },
+  a2: (O, D, dots, x, y, r, t, s) => {   // aromatic ring: six petals round a hexagon
+    const a = s + t * .3; for (let k = 0; k < 6; k++) { const [dx, dy] = dir(a + k * TAU / 6, r * .66); circ(O, x + dx, y + dy, r * .22); }
+    for (let k = 0; k <= 6; k++) { const [dx, dy] = dir(a + k * TAU / 6, r * .66); k ? D.lineTo(x + dx, y + dy) : D.moveTo(x + dx, y + dy); }
+  },
+  a3: (O, D, dots, x, y, r, t, s) => {   // forked twig with a leaf on each tip
+    const up = -PI / 2 + Math.sin(t * .8 + s) * .3, [bx, by] = dir(up + PI, r * .85), fx = x, fy = y;
+    D.moveTo(x + bx, y + by); D.lineTo(fx, fy);
+    for (const d of [-.6, .6, 0]) { const a = up + d, [ex, ey] = dir(a, r * (d ? .35 : .15)); D.moveTo(fx, fy); D.lineTo(fx + ex, fy + ey); leaf(O, fx + ex, fy + ey, r * .55, r * .2, a, 0, 4); }
+    dots.push(x + bx, y + by, r * .12);
+  },
+  // CELL
+  chan: (O, D, dots, x, y, r, t, s) => {   // a gate of two bowed petals; ions slip through
+    const open = .3 + .12 * (.5 + .5 * Math.sin(t * 2 + s));   // the gap breathes; tips lean in
+    for (const sd of [-1, 1]) leaf(O, x + sd * r * open, y + r * .9, r * 1.8, r * .2, -PI / 2, sd * r * .12, 6);
+    const u = (t * .7 + s) % 1; dots.push(x, y + r * (.8 - 1.6 * u), r * .11);
+  },
+  pump: (O, D, dots, x, y, r, t, s) => { const a = s + t * 2.4; for (let k = 0; k < 4; k++) leaf(O, x, y, r * .95, r * .28, a + k * PI / 2, r * .38, 5); circ(D, x, y, r * .24); dots.push(x, y, r * .12); },   // pinwheel rotor
+  motor: (O, D, dots, x, y, r, t, s) => {   // flagellar motor: a spoked ring and its whip
+    const cx = x - r * .38; circ(O, cx, y, r * .42);
+    for (let k = 0; k < 6; k++) { const [dx, dy] = dir(t * 3 + k * TAU / 6, r * .4); D.moveTo(cx, y); D.lineTo(cx + dx, y + dy); }
+    D.moveTo(cx + r * .42, y); for (let i = 1; i <= 10; i++) { const u = i / 10; D.lineTo(cx + r * (.42 + u * .95), y + Math.sin(u * 7 - t * 9 + s) * r * .22 * u); }
+  },
+  // XENOBOT
+  skin: (O, D, dots, x, y, r, t, s) => { ring(O, x, y, 0, 6, th => r * (.88 + .06 * Math.sin(th * 2 + s))); circ(D, x, y, r * .28); dots.push(x + r * .08, y - r * .06, r * .1); },   // flat cell, nucleus
+  musc: (O, D, dots, x, y, r, t, s) => {   // spindle muscle fibre that contracts, with striations
+    const k = .5 + .5 * Math.sin(t * 3 + s), L = r * 2 * (.95 - .15 * k), W = r * (.36 + .1 * k), a = s, bx = x - Math.cos(a) * L / 2, by = y - Math.sin(a) * L / 2;
+    leaf(O, bx, by, L, W, a, 0, 7);
+    for (let i = 1; i <= 5; i++) { const u = i / 6, p0 = onLeaf(bx, by, L, W, a, 0, u, -.8), p1 = onLeaf(bx, by, L, W, a, 0, u, .8); D.moveTo(p0[0], p0[1]); D.lineTo(p1[0], p1[1]); }
+  },
+  // SWARM: a pea pod of recruits
+  bot: (O, D, dots, x, y, r, t, s) => {
+    const a = s + Math.sin(t * .9 + s) * .4, L = r * 2, W = r * .5, b = r * .25, bx = x - Math.cos(a) * L / 2, by = y - Math.sin(a) * L / 2;
+    leaf(O, bx, by, L, W, a, b, 7); rib(D, bx, by, L, a, b, .05, .95, 5);
+    for (const u of [.3, .5, .7]) { const q = onLeaf(bx, by, L, W, a, b, u, 0); dots.push(q[0], q[1], r * .15 * (1 + .15 * Math.sin(t * 4 + u * 9))); }
+  },
+  // ORGANISM: frogspawn egg with a curled embryo, and the veined leaf
+  egg: (O, D, dots, x, y, r, t, s) => {
+    circ(O, x, y, r * .82); circ(D, x, y, r * .6);
+    const a0 = s + t * .6; for (let i = 0; i <= 10; i++) { const u = i / 10, [dx, dy] = dir(a0 + u * 4, r * (.36 - .26 * u)); i ? D.lineTo(x + dx, y + dy) : D.moveTo(x + dx, y + dy); }
+    const [ex, ey] = dir(a0, r * .36); dots.push(x + ex, y + ey, r * .11);
+  },
+  leaf: (O, D, dots, x, y, r, t, s) => {
+    const a = s * 2 + Math.sin(t * .8 + s) * .5, L = r * 2.1, W = r * .62, b = r * .3 * Math.sin(t * 1.1 + s), bx = x - Math.cos(a) * L * .5, by = y - Math.sin(a) * L * .5;
+    leaf(O, bx, by, L, W, a, b, 7); rib(D, bx, by, L, a, b); veins(D, bx, by, L, W, a, b, 3);
+    const tp = onLeaf(bx, by, L, W, a, b, 1, 0); dots.push(tp[0], tp[1], r * .12);
+  },
+  // LATTICE: a faceted crystal leaf, and a junction whose arms end in buds
+  shard: (O, D, dots, x, y, r, t, s) => {
+    const a = s + t * .35, L = r * 2, W = r * .6, bx = x - Math.cos(a) * L / 2, by = y - Math.sin(a) * L / 2;
+    leaf(O, bx, by, L, W, a, 0, 3);
+    for (const [u, w] of [[1 / 3, 1], [1 / 3, -1], [2 / 3, 1], [2 / 3, -1], [1, 0]]) { const q = onLeaf(bx, by, L, W, a, 0, u, w); D.moveTo(bx, by); D.lineTo(q[0], q[1]); }
+  },
+  node: (O, D, dots, x, y, r, t, s) => {
+    const a0 = s + t * .5; circ(O, x, y, r * .24);
+    for (let k = 0; k < 3; k++) { const a = a0 + k * TAU / 3, [ex, ey] = dir(a, r * .58); D.moveTo(x, y); D.lineTo(x + ex, y + ey); leaf(O, x + ex, y + ey, r * .42, r * .2, a, 0, 4); }
+    dots.push(x, y, r * .11);
+  },
+  // SERPENT: an ammonite coil, and a rune (a turning curved triangle in a circle)
+  coil: (O, D, dots, x, y, r, t, s) => {
+    const a0 = s + t * .5; circ(O, x, y, r * .92); let px = x, py = y;
+    for (let i = 0; i <= 26; i++) { const u = i / 26, [dx, dy] = dir(a0 + u * 13, r * .88 * u ** 1.3); px = x + dx; py = y + dy; i ? D.lineTo(px, py) : D.moveTo(px, py); }
+    for (let k = 0; k < 6; k++) { const u = .45 + k * .09, [dx, dy] = dir(a0 + u * 13, r * .88 * u ** 1.3), [qx, qy] = dir(a0 + u * 13, r * .88 * (u + .14) ** 1.3); D.moveTo(x + dx, y + dy); D.lineTo(x + qx, y + qy); }
+  },
+  glyph: (O, D, dots, x, y, r, t, s) => {
+    const a0 = s - t * .7; circ(O, x, y, r * .92);
+    for (let k = 0; k < 3; k++) { const p0 = dir(a0 + k * TAU / 3, r * .6), p1 = dir(a0 + (k + 1) * TAU / 3, r * .6), c = dir(a0 + (k + .5) * TAU / 3, r * .52);
+      if (!k) D.moveTo(x + p0[0], y + p0[1]); for (let i = 1; i <= 5; i++) { const u = i / 5, m = (1 - u) * (1 - u), n = 2 * u * (1 - u), q = u * u; D.lineTo(x + m * p0[0] + n * c[0] + q * p1[0], y + m * p0[1] + n * c[1] + q * p1[1]); } }
+    dots.push(x, y, r * .12);
+  },
+  // VORTEX: a three-puff cloud with rain, and a lightning bolt that flickers
+  cloud: (O, D, dots, x, y, r, t, s) => {
+    const b = Math.sin(t * 1.5 + s) * r * .04;
+    circ(O, x - r * .42, y + r * .05, r * .38 + b); circ(O, x, y - r * .2, r * .5 - b); circ(O, x + r * .44, y + r * .08, r * .36 + b);
+    for (let k = 0; k < 3; k++) { const u = (t * 1.6 + k / 3 + s) % 1, rx = x + (k - 1) * r * .38 - u * r * .15, ry = y + r * (.5 + u * .45); D.moveTo(rx, ry); D.lineTo(rx - r * .08, ry + r * .2); }
+  },
+  bolt: (O, D, dots, x, y, r, t, s) => {
+    const P = [[.25, -1], [-.38, .12], [-.02, .08], [-.25, 1], [.38, -.12], [.02, -.08]];
+    P.forEach(([u, v], i) => i ? O.lineTo(x + u * r, y + v * r) : O.moveTo(x + u * r, y + v * r)); O.closePath();
+    if (Math.sin(t * 13 + s * 5) > .3) { D.moveTo(x - r * .3, y + r * .1); D.lineTo(x - r * .62, y + r * .42); D.lineTo(x - r * .5, y + r * .62); }   // a flicker of a side branch
+  },
+  // PLANET (and STAR): a layered pebble, and a crystal cluster
+  rock: (O, D, dots, x, y, r, t, s) => {
+    const a = s + t * .2, f = th => r * (.78 + .1 * Math.sin(th * 3 + s * 7) + .06 * Math.sin(th * 5 + s * 3));
+    ring(O, x, y, 0, 18, th => f(th - a));
+    for (const v of [-.25, .2]) { D.moveTo(x - r * .6, y + v * r); for (let i = 1; i <= 6; i++) { const u = i / 6; D.lineTo(x + r * (-.6 + 1.2 * u), y + r * (v + .12 * Math.sin(u * PI + v * 9))); } }
+  },
+  crys: (O, D, dots, x, y, r, t, s) => {
+    const up = -PI / 2 + Math.sin(t * .6 + s) * .15, bx = x - Math.cos(up) * r * .8, by = y - Math.sin(up) * r * .8;
+    for (const [d, L] of [[-.48, 1.25], [0, 1.75], [.5, 1.1]]) { leaf(O, bx, by, r * L, r * .26, up + d, 0, 3); rib(D, bx, by, r * L, up + d, 0, .1, .9, 1); }
+  },
+  // STAR and GALAXY: a curling wisp of gas, and a sunflower sunlet
+  gas: (O, D, dots, x, y, r, t, s) => {
+    // two swept wisps turning round each other (an open S, never a closed blob like the rock)
+    const a0 = s + t * .7;
+    for (let k = 0; k < 2; k++) {
+      const a = a0 + k * PI, b = r * .55; leaf(O, x, y, r * 1.05, r * .3, a, b, 6);
+      const [ex, ey] = onLeaf(x, y, r * 1.05, 0, a, b, 1, 0), ta = a + Math.atan2(2 * b, r * 1.05);
+      D.moveTo(ex, ey); for (let i = 1; i <= 6; i++) { const u = i / 6, [dx, dy] = dir(ta + PI / 2 + u * 3.5, r * .22 * (1 - u * .6)); D.lineTo(ex + Math.cos(ta + PI / 2) * -r * .22 + dx, ey + Math.sin(ta + PI / 2) * -r * .22 + dy); }
+    }
+    dots.push(x, y, r * .12);
+  },
+  sunlet: (O, D, dots, x, y, r, t, s) => {
+    const a0 = s + t * .3; for (let k = 0; k < 10; k++) { const a = a0 + k * TAU / 10, [dx, dy] = dir(a, r * .42); leaf(O, x + dx, y + dy, r * (.5 + .08 * Math.sin(t * 3 + k)), r * .14, a, 0, 3); }
+    circ(D, x, y, r * .42); dots.push(x, y, r * .2);
+  },
+};
+export const PIECE_NAMES = { qr: 'red quark', qg: 'green quark', qb: 'blue quark', p: 'proton', n: 'neutron', e: 'electron', C: 'carbon', N: 'nitrogen', O: 'oxygen', H: 'hydrogen', a0: 'amino · bud', a1: 'amino · tendril', a2: 'amino · ring', a3: 'amino · twig', chan: 'channel', pump: 'pump', motor: 'motor', skin: 'skin cell', musc: 'muscle', bot: 'recruit pod', egg: 'egg', leaf: 'leaf', shard: 'shard', node: 'node', coil: 'coil', glyph: 'glyph', cloud: 'cloud', bolt: 'bolt', rock: 'rock', crys: 'crystal', gas: 'gas', sunlet: 'sunlet' };
