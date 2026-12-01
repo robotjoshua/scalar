@@ -253,7 +253,7 @@ function update(rdt) {
     burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash();
   }
   wantDash = false;
-  let spd = 480 * (R0 / P.r) ** .15 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
+  let spd = 340 * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
   for (const h of hazards) if (h.kind === 'slow' && Math.hypot(P.x - h.x, P.y - h.y) < h.r) spd *= .55;
   const pushing = Math.hypot(ix, iy) > .05;
   const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? 11 : 6));
