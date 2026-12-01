@@ -1,0 +1,566 @@
+// SCALAR GPU renderer.
+//
+// The game draws with familiar canvas calls (moveTo / lineTo / arc / stroke / fill, radial
+// gradients, dashes). VCtx records those calls and turns them into GPU geometry:
+//   - every stroke becomes round-capped line quads, batched into one draw call
+//   - every fill becomes triangles carrying their own gradient, also batched
+//   - each stroke() gets its own depth value, so a path never paints over itself
+//     (overlapping joints stay the same brightness, exactly like canvas)
+// The frame is drawn into a 4x multisampled buffer, resolved, then a two-level shader bloom
+// and the vignette / hit flashes are applied in one final pass.
+//
+// If WebGL2 is not available the game falls back to a plain 2D canvas with the old bloom.
+
+const TAU = Math.PI * 2;
+
+// ------------------------------------------------------------------ colour parsing
+const colCache = new Map();
+function parseColor(s, out) {
+  let c = colCache.get(s);
+  if (!c) {
+    c = [0, 0, 0, 1];
+    if (s.charCodeAt(0) === 35) { // '#'
+      const h = s.slice(1);
+      if (h.length === 3 || h.length === 4) { c[0] = parseInt(h[0] + h[0], 16); c[1] = parseInt(h[1] + h[1], 16); c[2] = parseInt(h[2] + h[2], 16); c[3] = h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1; }
+      else { c[0] = parseInt(h.slice(0, 2), 16); c[1] = parseInt(h.slice(2, 4), 16); c[2] = parseInt(h.slice(4, 6), 16); c[3] = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1; }
+    } else {
+      const i = s.indexOf('('), p = s.slice(i + 1, s.length - 1).split(',');
+      c[0] = +p[0]; c[1] = +p[1]; c[2] = +p[2]; c[3] = p.length > 3 ? +p[3] : 1;
+    }
+    if (colCache.size > 6000) colCache.clear();
+    colCache.set(s, c);
+  }
+  out[0] = c[0]; out[1] = c[1]; out[2] = c[2]; out[3] = c[3];
+  return out;
+}
+// pack straight-alpha rgba into a little-endian u32 (r in the low byte)
+const pack = (r, g, b, a) => ((a * 255 + .5 & 255) << 24 | (b & 255) << 16 | (g & 255) << 8 | (r & 255)) >>> 0;
+
+class VGrad {
+  constructor(x0, y0, r0, x1, y1, r1) { this.g = [x0, y0, r0, x1, y1, r1]; this.stops = []; }
+  addColorStop(o, c) { this.stops.push([o, parseColor(c, [0, 0, 0, 0])]); this.stops.sort((a, b) => a[0] - b[0]); }
+}
+
+// ------------------------------------------------------------------ paths
+// Points are stored in user space and transformed when stroked or filled.
+class VPath {
+  constructor(v) { this.v = v; this.p = new Float64Array(512); this.n = 0; this.subs = []; this.closed = []; this.ops = 0; this.circ = null; }
+  reset() { this.n = 0; this.subs.length = 0; this.closed.length = 0; this.ops = 0; this.circ = null; return this; }
+  _pt(x, y) {
+    if (this.n + 2 > this.p.length) { const q = new Float64Array(this.p.length * 2); q.set(this.p); this.p = q; }
+    this.p[this.n++] = x; this.p[this.n++] = y;
+  }
+  moveTo(x, y) { this.ops++; this.subs.push(this.n); this.closed.push(false); this._pt(x, y); }
+  lineTo(x, y) { if (!this.subs.length) { this.moveTo(x, y); return; } this.ops++; this._pt(x, y); }
+  closePath() { if (this.subs.length) this.closed[this.closed.length - 1] = true; }
+  rect(x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) { this._arc(x, y, rx, ry, rot, a0, a1, ccw); }
+  arc(x, y, r, a0, a1, ccw) {
+    const first = this.ops === 0, full = this._arc(x, y, r, r, 0, a0, a1, ccw);
+    if (first && full) { this.circ = [x, y, r]; this.ops = 1; }
+  }
+  _arc(x, y, rx, ry, rot, a0, a1, ccw) {
+    let sw = a1 - a0;
+    if (!ccw) { if (sw >= TAU) sw = TAU; else if (sw < 0) sw = (sw % TAU + TAU) % TAU; }
+    else { sw = -(a0 - a1); if (sw <= -TAU) sw = -TAU; else if (sw > 0) sw = (sw % TAU + TAU) % TAU - TAU; }
+    const full = Math.abs(sw) >= TAU - 1e-6;
+    const rd = Math.max(rx, ry) * this.v._sc;   // device radius picks the tessellation
+    const segs = Math.min(512, Math.max(4, Math.ceil(Math.abs(sw) * Math.max(6, Math.sqrt(Math.max(rd, 0)) * 1.25))));
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + sw * i / segs, ex = Math.cos(a) * rx, ey = Math.sin(a) * ry;
+      const px = x + ex * cr - ey * sr, py = y + ex * sr + ey * cr;
+      if (i === 0) { if (!this.subs.length) this.moveTo(px, py); else this.lineTo(px, py); }
+      else if (!(full && i === segs)) this.lineTo(px, py);
+    }
+    if (full) this.closePath();
+    return full;
+  }
+}
+
+// ------------------------------------------------------------------ ear clipping for polygon fills
+const ecIdx = [];
+function earclip(xs, ys, n, emit) {
+  if (n < 3) return;
+  if (n === 3) { emit(0, 1, 2); return; }
+  let area = 0; for (let i = 0, j = n - 1; i < n; j = i++) area += xs[j] * ys[i] - xs[i] * ys[j];
+  const s = area > 0 ? 1 : -1;
+  ecIdx.length = 0; for (let i = 0; i < n; i++) ecIdx.push(i);
+  let guard = 0;
+  while (ecIdx.length > 3 && guard++ < n * n) {
+    let clipped = false;
+    const m = ecIdx.length;
+    for (let k = 0; k < m; k++) {
+      const ia = ecIdx[(k + m - 1) % m], ib = ecIdx[k], ic = ecIdx[(k + 1) % m];
+      const ax = xs[ia], ay = ys[ia], bx = xs[ib], by = ys[ib], cx = xs[ic], cy = ys[ic];
+      const cr = ((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * s;
+      if (cr <= 0) continue;
+      let inside = false;
+      for (let q = 0; q < m && !inside; q++) {
+        const ip = ecIdx[q]; if (ip === ia || ip === ib || ip === ic) continue;
+        const px = xs[ip], py = ys[ip];
+        const d1 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * s, d2 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * s, d3 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * s;
+        if (d1 >= 0 && d2 >= 0 && d3 >= 0) inside = true;
+      }
+      if (inside) continue;
+      emit(ia, ib, ic); ecIdx.splice(k, 1); clipped = true; break;
+    }
+    if (!clipped) break;   // degenerate: fan the rest
+  }
+  for (let k = 1; k < ecIdx.length - 1; k++) emit(ecIdx[0], ecIdx[k], ecIdx[k + 1]);
+}
+
+// ------------------------------------------------------------------ shaders
+const HDR = '#version 300 es\nprecision highp float;\n';
+const LINE_VS = HDR + `
+layout(location=0) in vec3 a_pos; layout(location=1) in vec3 a_uvl; layout(location=2) in vec4 a_col;
+uniform vec2 u_res; out vec3 v_uvl; out vec4 v_col;
+void main(){ v_uvl = a_uvl; v_col = a_col; gl_Position = vec4(a_pos.x / u_res.x * 2. - 1., 1. - a_pos.y / u_res.y * 2., a_pos.z, 1.); }`;
+const LINE_FS = HDR + `
+in vec3 v_uvl; in vec4 v_col; out vec4 o;
+void main(){
+  float u = v_uvl.x, v = v_uvl.y, L = v_uvl.z;
+  if (u < 0.) { if (u * u + v * v > 1.) discard; } else if (u > L) { float w = u - L; if (w * w + v * v > 1.) discard; }
+  o = vec4(v_col.rgb * v_col.a, v_col.a);
+}`;
+const FILL_VS = HDR + `
+layout(location=0) in vec2 a_pos; layout(location=1) in vec3 a_g0; layout(location=2) in vec3 a_g1; layout(location=3) in vec4 a_clip;
+layout(location=4) in vec4 a_c0; layout(location=5) in vec4 a_c1; layout(location=6) in vec4 a_c2;
+uniform vec2 u_res;
+out vec2 v_p; flat out vec3 v_g0; flat out vec3 v_g1; flat out vec4 v_clip; flat out vec4 v_c0; flat out vec4 v_c1; flat out vec4 v_c2;
+void main(){ v_p = a_pos; v_g0 = a_g0; v_g1 = a_g1; v_clip = a_clip; v_c0 = a_c0; v_c1 = a_c1; v_c2 = a_c2;
+  gl_Position = vec4(a_pos.x / u_res.x * 2. - 1., 1. - a_pos.y / u_res.y * 2., 0., 1.); }`;
+const FILL_FS = HDR + `
+in vec2 v_p; flat in vec3 v_g0; flat in vec3 v_g1; flat in vec4 v_clip; flat in vec4 v_c0; flat in vec4 v_c1; flat in vec4 v_c2;
+out vec4 o;
+void main(){
+  vec4 c;
+  if (v_g1.z < 0.) c = v_c0;
+  else {   // canvas two-point conical radial gradient
+    vec2 cd = v_g1.xy - v_g0.xy, pd = v_p - v_g0.xy; float dr = v_g1.z - v_g0.z, r0 = v_g0.z;
+    float a = dot(cd, cd) - dr * dr, b = dot(pd, cd) + r0 * dr, cc = dot(pd, pd) - r0 * r0, w;
+    if (abs(a) < 1e-4) { if (abs(b) < 1e-6) discard; w = cc / (2. * b); if (r0 + w * dr < 0.) discard; }
+    else {
+      float D = b * b - a * cc; if (D < 0.) discard;
+      float s = sqrt(D), w1 = (b + s) / a, w2 = (b - s) / a; w = max(w1, w2);
+      if (r0 + w * dr < 0.) { w = min(w1, w2); if (r0 + w * dr < 0.) discard; }
+    }
+    float t = clamp(w, 0., 1.), t1 = v_clip.w;
+    c = t <= t1 ? mix(v_c0, v_c1, t1 > 0. ? t / t1 : 1.) : mix(v_c1, v_c2, (t - t1) / max(1e-5, 1. - t1));
+  }
+  if (v_clip.z > 0.) c.a *= clamp(v_clip.z - length(v_p - v_clip.xy) + .5, 0., 1.);
+  o = vec4(c.rgb * c.a, c.a);
+}`;
+const QUAD_VS = HDR + `
+out vec2 v_uv; void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
+const DOWN_FS = HDR + `
+in vec2 v_uv; uniform sampler2D u_t; uniform vec2 u_px; out vec4 o;
+void main(){ o = .25 * (texture(u_t, v_uv + u_px * vec2(-1., -1.)) + texture(u_t, v_uv + u_px * vec2(1., -1.)) + texture(u_t, v_uv + u_px * vec2(-1., 1.)) + texture(u_t, v_uv + u_px * vec2(1., 1.))); }`;
+const BLUR_FS = HDR + `
+in vec2 v_uv; uniform sampler2D u_t; uniform vec2 u_d; out vec4 o;
+void main(){ o = texture(u_t, v_uv) * .2270270270
+  + (texture(u_t, v_uv + u_d * 1.3846153846) + texture(u_t, v_uv - u_d * 1.3846153846)) * .3162162162
+  + (texture(u_t, v_uv + u_d * 3.2307692308) + texture(u_t, v_uv - u_d * 3.2307692308)) * .0702702703; }`;
+const COMP_FS = HDR + `
+in vec2 v_uv; uniform sampler2D u_s, u_b1, u_b2; uniform vec3 u_k; uniform vec4 u_vig; uniform vec2 u_res; uniform vec4 u_t1, u_t2; out vec4 o;
+void main(){
+  vec3 c = texture(u_s, v_uv).rgb;
+  if (u_k.z > 0.) c += texture(u_b1, v_uv).rgb * u_k.x + texture(u_b2, v_uv).rgb * u_k.y;
+  c = min(c, 1.);
+  if (u_vig.w > 0.) { float d = length(v_uv * u_res - u_res * .5); c *= 1. - u_vig.z * clamp((d - u_vig.x) / (u_vig.y - u_vig.x), 0., 1.); }
+  c = mix(c, u_t1.rgb, u_t1.a); c = mix(c, u_t2.rgb, u_t2.a);
+  o = vec4(c, 1.);
+}`;
+
+function compile(gl, vs, fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+
+// ------------------------------------------------------------------ the GPU canvas
+const LINE_STRIDE = 7;            // x y z u v L rgba   (28 bytes)
+const FILL_STRIDE = 15;           // x y g0(3) g1(3) clip(3) t1 c0 c1 c2   (60 bytes)
+const MAX_QUADS = 16384, MAX_FILL = 49152;
+const LIGHTER = 1, OVER = 0;
+const tmpC = [0, 0, 0, 0];
+
+class VCtx {
+  constructor(gl) {
+    this.gl = gl;
+    this.lb = new ArrayBuffer(MAX_QUADS * 4 * LINE_STRIDE * 4); this.lf = new Float32Array(this.lb); this.lu = new Uint32Array(this.lb); this.ln = 0;
+    this.fb = new ArrayBuffer(MAX_FILL * FILL_STRIDE * 4); this.ff = new Float32Array(this.fb); this.fu = new Uint32Array(this.fb); this.fn = 0;
+    this.pool = []; this.poolN = 0;
+    this.path = new VPath(this);
+    this.xs = new Float64Array(1024); this.ys = new Float64Array(1024);
+    this._reset();
+  }
+  _reset() {
+    this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0; this._sc = 1;
+    this.globalAlpha = 1; this.globalCompositeOperation = 'source-over';
+    this.fillStyle = '#000'; this.strokeStyle = '#000'; this.lineWidth = 1; this.lineCap = 'butt'; this.lineJoin = 'miter';
+    this._dash = null; this.lineDashOffset = 0; this.stack = [];
+    this.font = ''; this.textAlign = 'start'; this.textBaseline = 'alphabetic'; this.imageSmoothingEnabled = true;
+    this.id = 0; this.blend = -1; this.last = 0; this.poolN = 0;
+  }
+  // state
+  save() { this.stack.push([this.a, this.b, this.c, this.d, this.e, this.f, this.globalAlpha, this.globalCompositeOperation, this.fillStyle, this.strokeStyle, this.lineWidth, this.lineCap, this.lineJoin, this._dash, this.lineDashOffset]); }
+  restore() {
+    const s = this.stack.pop(); if (!s) return;
+    [this.a, this.b, this.c, this.d, this.e, this.f, this.globalAlpha, this.globalCompositeOperation, this.fillStyle, this.strokeStyle, this.lineWidth, this.lineCap, this.lineJoin, this._dash, this.lineDashOffset] = s;
+    this._scale();
+  }
+  _scale() { this._sc = Math.sqrt(Math.abs(this.a * this.d - this.b * this.c)); }
+  setTransform(a, b, c, d, e, f) { this.a = a; this.b = b; this.c = c; this.d = d; this.e = e; this.f = f; this._scale(); }
+  resetTransform() { this.setTransform(1, 0, 0, 1, 0, 0); }
+  transform(a, b, c, d, e, f) {
+    const A = this.a, B = this.b, C = this.c, D = this.d;
+    this.a = A * a + C * b; this.b = B * a + D * b; this.c = A * c + C * d; this.d = B * c + D * d;
+    this.e += A * e + C * f; this.f += B * e + D * f; this._scale();
+  }
+  translate(x, y) { this.e += this.a * x + this.c * y; this.f += this.b * x + this.d * y; }
+  scale(x, y) { this.a *= x; this.b *= x; this.c *= y; this.d *= y; this._scale(); }
+  rotate(r) { const c = Math.cos(r), s = Math.sin(r); this.transform(c, s, -s, c, 0, 0); }
+  setLineDash(d) { this._dash = d && d.length ? (d.length % 2 ? d.concat(d) : d.slice()) : null; }
+  getLineDash() { return this._dash ? this._dash.slice() : []; }
+  createRadialGradient(x0, y0, r0, x1, y1, r1) { return new VGrad(x0, y0, r0, x1, y1, r1); }
+  createLinearGradient() { return new VGrad(0, 0, 0, 0, 0, 1); }   // not used on the GPU surface
+  // text belongs on the overlay; these keep stray calls harmless
+  fillText() {} strokeText() {} measureText(t) { return { width: String(t).length * 7 }; }
+  drawImage() {} clearRect() {}
+  newPath() { let p = this.pool[this.poolN]; if (!p) p = this.pool[this.poolN] = new VPath(this); this.poolN++; return p.reset(); }
+  // current path
+  beginPath() { this.path.reset(); }
+  moveTo(x, y) { this.path.moveTo(x, y); }
+  lineTo(x, y) { this.path.lineTo(x, y); }
+  closePath() { this.path.closePath(); }
+  arc(x, y, r, a0, a1, ccw) { this.path.arc(x, y, r, a0, a1, ccw); }
+  ellipse(x, y, rx, ry, rot, a0, a1, ccw) { this.path.ellipse(x, y, rx, ry, rot, a0, a1, ccw); }
+  rect(x, y, w, h) { this.path.rect(x, y, w, h); }
+  quadraticCurveTo(cx, cy, x, y) {
+    const P = this.path; if (!P.n) { P.moveTo(cx, cy); }
+    const x0 = P.p[P.n - 2], y0 = P.p[P.n - 1];
+    for (let i = 1; i <= 12; i++) { const t = i / 12, u = 1 - t; P.lineTo(u * u * x0 + 2 * u * t * cx + t * t * x, u * u * y0 + 2 * u * t * cy + t * t * y); }
+  }
+  // ---------------------------------------------------------- drawing
+  _blendFor() {
+    const m = this.globalCompositeOperation === 'lighter' ? LIGHTER : OVER;
+    if (m !== this.blend) { this.flush(); this.blend = m; }
+  }
+  stroke(path) {
+    const P = path || this.path; if (!P.n) return;
+    this._blendFor();
+    if (this.blend === OVER && this.last === 2) this._flushFill();
+    this.last = 1;
+    parseColor(typeof this.strokeStyle === 'string' ? this.strokeStyle : '#fff', tmpC);
+    let al = tmpC[3] * this.globalAlpha;
+    let wd = this.lineWidth * this._sc;
+    if (wd < 1) { al *= Math.max(wd, 0); wd = 1; }
+    if (al <= .002) return;
+    const col = pack(tmpC[0], tmpC[1], tmpC[2], Math.min(1, al)), h = wd / 2;
+    const z = -1 + (++this.id) * 4.76837158203125e-7;   // 2 / 2^22
+    const { a, b, c, d, e, f } = this, pts = P.p, subs = P.subs;
+    const dash = this._dash;
+    for (let s = 0; s < subs.length; s++) {
+      const i0 = subs[s], i1 = s + 1 < subs.length ? subs[s + 1] : P.n, cnt = (i1 - i0) >> 1;
+      if (cnt < 1) continue;
+      let px = a * pts[i0] + c * pts[i0 + 1] + e, py = b * pts[i0] + d * pts[i0 + 1] + f;
+      const fx = px, fy = py;
+      if (cnt === 1) { this._seg(px, py, px, py, h, z, col); continue; }
+      let dashI = 0, dashLeft = 0, on = true;
+      if (dash) {   // phase restarts at every subpath, like canvas
+        let tot = 0; for (const q of dash) tot += q * this._sc;
+        let off = ((this.lineDashOffset * this._sc) % tot + tot) % tot;
+        dashI = 0; while (off >= dash[dashI] * this._sc) { off -= dash[dashI] * this._sc; dashI = (dashI + 1) % dash.length; }
+        dashLeft = dash[dashI] * this._sc - off; on = dashI % 2 === 0;
+      }
+      const n = cnt + (P.closed[s] ? 1 : 0);
+      for (let k = 1; k < n; k++) {
+        const j = k < cnt ? i0 + k * 2 : i0;
+        const qx = k < cnt ? a * pts[j] + c * pts[j + 1] + e : fx, qy = k < cnt ? b * pts[j] + d * pts[j + 1] + f : fy;
+        if (!dash) this._seg(px, py, qx, qy, h, z, col);
+        else {
+          let L = Math.hypot(qx - px, qy - py), t0 = 0;
+          while (L > 1e-9) {
+            const step = Math.min(dashLeft, L), t1 = t0 + step;
+            if (on) { const sl = Math.hypot(qx - px, qy - py); this._seg(px + (qx - px) * (t0 / sl), py + (qy - py) * (t0 / sl), px + (qx - px) * (t1 / sl), py + (qy - py) * (t1 / sl), h, z, col); }
+            dashLeft -= step; L -= step; t0 = t1;
+            if (dashLeft <= 1e-9) { dashI = (dashI + 1) % dash.length; dashLeft = dash[dashI] * this._sc; on = !on; }
+          }
+        }
+        px = qx; py = qy;
+      }
+    }
+  }
+  _seg(x0, y0, x1, y1, h, z, col) {
+    if (this.ln >= MAX_QUADS) this._flushLine();
+    let dx = x1 - x0, dy = y1 - y0; const len = Math.hypot(dx, dy);
+    if (len > 1e-6) { dx /= len; dy /= len; } else { dx = 1; dy = 0; }
+    const nx = -dy * h, ny = dx * h, ex = dx * h, ey = dy * h, Lh = len / h;
+    const F = this.lf, U = this.lu; let o = this.ln * 4 * LINE_STRIDE;
+    F[o] = x0 - ex + nx; F[o + 1] = y0 - ey + ny; F[o + 2] = z; F[o + 3] = -1; F[o + 4] = 1; F[o + 5] = Lh; U[o + 6] = col; o += 7;
+    F[o] = x0 - ex - nx; F[o + 1] = y0 - ey - ny; F[o + 2] = z; F[o + 3] = -1; F[o + 4] = -1; F[o + 5] = Lh; U[o + 6] = col; o += 7;
+    F[o] = x1 + ex - nx; F[o + 1] = y1 + ey - ny; F[o + 2] = z; F[o + 3] = Lh + 1; F[o + 4] = -1; F[o + 5] = Lh; U[o + 6] = col; o += 7;
+    F[o] = x1 + ex + nx; F[o + 1] = y1 + ey + ny; F[o + 2] = z; F[o + 3] = Lh + 1; F[o + 4] = 1; F[o + 5] = Lh; U[o + 6] = col;
+    this.ln++;
+  }
+  // paint for fills: solid colour or a radial gradient mapped into device space
+  _paint() {
+    const st = this.fillStyle, ga = this.globalAlpha, P = this._pt || (this._pt = { g: new Float32Array(7), c: new Uint32Array(3) });
+    if (typeof st === 'string') {
+      parseColor(st, tmpC); const al = tmpC[3] * ga; if (al <= .002) return null;
+      P.g[5] = -1; P.c[0] = pack(tmpC[0], tmpC[1], tmpC[2], Math.min(1, al)); P.c[1] = P.c[2] = P.c[0]; P.g[6] = 1;
+      return P;
+    }
+    const g = st.g, s = st.stops; if (!s.length) return null;
+    const { a, b, c, d, e, f } = this, sc = this._sc;
+    P.g[0] = a * g[0] + c * g[1] + e; P.g[1] = b * g[0] + d * g[1] + f; P.g[2] = g[2] * sc;
+    P.g[3] = a * g[3] + c * g[4] + e; P.g[4] = b * g[3] + d * g[4] + f; P.g[5] = Math.max(0, g[5] * sc);
+    // collapse to three stops: first, middle, last (the game never uses more)
+    const s0 = s[0], s2 = s[s.length - 1], s1 = s.length > 2 ? s[s.length >> 1] : s2;
+    let maxA = 0;
+    for (let i = 0; i < 3; i++) { const q = [s0, s1, s2][i][1]; const al = q[3] * ga; maxA = Math.max(maxA, al); P.c[i] = pack(q[0], q[1], q[2], Math.min(1, al)); }
+    if (maxA <= .002) return null;
+    // stop offsets must start at 0 and end at 1 for the shader; remap when they don't
+    const o0 = s0[0], o2 = s2[0], span = o2 - o0;
+    if (span > 1e-6 && (o0 > 0 || o2 < 1)) { const r0 = P.g[2], r1 = P.g[5]; P.g[2] = r0 + (r1 - r0) * o0; P.g[5] = r0 + (r1 - r0) * o2;
+      P.g[0] += (P.g[3] - P.g[0]) * o0; P.g[1] += (P.g[4] - P.g[1]) * o0; }
+    P.g[6] = s.length > 2 ? (span > 1e-6 ? (s1[0] - o0) / span : .5) : 1;
+    return P;
+  }
+  _fv(x, y, P, cx, cy, cr) {
+    const F = this.ff, U = this.fu, o = this.fn * FILL_STRIDE, g = P.g;
+    F[o] = x; F[o + 1] = y; F[o + 2] = g[0]; F[o + 3] = g[1]; F[o + 4] = g[2]; F[o + 5] = g[3]; F[o + 6] = g[4]; F[o + 7] = g[5];
+    F[o + 8] = cx; F[o + 9] = cy; F[o + 10] = cr; F[o + 11] = g[6]; U[o + 12] = P.c[0]; U[o + 13] = P.c[1]; U[o + 14] = P.c[2];
+    this.fn++;
+  }
+  _fillPrep(nv) {
+    this._blendFor();
+    if (this.blend === OVER && this.last === 1) this._flushLine();
+    this.last = 2;
+    if (this.fn + nv > MAX_FILL) this._flushFill();
+  }
+  fill(path) {
+    const P = path || this.path; if (!P.n) return;
+    const paint = this._paint(); if (!paint) return;
+    const { a, b, c, d, e, f } = this;
+    if (P.circ && P.ops === 1) {   // a full circle: one quad, clipped exactly in the shader
+      const [x, y, r] = P.circ, cx = a * x + c * y + e, cy = b * x + d * y + f, cr = r * this._sc, q = cr + 1.5;
+      if (cr <= .05) return;
+      this._fillPrep(6);
+      this._fv(cx - q, cy - q, paint, cx, cy, cr); this._fv(cx + q, cy - q, paint, cx, cy, cr); this._fv(cx + q, cy + q, paint, cx, cy, cr);
+      this._fv(cx - q, cy - q, paint, cx, cy, cr); this._fv(cx + q, cy + q, paint, cx, cy, cr); this._fv(cx - q, cy + q, paint, cx, cy, cr);
+      return;
+    }
+    const pts = P.p, subs = P.subs;
+    for (let s = 0; s < subs.length; s++) {
+      const i0 = subs[s], i1 = s + 1 < subs.length ? subs[s + 1] : P.n;
+      let n = 0;
+      if ((i1 - i0) >> 1 > this.xs.length) { this.xs = new Float64Array((i1 - i0)); this.ys = new Float64Array((i1 - i0)); }
+      const xs = this.xs, ys = this.ys;
+      for (let j = i0; j < i1; j += 2) {
+        const x = a * pts[j] + c * pts[j + 1] + e, y = b * pts[j] + d * pts[j + 1] + f;
+        if (n && Math.abs(x - xs[n - 1]) < 1e-3 && Math.abs(y - ys[n - 1]) < 1e-3) continue;
+        xs[n] = x; ys[n] = y; n++;
+      }
+      while (n > 1 && Math.abs(xs[n - 1] - xs[0]) < 1e-3 && Math.abs(ys[n - 1] - ys[0]) < 1e-3) n--;
+      if (n < 3) continue;
+      this._fillPrep((n - 2) * 3);
+      earclip(xs, ys, n, (i, j, k) => { this._fv(xs[i], ys[i], paint, 0, 0, -1); this._fv(xs[j], ys[j], paint, 0, 0, -1); this._fv(xs[k], ys[k], paint, 0, 0, -1); });
+    }
+  }
+  fillRect(x, y, w, h) {
+    const paint = this._paint(); if (!paint) return;
+    const { a, b, c, d, e, f } = this;
+    const X = (u, v) => a * u + c * v + e, Y = (u, v) => b * u + d * v + f;
+    this._fillPrep(6);
+    const x0 = X(x, y), y0 = Y(x, y), x1 = X(x + w, y), y1 = Y(x + w, y), x2 = X(x + w, y + h), y2 = Y(x + w, y + h), x3 = X(x, y + h), y3 = Y(x, y + h);
+    this._fv(x0, y0, paint, 0, 0, -1); this._fv(x1, y1, paint, 0, 0, -1); this._fv(x2, y2, paint, 0, 0, -1);
+    this._fv(x0, y0, paint, 0, 0, -1); this._fv(x2, y2, paint, 0, 0, -1); this._fv(x3, y3, paint, 0, 0, -1);
+  }
+  strokeRect(x, y, w, h) { const p = this.newPath(); p.rect(x, y, w, h); this.stroke(p); }
+  // ---------------------------------------------------------- batches
+  flush() { this._flushLine(); this._flushFill(); }
+  _flushLine() { if (this.ln) { this.onLines(this.lf, this.ln, this.blend); this.ln = 0; } }
+  _flushFill() { if (this.fn) { this.onFills(this.ff, this.fn, this.blend); this.fn = 0; } }
+}
+
+// ------------------------------------------------------------------ the renderer
+export function createGfx(cv, ui) {
+  const U = ui.getContext('2d');
+  let gl = null;
+  const force2d = /[?&]canvas2d\b/.test(location.search);
+  try { if (!force2d) gl = cv.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (e) { gl = null; }
+  if (!gl) return canvasFallback(cv, ui, U);
+
+  let W = 1, H = 1, PW = 1, PH = 1, dpr = 1, lost = false, R = null;
+  const V = new VCtx(gl);
+
+  function init() {
+    const S = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
+    const line = compile(gl, LINE_VS, LINE_FS), fill = compile(gl, FILL_VS, FILL_FS);
+    const down = compile(gl, QUAD_VS, DOWN_FS), blur = compile(gl, QUAD_VS, BLUR_FS), comp = compile(gl, QUAD_VS, COMP_FS);
+    // line buffers: a static index buffer of quads
+    const lvao = gl.createVertexArray(); gl.bindVertexArray(lvao);
+    const lvbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lvbo); gl.bufferData(gl.ARRAY_BUFFER, V.lb.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.UNSIGNED_BYTE, true, 28, 24);
+    const idx = new Uint16Array(MAX_QUADS * 6);
+    for (let i = 0; i < MAX_QUADS; i++) { const v = i * 4, o = i * 6; idx[o] = v; idx[o + 1] = v + 1; idx[o + 2] = v + 2; idx[o + 3] = v; idx[o + 4] = v + 2; idx[o + 5] = v + 3; }
+    const ibo = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    // fill buffers
+    const fvao = gl.createVertexArray(); gl.bindVertexArray(fvao);
+    const fvbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, fvbo); gl.bufferData(gl.ARRAY_BUFFER, V.fb.byteLength, gl.DYNAMIC_DRAW);
+    const fl = [[0, 2, 0], [1, 3, 8], [2, 3, 20], [3, 4, 32]];
+    for (const [loc, n, off] of fl) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 60, off); }
+    for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(4 + i); gl.vertexAttribPointer(4 + i, 4, gl.UNSIGNED_BYTE, true, 60, 48 + i * 4); }
+    gl.bindVertexArray(null);
+    const evao = gl.createVertexArray();
+    R = { S, line, fill, down, blur, comp, lvao, lvbo, fvao, fvbo, evao, fbo: null };
+    lost = false;
+    if (PW > 1) alloc();
+  }
+  function tex(w, h) {
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { t, f, w, h };
+  }
+  function alloc() {
+    const old = R.fbo;
+    if (old) { for (const k of ['scene', 'a1', 'b1', 'a2', 'b2']) { gl.deleteTexture(old[k].t); gl.deleteFramebuffer(old[k].f); } gl.deleteRenderbuffer(old.rc); gl.deleteRenderbuffer(old.rd); gl.deleteFramebuffer(old.ms); }
+    const ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
+    const rc = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rc);
+    if (R.S > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, R.S, gl.RGBA8, PW, PH); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, PW, PH);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rc);
+    const rd = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rd);
+    if (R.S > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, R.S, gl.DEPTH_COMPONENT24, PW, PH); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PW, PH);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rd);
+    const w1 = Math.max(2, PW >> 2), h1 = Math.max(2, PH >> 2), w2 = Math.max(2, PW >> 4), h2 = Math.max(2, PH >> 4);
+    R.fbo = { ms, rc, rd, scene: tex(PW, PH), a1: tex(w1, h1), b1: tex(w1, h1), a2: tex(w2, h2), b2: tex(w2, h2) };
+  }
+
+  V.onLines = (F, n, blend) => {
+    gl.useProgram(R.line.p); gl.uniform2f(R.line.u.u_res, PW, PH);
+    gl.bindVertexArray(R.lvao); gl.bindBuffer(gl.ARRAY_BUFFER, R.lvbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, F, 0, n * 4 * LINE_STRIDE);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.GREATER); gl.depthMask(true);
+    blendMode(blend);
+    gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_SHORT, 0);
+  };
+  V.onFills = (F, n, blend) => {
+    gl.useProgram(R.fill.p); gl.uniform2f(R.fill.u.u_res, PW, PH);
+    gl.bindVertexArray(R.fvao); gl.bindBuffer(gl.ARRAY_BUFFER, R.fvbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, F, 0, n * FILL_STRIDE);
+    gl.disable(gl.DEPTH_TEST);
+    blendMode(blend);
+    gl.drawArrays(gl.TRIANGLES, 0, n);
+  };
+  function blendMode(m) { gl.enable(gl.BLEND); if (m === LIGHTER) gl.blendFunc(gl.ONE, gl.ONE); else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+
+  cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+  cv.addEventListener('webglcontextrestored', () => { try { init(); } catch (e) { console.error(e); } });
+  init();
+
+  function pass(prog, src, dst, uni) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.f : null);
+    gl.viewport(0, 0, dst ? dst.w : PW, dst ? dst.h : PH);
+    gl.useProgram(prog.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.t); gl.uniform1i(prog.u.u_t, 0);
+    uni && uni(prog.u);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  return {
+    gl: true, V, U,
+    resize(w, h, d) {
+      W = w; H = h; dpr = d; PW = Math.max(1, Math.round(w * d)); PH = Math.max(1, Math.round(h * d));
+      cv.width = PW; cv.height = PH; ui.width = PW; ui.height = PH;
+      if (R && !lost) alloc();
+    },
+    begin() {
+      V._reset();
+      if (lost) return;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.ms); gl.viewport(0, 0, PW, PH);
+      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.CULL_FACE);
+      gl.clearColor(0, 0, 0, 1); gl.clearDepth(0); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    },
+    // glow: bloom on/off · vig: vignette on/off · tints: up to two [r,g,b,a] washes on top
+    end(o = {}) {
+      if (lost) { V.ln = V.fn = 0; return; }
+      V.flush();
+      const F = R.fbo;
+      gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, F.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, F.scene.f);
+      gl.blitFramebuffer(0, 0, PW, PH, 0, 0, PW, PH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindVertexArray(R.evao);
+      if (o.glow) {
+        const dn = (s, d) => pass(R.down, s, d, u => gl.uniform2f(u.u_px, .5 / s.w * 2, .5 / s.h * 2));
+        const bl = (s, d, x, y) => pass(R.blur, s, d, u => gl.uniform2f(u.u_d, x / s.w, y / s.h));
+        // full → 1/2 → 1/4 in one 4-tap step each would need two passes; one pass with
+        // offsets of ±1 texel reads a 4×4 block, which is exactly a 1/4 box.
+        dn(F.scene, F.a1); bl(F.a1, F.b1, 1, 0); bl(F.b1, F.a1, 0, 1);
+        dn(F.a1, F.a2); bl(F.a2, F.b2, 1, 0); bl(F.b2, F.a2, 0, 1);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, PW, PH);
+      const c = R.comp; gl.useProgram(c.p);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.scene.t); gl.uniform1i(c.u.u_s, 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, F.a1.t); gl.uniform1i(c.u.u_b1, 1);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, F.a2.t); gl.uniform1i(c.u.u_b2, 2);
+      gl.activeTexture(gl.TEXTURE0);
+      const k = o.bloom || [.55, .45];
+      gl.uniform3f(c.u.u_k, k[0], k[1], o.glow ? 1 : 0);
+      gl.uniform2f(c.u.u_res, PW, PH);
+      gl.uniform4f(c.u.u_vig, Math.min(PW, PH) * .35, Math.max(PW, PH) * .75, .65, o.vig ? 1 : 0);
+      const t = o.tints || [];
+      const t1 = t[0] || [0, 0, 0, 0], t2 = t[1] || [0, 0, 0, 0];
+      gl.uniform4f(c.u.u_t1, t1[0] / 255, t1[1] / 255, t1[2] / 255, t1[3]); gl.uniform4f(c.u.u_t2, t2[0] / 255, t2[1] / 255, t2[2] / 255, t2[3]);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.bindVertexArray(null);
+    },
+  };
+}
+
+// ------------------------------------------------------------------ 2D fallback (old pipeline)
+function canvasFallback(cv, ui, U) {
+  const V = cv.getContext('2d');
+  const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d');
+  let W = 1, H = 1;
+  return {
+    gl: false, V, U,
+    resize(w, h, d) { W = w; H = h; cv.width = ui.width = Math.round(w * d); cv.height = ui.height = Math.round(h * d); },
+    begin() { V.setTransform(1, 0, 0, 1, 0, 0); V.globalAlpha = 1; V.globalCompositeOperation = 'source-over'; V.setLineDash([]); },
+    end(o = {}) {
+      const ctx = V;
+      if (o.glow) {
+        const w1 = Math.max(2, cv.width >> 3), h1 = Math.max(2, cv.height >> 3), w2 = Math.max(2, w1 >> 2), h2 = Math.max(2, h1 >> 2);
+        if (BL1.width !== w1 || BL1.height !== h1) { BL1.width = w1; BL1.height = h1; BL2.width = w2; BL2.height = h2; }
+        b1.globalCompositeOperation = 'copy'; b1.drawImage(cv, 0, 0, w1, h1);
+        b2.globalCompositeOperation = 'copy'; b2.drawImage(BL1, 0, 0, w2, h2);
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = .38; ctx.drawImage(BL1, 0, 0, cv.width, cv.height);
+        ctx.globalAlpha = .32; ctx.drawImage(BL2, 0, 0, cv.width, cv.height);
+        ctx.restore();
+      }
+      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+      const PW = cv.width, PH = cv.height;
+      if (o.vig) {
+        const vg = ctx.createRadialGradient(PW / 2, PH / 2, Math.min(PW, PH) * .35, PW / 2, PH / 2, Math.max(PW, PH) * .75);
+        vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.65)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, PW, PH);
+      }
+      for (const t of o.tints || []) if (t[3] > 0) { ctx.fillStyle = `rgba(${t[0]},${t[1]},${t[2]},${t[3]})`; ctx.fillRect(0, 0, PW, PH); }
+      ctx.restore();
+    },
+  };
+}

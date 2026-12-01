@@ -1,0 +1,169 @@
+// Drawing the forms: depth-banded wireframes with a soft volume fill, plus the hand-animated
+// creatures (amoeba, serpent, tadpole tail, star corona). Works on either drawing surface:
+// the GPU context (VCtx) or a plain 2D canvas, whichever R.ctx points at.
+import { TAU, PI, clamp, lerp, angDiff, rgba, mix } from '../util.js';
+import { COL, PIECE } from '../data.js';
+import { MESH, mat } from '../geom/meshes.js';
+
+// shared draw state: the active context and the line-width compensation for the camera zoom
+export const R = { ctx: null, LW: 1 };
+const newPath = () => (R.ctx.newPath ? R.ctx.newPath() : new Path2D());
+
+const TMP = new Float32Array(3 * 8192);
+export function drawMesh(mesh, x, y, r, m, col, a = 1, w = 1.2, fill = .16, glow = true) {
+  if (a <= .01 || r < .2) return;
+  const v = mesh.v, n = mesh.n;
+  for (let i = 0; i < n; i++) {
+    const X = v[i * 3], Y = v[i * 3 + 1], Z = v[i * 3 + 2];
+    const tx = m[0] * X + m[1] * Y + m[2] * Z, ty = m[3] * X + m[4] * Y + m[5] * Z, tz = m[6] * X + m[7] * Y + m[8] * Z;
+    const p = 1 / (1 - clamp(tz, -2, 2) * .16);
+    TMP[i * 3] = x + tx * r * p; TMP[i * 3 + 1] = y + ty * r * p; TMP[i * 3 + 2] = tz;
+  }
+  if (fill > 0) {
+    const g = R.ctx.createRadialGradient(x - r * .3, y - r * .35, r * .05, x, y, r * 1.1);
+    g.addColorStop(0, rgba(col, fill * a)); g.addColorStop(.65, rgba(col, fill * .35 * a)); g.addColorStop(1, rgba(col, 0));
+    R.ctx.fillStyle = g; R.ctx.beginPath(); R.ctx.arc(x, y, r * 1.1, 0, TAU); R.ctx.fill();
+  }
+  const P = [newPath(), newPath(), newPath()], e = mesh.e;
+  for (let i = 0; i < e.length; i += 2) {
+    const ia = e[i] * 3, ib = e[i + 1] * 3, zz = (TMP[ia + 2] + TMP[ib + 2]) * .5;
+    const b = zz < -.3 ? 0 : zz < .3 ? 1 : 2;
+    P[b].moveTo(TMP[ia], TMP[ia + 1]); P[b].lineTo(TMP[ib], TMP[ib + 1]);
+  }
+  const ks = [.26, .58, 1], ws = [.65, 1, 1.35];
+  for (let b = 0; b < 3; b++) { R.ctx.strokeStyle = rgba(col, ks[b] * a); R.ctx.lineWidth = w * ws[b] * R.LW; R.ctx.stroke(P[b]); }
+  if (glow) { R.ctx.strokeStyle = rgba(col, .16 * a); R.ctx.lineWidth = w * 4 * R.LW; R.ctx.stroke(P[2]); }
+}
+
+export const CUSTOM = {
+  // mRNA threading between the subunits, tRNAs docking, and the new chain leaving the exit tunnel
+  ribo(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const lw = R.LW, yy = y - r * .3, sc = (t * .35) % .14, small = r / R.LW < 46;
+    if (small) {   // at gameplay size: just the strand and a short chain, so it stays readable
+      R.ctx.lineWidth = 1.6 * lw; R.ctx.strokeStyle = rgba([120, 230, 255], .8 * a); R.ctx.beginPath(); R.ctx.moveTo(x - 1.35 * r, yy); R.ctx.lineTo(x + 1.35 * r, yy); R.ctx.stroke();
+      R.ctx.strokeStyle = rgba([255, 120, 160], .9 * a); R.ctx.lineWidth = 2 * lw; R.ctx.beginPath(); R.ctx.moveTo(x + r * .3, y + r * .85);
+      for (let i = 1; i <= 6; i++) R.ctx.lineTo(x + r * (.3 + i * .14), y + r * (.85 + i * .08) + Math.sin(t * 3 + i) * r * .06); R.ctx.stroke();
+      return;
+    }
+    R.ctx.lineWidth = 2 * lw; R.ctx.strokeStyle = rgba([120, 230, 255], .85 * a); R.ctx.beginPath();
+    for (let i = 0; i <= 60; i++) { const u = i / 60, xx = x + (u * 3.4 - 1.7) * r, w = Math.sin(u * 7 + t) * r * .05; i ? R.ctx.lineTo(xx, yy + w) : R.ctx.moveTo(xx, yy + w); } R.ctx.stroke();
+    R.ctx.lineWidth = 1.2 * lw; R.ctx.beginPath();
+    for (let u = -1.7 + sc; u < 1.7; u += .14) { const xx = x + u * r, w = Math.sin(((u + 1.7) / 3.4) * 7 + t) * r * .05; R.ctx.moveTo(xx, yy + w); R.ctx.lineTo(xx, yy + w - r * .09); } R.ctx.stroke();
+    for (const [dx, ph] of [[-.17, 0], [.17, 1.7]]) {
+      const bob = Math.sin(t * 3 + ph) * r * .03, bx = x + dx * r, by = yy + r * .08 + bob;
+      R.ctx.strokeStyle = rgba([255, 120, 120], .9 * a); R.ctx.lineWidth = 2.2 * lw; R.ctx.beginPath();
+      R.ctx.moveTo(bx - r * .07, by - r * .02); R.ctx.lineTo(bx + r * .07, by - r * .02);
+      R.ctx.moveTo(bx, by - r * .02); R.ctx.lineTo(bx, by + r * .32); R.ctx.lineTo(bx + r * .2 * (dx < 0 ? -1 : 1), by + r * .42); R.ctx.stroke();
+    }
+    let px = x + r * .35, py = y + r * .9;
+    for (let i = 0; i < 16; i++) {
+      const u = i / 15, nx = x + r * (.35 + u * 1.05), ny = y + r * (.9 + u * .55) + Math.sin(t * 2 + i * .8) * r * .07;
+      const c = [lerp(80, 255, u), lerp(140, 80, Math.abs(u - .5) * 2), lerp(255, 80, u)];
+      R.ctx.strokeStyle = rgba(c, .9 * a); R.ctx.lineWidth = 2 * lw; R.ctx.beginPath(); R.ctx.moveTo(px, py); R.ctx.lineTo(nx, ny); R.ctx.stroke();
+      R.ctx.fillStyle = rgba(c, .95 * a); R.ctx.beginPath(); R.ctx.arc(nx, ny, r * .045, 0, TAU); R.ctx.fill();
+      px = nx; py = ny;
+    }
+  },
+  // protein level: a living amoeba. Pseudopods push out and pull back; layered contours give it volume
+  amoeba(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const vio = tk ? mix(COL.vio, COL.danger, tk) : COL.vio, gold = tk ? mix(COL.gold, COL.danger, tk) : COL.gold, pink = [255, 140, 210];
+    const pods = [0, 1, 2, 3].map(k => [k * 1.62 + Math.sin(t * .31 + k * 2.1) * .6 + h * .3, Math.max(0, Math.sin(t * .72 + k * 1.9)) ** 1.5]);
+    const rad = (th, lag = 0) => {
+      let v = 1 + .1 * Math.sin(3 * th + (t - lag) * .9) + .07 * Math.sin(5 * th - (t - lag) * 1.3 + 1) + .04 * Math.sin(8 * th + (t - lag) * 2.1);
+      for (const [ph, ext] of pods) { const d = angDiff(th, ph); v += .42 * ext * Math.exp(-d * d / .07); }
+      return v;
+    };
+    const path = (k, lag, oy) => { const p = newPath(); for (let i = 0; i <= 72; i++) { const th = i / 72 * TAU, rr = r * k * rad(th, lag); const px = x + Math.cos(th) * rr, py = y + oy + Math.sin(th) * rr * .86; i ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); return p; };
+    const outer = path(1, 0, 0), small = r / R.LW < 46;
+    const g = R.ctx.createRadialGradient(x - r * .3, y - r * .35, r * .1, x, y, r * 1.3);
+    g.addColorStop(0, rgba(gold, .18 * a)); g.addColorStop(.55, rgba(vio, .12 * a)); g.addColorStop(1, rgba(vio, .02 * a));
+    R.ctx.fillStyle = g; R.ctx.fill(outer);
+    R.ctx.strokeStyle = rgba(vio, .18 * a); R.ctx.lineWidth = 7 * R.LW; R.ctx.stroke(outer);
+    R.ctx.strokeStyle = rgba(vio, .95 * a); R.ctx.lineWidth = 2 * R.LW; R.ctx.stroke(outer);
+    // inner contours (ectoplasm -> endoplasm), lagging behind the membrane
+    R.ctx.strokeStyle = rgba(mix(vio, gold, .4), .55 * a); R.ctx.lineWidth = 1.2 * R.LW; R.ctx.stroke(path(.86, .35, r * .02));
+    R.ctx.strokeStyle = rgba(gold, .45 * a); R.ctx.lineWidth = 1.1 * R.LW; R.ctx.stroke(path(.66, .7, r * .04));
+    if (!small) R.ctx.strokeStyle = rgba(gold, .3 * a), R.ctx.lineWidth = R.LW, R.ctx.stroke(path(.45, 1.1, r * .06));
+    // granules streaming in the cytoplasm
+    R.ctx.fillStyle = rgba([255, 235, 200], .7 * a);
+    for (let i = 0; i < (small ? 10 : 34); i++) { const th = i * 2.399 + t * (.12 + (i % 3) * .05), q = .15 + ((i * .37) % .6); const rr = r * q * rad(th, .5); R.ctx.beginPath(); R.ctx.arc(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .86, r * (.018 + (i % 4) * .006), 0, TAU); R.ctx.fill(); }
+    // nucleus
+    const nx = x + Math.cos(t * .2) * r * .12, ny = y + Math.sin(t * .17) * r * .1;
+    R.ctx.strokeStyle = rgba(gold, .9 * a); R.ctx.lineWidth = 1.6 * R.LW; R.ctx.beginPath(); R.ctx.ellipse(nx, ny, r * .22, r * .18, t * .1, 0, TAU); R.ctx.stroke();
+    R.ctx.fillStyle = rgba(gold, .25 * a); R.ctx.fill();
+    if (small) return;
+    // RNA coils drifting inside
+    R.ctx.strokeStyle = rgba(pink, .75 * a); R.ctx.lineWidth = 1.3 * R.LW;
+    for (let j = 0; j < 4; j++) { const th0 = j * 1.7 + t * .15, rr0 = r * .45; R.ctx.beginPath(); for (let i = 0; i <= 26; i++) { const u = i / 26, cx2 = x + Math.cos(th0) * rr0 + Math.cos(th0 + 1.3) * r * .3 * u, cy2 = y + (Math.sin(th0) * rr0 + Math.sin(th0 + 1.3) * r * .3 * u) * .86, w = Math.sin(u * 22 + t * 3) * r * .04; const px = cx2 - Math.sin(th0 + 1.3) * w, py = cy2 + Math.cos(th0 + 1.3) * w; i ? R.ctx.lineTo(px, py) : R.ctx.moveTo(px, py); } R.ctx.stroke(); }
+    // new protein chain leaving from the trailing edge
+    const back = h + PI, br = r * rad(back); let px = x + Math.cos(back) * br * .95, py = y + Math.sin(back) * br * .86;
+    for (let i = 1; i <= 12; i++) { const u = i / 12, ang = back + Math.sin(t * 2 + i * .7) * .25, nx2 = px + Math.cos(ang) * r * .1, ny2 = py + Math.sin(ang) * r * .1, c = [lerp(80, 255, u), lerp(140, 80, Math.abs(u - .5) * 2), lerp(255, 80, u)];
+      R.ctx.strokeStyle = rgba(c, .9 * a); R.ctx.lineWidth = 2 * R.LW; R.ctx.beginPath(); R.ctx.moveTo(px, py); R.ctx.lineTo(nx2, ny2); R.ctx.stroke();
+      R.ctx.fillStyle = rgba(c, .95 * a); R.ctx.beginPath(); R.ctx.arc(nx2, ny2, r * .04, 0, TAU); R.ctx.fill(); px = nx2; py = ny2; }
+  },
+  serpent(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const col = tk ? mix(COL.serpent, COL.danger, tk) : COL.serpent, cx = Math.cos(h), sx = Math.sin(h), n = 9;
+    let prev = null;
+    for (let i = n - 1; i >= 0; i--) {
+      const u = i / (n - 1), along = .55 - u * 2.3, side = Math.sin(t * 4 - u * 5) * .38 * u;
+      const px = x + (along * cx - side * sx) * r, py = y + (along * sx + side * cx) * r, sz = r * (i === 0 ? .42 : .3 * (1 - u * .45));
+      if (prev) { R.ctx.strokeStyle = rgba(col, .5 * a); R.ctx.lineWidth = 1.4 * R.LW; R.ctx.beginPath(); R.ctx.moveTo(prev[0], prev[1]); R.ctx.lineTo(px, py); R.ctx.stroke(); }
+      drawMesh(i === 0 ? MESH.serpHead : MESH.serpSeg, px, py, sz, mat(.5, t * .8 + i * .5, h), i === 0 ? mix(col, [255, 255, 255], .3) : col, a, 1.25, .2);
+      prev = [px, py];
+    }
+  },
+  tadTail(x, y, r, t, h, a) {
+    if (a <= .01) return;
+    const cx = Math.cos(h), sx = Math.sin(h), N = 26, top = [], bot = [], mid = [];
+    for (let i = 0; i <= N; i++) {
+      const s = i / N, along = -.05 - 1.9 * s;
+      const wave = Math.sin(t * 9 - s * 5.5) * .22 * s ** 1.3;
+      const half = .07 + .34 * Math.sin(Math.min(1, s * 1.25) * PI) * (1 - s * .55);
+      const px = along, py = wave;
+      const ang = Math.atan2(Math.cos(t * 9 - s * 5.5) * -5.5 * .22 * s ** 1.3, -1.9);
+      const nx = -Math.sin(ang), ny = Math.cos(ang);
+      const P = (u, v) => [x + (u * cx - v * sx) * r, y + (u * sx + v * cx) * r];
+      mid.push(P(px, py)); top.push(P(px + nx * half, py + ny * half)); bot.push(P(px - nx * half, py - ny * half));
+    }
+    const fin = newPath(); fin.moveTo(...top[0]); top.forEach(p => fin.lineTo(...p)); bot.slice().reverse().forEach(p => fin.lineTo(...p)); fin.closePath();
+    R.ctx.fillStyle = rgba(COL.olive, .1 * a); R.ctx.fill(fin);
+    R.ctx.strokeStyle = rgba(COL.olive, .55 * a); R.ctx.lineWidth = 1.1 * R.LW; R.ctx.stroke(fin);
+    R.ctx.strokeStyle = rgba(COL.olive, .95 * a); R.ctx.lineWidth = 2.2 * R.LW; R.ctx.beginPath(); mid.forEach((p, i) => i ? R.ctx.lineTo(...p) : R.ctx.moveTo(...p)); R.ctx.stroke();
+    R.ctx.strokeStyle = rgba(COL.olive, .6 * a); R.ctx.lineWidth = 1 * R.LW; R.ctx.beginPath();
+    for (let i = 2; i < N - 3; i += 2) { const [mx, my] = mid[i], [ax, ay] = mid[i - 2], [tx, ty] = top[i], [bx, by] = bot[i];
+      const k = .45; R.ctx.moveTo(mx + (tx - mx) * k, my + (ty - my) * k); R.ctx.lineTo(ax, ay); R.ctx.lineTo(mx + (bx - mx) * k, my + (by - my) * k); }
+    R.ctx.stroke();
+  },
+  corona(x, y, r, t, h, a) {
+    const pul = 1 + .06 * Math.sin(t * 2.3), g = R.ctx.createRadialGradient(x, y, r * .55, x, y, r * 1.9 * pul);
+    g.addColorStop(0, rgba(COL.sun, .35 * a)); g.addColorStop(.4, rgba([255, 140, 40], .12 * a)); g.addColorStop(1, rgba([255, 90, 20], 0));
+    R.ctx.fillStyle = g; R.ctx.beginPath(); R.ctx.arc(x, y, r * 1.9 * pul, 0, TAU); R.ctx.fill();
+    R.ctx.strokeStyle = rgba([255, 200, 120], .5 * a); R.ctx.lineWidth = 1.4 * R.LW;
+    for (let i = 0; i < 3; i++) { const a0 = t * .4 + i * 2.1; R.ctx.beginPath(); R.ctx.arc(x + Math.cos(a0) * r * .72, y + Math.sin(a0) * r * .72, r * (.25 + .08 * Math.sin(t * 3 + i)), a0 + .6, a0 + PI - .6); R.ctx.stroke(); }
+  },
+};
+export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
+  for (const L of layers) {
+    const rr = r * (L.k || 1);
+    let m;
+    if (L.custom) { CUSTOM[L.custom](x, y, r, t, h, a, tint ? tk : 0); continue; }
+    if (L.mode === 'upright') m = mat(.15, t * .5, 0);
+    else if (L.mode === 'rock') m = mat(.22 * Math.sin(t * .5 + seed), .6 * Math.sin(t * .27 + seed), .08 * Math.sin(t * .4));
+    else if (L.mode === 'head') m = mat(.45 + .12 * Math.sin(t * 1.3 + seed), .2 * Math.sin(t * .9 + seed), h);
+    else if (L.mode === 'tilt') m = mat(1.15, t * .35 + seed, .35);
+    else if (L.mode === 'spin') m = mat(.85 + .1 * Math.sin(t * .4 + seed), .25, t * .35 + seed);
+    else m = mat(t * .45 + seed, t * .33 + seed * 2, t * .15);
+    const col = tint ? mix(L.col, tint, tk) : L.col;
+    const cx = Math.cos(h), sx = Math.sin(h), ox = (L.ox || 0) * r, oy = (L.oy || 0) * r;
+    const px = L.mode === 'head' ? ox * cx - oy * sx : ox, py = L.mode === 'head' ? ox * sx + oy * cx : oy;
+    drawMesh(MESH[L.mesh], x + px, y + py, rr, m, col, a * (L.a ?? 1), 1.25, L.fill === undefined ? .17 : L.fill);
+  }
+}
+export function drawPiece(type, x, y, r, t, seed, a = 1) {
+  const P = PIECE[type];
+  const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
+  drawMesh(MESH[P.mesh], x, y, r * (P.k || 1), m, P.col, a, 1.15, .2);
+}

@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR forms: GPU vs canvas</title>
+<style>body{margin:0;background:#000;color:#888;font:12px monospace} canvas{display:block} .row{display:flex;gap:8px} p{margin:6px 8px}</style></head>
+<body>
+<p>Left: GPU renderer (VCtx) · Right: plain canvas 2D. Both draw every form at the same moment.</p>
+<div class="row"><div><canvas id="g"></canvas><canvas id="gu" style="display:none"></canvas></div><canvas id="c"></canvas></div>
+<script type="module">
+import { FORMS, SPECIAL_ENEMY, TIERS } from '../src/data.js';
+import { R, drawForm, drawPiece } from '../src/render/forms.js';
+import { createGfx } from '../src/engine/gl.js';
+const W = 760, H = 900, D = 1;
+const gfx = createGfx(document.getElementById('g'), document.getElementById('gu'));
+gfx.resize(W, H, D);
+const cv = document.getElementById('c'); cv.width = W * D; cv.height = H * D; cv.style.width = W + 'px';
+document.getElementById('g').style.width = W + 'px';
+const c2 = cv.getContext('2d');
+function scene(ctx, T) {
+  R.ctx = ctx; R.LW = 1;
+  ctx.setTransform(D, 0, 0, D, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const list = FORMS.concat([SPECIAL_ENEMY[6], SPECIAL_ENEMY[13]]);
+  list.forEach((f, i) => { const x = 95 + (i % 4) * 190, y = 95 + Math.floor(i / 4) * 175; drawForm(f, x, y, 52, T, -0.6, i, 1); });
+  const pieces = TIERS.flatMap(t => t.pieces);
+  pieces.forEach((p, i) => drawPiece(p, 30 + (i % 24) * 30, 830 + Math.floor(i / 24) * 34, 11, T, i, 1));
+  ctx.setLineDash([8, 7]); ctx.strokeStyle = 'rgba(255,200,80,.6)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(665, 745, 60, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+}
+window.draw = (T) => {
+  gfx.begin(); scene(gfx.V, T); gfx.end({ glow: true });
+  c2.setTransform(1, 0, 0, 1, 0, 0); scene(c2, T);
+  return true;
+};
+window.ready = true;
+</script></body></html>

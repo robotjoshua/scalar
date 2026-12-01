@@ -1,4 +1,4 @@
-![SCALAR](social.png)
+![SCALAR](public/social.png)
 
 # SCALAR
 
@@ -24,5 +24,21 @@ It launches full-screen from its icon and plays offline after the first load.
 
 Keyboard: WASD move · mouse aims & fires · Space boost/dash · Esc pause.
 
+## Project layout (v2)
+| | |
+|---|---|
+| `src/engine/gl.js` | WebGL2 renderer: batched lines and gradient fills, 4× MSAA, shader bloom, vignette. Falls back to canvas 2D if WebGL2 is missing (or add `?canvas2d` to the URL) |
+| `src/render/forms.js` | how every creature and object is drawn |
+| `src/geom/meshes.js` | the wireframe mesh library |
+| `src/data.js` | the 14 scales, forms, pieces, weapons, boosts, hazards, mutations |
+| `src/audio/music.js` | generative music and sound effects |
+| `src/game.js` | rules, input, menus, the frame loop |
+| `test/forms.html` | every form drawn by the GPU renderer and by canvas 2D side by side |
+
 ## Making changes
-Everything is in `index.html` (one file, no build step). After editing, bump `VERSION` in `sw.js` so installed copies pick up the update, then push. GitHub Pages redeploys in about a minute.
+```
+npm install
+npm run dev      # live reload at http://localhost:5173
+npm run build    # writes the playable single file to docs/
+```
+Bump `VERSION` in `public/sw.js` so installed copies pick up the update, then commit `docs/` and push.
