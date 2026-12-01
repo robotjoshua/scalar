@@ -1,5 +1,5 @@
 // Drawing the forms: depth-banded wireframes with a soft volume fill, plus the hand-animated
-// creatures (amoeba, polyp, serpent, star corona). Works on either drawing surface:
+// creatures (strings, amoeba, polyp, serpent, star corona). Works on either drawing surface:
 // the GPU context (VCtx) or a plain 2D canvas, whichever R.ctx points at.
 import { TAU, PI, clamp, lerp, angDiff, rgba, mix } from '../util.js';
 import { COL, PIECE } from '../data.js';
@@ -172,6 +172,62 @@ export const CUSTOM = {
     for (let i = 0; i < 5; i++) {
       const u = (t * .5 + i / 5) % 1, ang = h + PI + (i - 2) * .35;
       ctx.beginPath(); ctx.arc(x + Math.cos(ang) * r * (.5 + u * 1.1), y + Math.sin(ang) * r * (.5 + u * 1.1), r * .03 * (1 - u), 0, TAU); ctx.fill();
+    }
+  },
+  // quark level: three vibrating closed strings, one per colour charge, locked together as
+  // Borromean rings (no two are linked, all three are). Each rings in its own harmonic, and
+  // the loop leaves a faint worldsheet echo behind it as it moves.
+  strings(x, y, r, t, h, a, tk) {
+    if (a <= .01) return;
+    const ctx = R.ctx, LW = R.LW, small = r / LW < 30;
+    const cols = [COL.red, COL.grn, COL.blu].map(c => tk ? mix(c, COL.danger, tk) : c);
+    const m = mat(.55 + .25 * Math.sin(t * .5), t * .6, h + t * .25);
+    const N = small ? 48 : 72, P = [0, 0, 0];
+    const ring = (i, th, ph) => {   // ring i: an ellipse in one of three perpendicular planes, rippling
+      const n = 5 + i, amp = .045 + .02 * Math.sin(t * 1.3 + i * 2), w = amp * Math.sin(n * th + i) * Math.cos(t * (6 + i * 1.7) + ph);
+      const wo = .035 * Math.sin((n + 2) * th - t * 4 - i);
+      const u = Math.cos(th) * (1 + w), v = Math.sin(th) * (.58 + w * .6);
+      return i === 0 ? [u, v, wo] : i === 1 ? [wo, u, v] : [v, wo, u];
+    };
+    const proj = (X, Y, Z, cx, cy, sc) => {
+      const tx = m[0] * X + m[1] * Y + m[2] * Z, ty = m[3] * X + m[4] * Y + m[5] * Z, tz = m[6] * X + m[7] * Y + m[8] * Z;
+      const q = 1 / (1 - clamp(tz, -2, 2) * .16); P[0] = cx + tx * sc * q; P[1] = cy + ty * sc * q; P[2] = tz; return P;
+    };
+    // colour-neutral glow where the three charges overlap
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.3);
+    g.addColorStop(0, rgba([255, 245, 240], .22 * a)); g.addColorStop(.45, rgba(cols[0], .07 * a)); g.addColorStop(1, rgba(cols[0], 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 1.3, 0, TAU); ctx.fill();
+    // worldsheet: two fading echoes trailing behind
+    if (!small) for (let e = 1; e >= 1; e--) {
+      const ex = x - Math.cos(h) * r * .42 * e, ey = y - Math.sin(h) * r * .42 * e, sc = r * (1 - .08 * e), te = t - e * .09;
+      for (let i = 0; i < 3; i++) {
+        ctx.strokeStyle = rgba(cols[i], .09 * a); ctx.lineWidth = LW; ctx.beginPath();
+        for (let k = 0; k <= N; k += 2) { const th = k / N * TAU, q = ring(i, th, -e * .5); proj(q[0], q[1], q[2], ex, ey, sc); k ? ctx.lineTo(P[0], P[1]) : ctx.moveTo(P[0], P[1]); }
+        ctx.stroke();
+      }
+    }
+    // the strings, depth-banded like the meshes: far is dim and thin, near is bright and thick
+    const ks = [.3, .62, 1], ws = [.8, 1.25, 1.8];
+    const nodes = [];
+    for (let i = 0; i < 3; i++) {
+      const bands = [newPath(), newPath(), newPath()];
+      let px = 0, py = 0, pz = 0;
+      for (let k = 0; k <= N; k++) {
+        const q = ring(i, k / N * TAU, 0); proj(q[0], q[1], q[2], x, y, r);
+        if (k) { const z = (pz + P[2]) / 2, b = z < -.3 ? 0 : z < .3 ? 1 : 2; bands[b].moveTo(px, py); bands[b].lineTo(P[0], P[1]); }
+        px = P[0]; py = P[1]; pz = P[2];
+        if (!small && k % (N / (3 + i)) === 0 && k < N) nodes.push([P[0], P[1], P[2], i]);
+      }
+      ctx.strokeStyle = rgba(cols[i], .18 * a); ctx.lineWidth = 6 * LW; ctx.stroke(bands[2]);
+      for (let b = 0; b < 3; b++) { ctx.strokeStyle = rgba(cols[i], ks[b] * a); ctx.lineWidth = ws[b] * LW; ctx.stroke(bands[b]); }
+    }
+    // the bound state at the centre: a small white-hot point
+    const cg = ctx.createRadialGradient(x, y, 0, x, y, r * .3);
+    cg.addColorStop(0, rgba([255, 255, 255], .95 * a)); cg.addColorStop(.3, rgba([255, 235, 225], .5 * a)); cg.addColorStop(1, rgba([255, 200, 190], 0));
+    ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(x, y, r * .3, 0, TAU); ctx.fill();
+    for (const [nx, ny, nz, i] of nodes) if (nz > 0) {
+      ctx.fillStyle = rgba(mix(cols[i], [255, 255, 255], .6), (.5 + .5 * nz) * a);
+      ctx.beginPath(); ctx.arc(nx, ny, r * .045, 0, TAU); ctx.fill();
     }
   },
   corona(x, y, r, t, h, a) {

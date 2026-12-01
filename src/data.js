@@ -27,7 +27,7 @@ export const PIECE = {
 };
 // "you" at each tier; enemy of tier i is FORMS[i+1] (with specials)
 export const FORMS = [
-  [{ mesh: 'tri', col: COL.red, mode: 'head' }],
+  [{ custom: 'strings' }],
   [{ mesh: 'clusA', col: COL.amb }, { mesh: 'clusB', col: COL.stl }, { mesh: 'orbits', col: COL.cyn, k: .9, fill: 0 }],
   [{ mesh: 'atom4', col: COL.org, k: .6 }],
   [{ custom: 'amoeba' }],
