@@ -16,6 +16,7 @@ const gfx = createGfx(g, u); gfx.resize(W, H, D);
 for (const c of [g, u]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
 const U = u.getContext('2d');
 const SP = TIERS.flatMap((ti, i) => speciesFor(RUN, i, LOOP, PER).map(g => ({ ti: i, g })));
+if (q.get('rare')) for (const s of SP) { s.g.rare = true; s.g.tipc = [255, 228, 150]; }   // preview every species as its rare form
 window.__species = SP.map(s => s.g);
 window.draw = (T) => {
   gfx.begin(); const V = gfx.V; R.ctx = V; R.LW = 1;

@@ -313,6 +313,8 @@ export const Mus = (() => {
     },
     zap() { if (!gate('zap', 0.04)) return; noise(now(), .06, .04, 5000); },
     power() { if (!gate('power', 0.2)) return; const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); },
+    // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
+    catch(rare) { if (!gate('catch', 0.3)) return; const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); },
     bump() { if (!gate('bump', 0.08)) return; noise(now(), .04, .02, 2500); },
     rise() { if (!gate('rise', 0.5)) return; const t = now(); for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + i * 2), t + i * .11, .5, .05); },
     warp() { if (!gate('warp', 0.8)) return; const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },

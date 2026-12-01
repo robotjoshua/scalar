@@ -8,6 +8,7 @@ import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
 import { speciesFor, drawSpecies } from './render/species.js';
+import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -41,7 +42,7 @@ addEventListener('resize', resize); if (window.visualViewport) visualViewport.ad
 // ------------------------------------------------------------------ state
 let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, unlocked = 0;
 // mutation generator: from loop 2 on, each scale grows new species (seeded by the run, so Continue brings the same ones back)
-let species = [], runSeed = 1, seenSp = new Set(), spCard = null;
+let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
 const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8;
 const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
@@ -362,7 +363,10 @@ function update(rdt) {
   if (spCard) { spCard.t -= dt; if (spCard.t <= 0) spCard = null; }
   else if (species.length && !boss && bannerT <= 0) {   // the first time a new species swims into view, name it
     const vx = W / 2 / VS, vy = H / 2 / VS;
-    for (const e of enemies) if (e.sp && !seenSp.has(e.sp.name) && Math.abs(e.x - cam.x) < vx && Math.abs(e.y - cam.y) < vy) { seenSp.add(e.sp.name); spCard = { name: e.sp.name, col: e.sp.col, t: 2.6 }; break; }
+    for (const e of enemies) if (e.sp && !seenSp.has(e.sp.name) && Math.abs(e.x - cam.x) < vx && Math.abs(e.y - cam.y) < vy) {
+      seenSp.add(e.sp.name); const known = entryOf(book, e.sp); record(book, e.sp, loop, false);
+      if (!known) { spCard = { name: e.sp.name, col: e.sp.col, t: 2.6, dur: 2.6, rare: e.sp.rare }; break; }
+    }
   }
   if (powerT <= 0 && boosts.length < 2) {
     const pool = boostPool(), fresh = pool.filter(k => !introduced.has(k));
@@ -866,12 +870,33 @@ function gameOver() {
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); grow(e.mass * .45);
+  if (e.sp) catchSpecies(e.sp, e);
   score += Math.round(250 * (tier + 1) * loop * mlt);
   burst(e.x, e.y, TIERS[tier].col, 36, 360, .8); burst(e.x, e.y, COL.wht, 14, 220, .5);
   rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .9, col: TIERS[tier].col });
   Mus.eat();
   const prog = P.mass / GOAL();
   if (!boss && !bossDead) spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
+}
+
+// eating a generated species catches it into the book (once); all of a scale's species in one loop is a set
+function catchSpecies(g, e) {
+  const { fresh } = record(book, g, loop, true);
+  if (!fresh) return;
+  const bonus = 1500 * (tier + 1) * loop * (g.rare ? 3 : 1); score += bonus;
+  spCard = { name: g.name, col: g.col, t: 2.8, dur: 2.8, caught: true, rare: g.rare, bonus };
+  const c = g.rare ? [255, 222, 140] : COL.wht;
+  rings.push({ x: e.x, y: e.y, r: e.r * 1.2, t: 0, dur: 1.1, col: c }); rings.push({ x: e.x, y: e.y, r: e.r * .6, t: -.15, dur: 1, col: g.col });
+  burst(e.x, e.y, c, g.rare ? 40 : 18, 300, .8);
+  Mus.catch(g.rare); buzz(.4, .3, 120);
+  if (species.length && species.every(s => isCaught(book, s))) setComplete();
+}
+function setComplete() {
+  let prize;
+  if (!practice && lives < LIVES) { lives++; lifeFlash = 1; prize = '+1 LIFE'; saveRun(); }
+  else { const pool = boostPool(), k = pool[Math.random() * pool.length | 0]; if (inv.length < 3 + mu('cell')) inv.push(k); else activate(k); usePulse = .6; prize = BOOSTS[k].name || k.toUpperCase(); }
+  banner = 's:SET COMPLETE  ·  ' + prize; bannerT = 2.4; Mus.power();
+  rings.push({ x: P.x, y: P.y, r: P.r * 1.5, t: 0, dur: 1.2, col: [255, 222, 140], blast: 0 });
 }
 
 // ------------------------------------------------------------------ render
@@ -1123,7 +1148,7 @@ function render() {
   }
   const menuOnly = state !== 'play' && state !== 'paused' && (state === 'title' || !P || !inGameMenu);
   if (menuOnly) {
-    menuWorld();
+    if (state === 'book' || state === 'specimen') bookWorld(); else menuWorld();
     gfx.end({ glow: SET.glow });
     overlay(); renderMenus(); return;
   }
@@ -1230,9 +1255,9 @@ function renderHUD() {
     bx += 20;
   }
   if (bannerT > 0 && banner) {
-    const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), nL = +banner.slice(2);
-    const bcol = isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
-    const btxt = isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), isS = banner.startsWith('s:'), nL = +banner.slice(2);
+    const bcol = isS ? [255, 222, 140] : isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
+    const btxt = isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
     const goalLine = banner === 'w:0';   // QUARK opens with the goal, not the weapon's name
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center'; ctx.fillStyle = goalLine ? '#fff' : rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
@@ -1242,13 +1267,15 @@ function renderHUD() {
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
   if (spCard && !boss) {   // a new species has appeared
-    ctx.globalAlpha = clamp(Math.min(spCard.t * 2, (2.6 - spCard.t) * 4), 0, 1); ctx.textAlign = 'center';
+    ctx.globalAlpha = clamp(Math.min(spCard.t * 2, (spCard.dur - spCard.t) * 5), 0, 1); ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `700 9px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
-    ctx.fillText('NEW SPECIES', W / 2, 64);
+    if (spCard.rare) ctx.fillStyle = 'rgba(255,222,140,1)';
+    ctx.fillText(spCard.caught ? (spCard.rare ? 'RARE  ·  CAUGHT' : 'CAUGHT') : spCard.rare ? 'RARE SPECIES' : 'NEW SPECIES', W / 2, 64);
     ctx.fillStyle = rgba(spCard.col, 1); ctx.font = `800 12px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
     ctx.fillText(spCard.name, W / 2, 80);
+    if (spCard.bonus) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `700 10px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('+' + fmtN(spCard.bonus), W / 2, 95); }
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1363,6 +1390,114 @@ function drawControls() {
   }
   ctx.restore();
 }
+// ------------------------------------------------------------------ specimen book
+// A grid of every species seen or caught (caught ones lit and named, seen ones a faint ghost),
+// paged so it works with touch, keys and a controller. Tap one for its page.
+const PLAN_WORD = { radial: 'BLOOM', swimmer: 'SWIMMER', branch: 'BRANCHING STAR', jelly: 'JELLY', sphere: 'SPHERE' };
+const GOLD = [255, 222, 140];
+function bookLayout() {
+  const list = bookList(book), top = LAND ? 92 : 134, bot = LAND ? 58 : 100;
+  const cw = LAND ? clamp(H / 4.2, 104, 168) : W < 520 ? (W - 24) / 3 : 150;
+  const cols = Math.max(2, Math.min(8, Math.floor((W - 24) / cw))), ch = Math.round(LAND ? cw : cw * 1.18);
+  const rows = Math.max(1, Math.floor((H - top - bot) / ch)), per = cols * rows, pages = Math.max(1, Math.ceil(list.length / per));
+  bookPage = clamp(bookPage, 0, pages - 1);
+  const x0 = W / 2 - cols * cw / 2;
+  const items = list.slice(bookPage * per, bookPage * per + per).map((e, i) => ({ e, idx: bookPage * per + i, x: x0 + (i % cols) * cw, y: top + (i / cols | 0) * ch }));
+  return { list, top, bot, cw, ch, cols, rows, per, pages, items };
+}
+function bookWorld() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  if (state === 'book') {
+    const L = bookLayout();
+    for (const { e, idx, x, y } of L.items) {
+      const cx = x + L.cw / 2, cy = y + L.ch * (LAND ? .4 : .42), r = L.cw * (LAND ? .21 : .27);
+      if (e.caught) drawSpecies(e.g, cx, cy, r, T + idx * 1.3, -PI / 2 + Math.sin(T * .3 + idx) * .5, idx);
+      else drawSpecies(e.g, cx, cy, r, T * .5 + idx * 1.3, -PI / 2, idx, .22, COL.wht, .85);
+    }
+  } else {
+    const L = specLayout(), e = L.e;
+    if (e) {
+      const g = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, L.r * 2);
+      g.addColorStop(0, rgba(e.g.col, e.caught ? .12 : .04)); g.addColorStop(1, rgba(e.g.col, 0));
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(L.x, L.y, L.r * 2, 0, TAU); ctx.fill();
+      if (e.caught) drawSpecies(e.g, L.x, L.y, L.r, T, -PI / 2 + Math.sin(T * .25) * .6, 1);
+      else drawSpecies(e.g, L.x, L.y, L.r, T * .5, -PI / 2, 1, .25, COL.wht, .85);
+    }
+  }
+  ctx.restore();
+}
+// the shared bottom row: previous, back, next
+function bookNav(y, prev, next, hasPrev, hasNext, back) {
+  const o = { w: 64, size: 24, gap: 0, col: COL.wht }, gap = LAND ? 120 : 108;
+  btn('‹', W / 2 - gap, y - 5, prev, { ...o, dim: !hasPrev });
+  btn('BACK', W / 2, y, back, { w: 150, size: 12, gap: 0, col: COL.wht });
+  btn('›', W / 2 + gap, y - 5, next, { ...o, dim: !hasNext });
+}
+function renderBook() {
+  const L = bookLayout(), st = bookStats(book), tY = LAND ? 26 : 46;
+  title('SPECIES', tY, LAND ? 26 : 32, COL.wht);
+  ctx.textBaseline = 'middle';
+  caption(`${st.caught} CAUGHT  ·  ${st.seen - st.caught} SEEN${st.rare ? `  ·  ${st.rare} RARE` : ''}`, W / 2, tY + (LAND ? 22 : 28), .55, 9);
+  // per scale: a tick in the scale's colour, lit by how many are caught there
+  const per = TIERS.map((_, i) => book.list.filter(e => e.caught && e.g.ti === i).length), sw = Math.min(30, (W - 32) / NT), sx = W / 2 - NT * sw / 2, sy = tY + (LAND ? 40 : 54);
+  ctx.font = `700 8px ${SANS}`; ctx.textAlign = 'center';
+  per.forEach((n, i) => {
+    ctx.fillStyle = rgba(TIERS[i].col, n ? 1 : .18); ctx.fillRect(sx + i * sw + 3, sy, sw - 6, n ? 4 : 2);
+    ctx.fillStyle = n ? 'rgba(255,255,255,.8)' : 'rgba(255,255,255,.2)'; ctx.fillText(n ? String(n) : '·', sx + i * sw + sw / 2, sy + 13);
+  });
+  if (!L.list.length) {
+    const y = H * .45;
+    caption('NO SPECIES YET', W / 2, y - 22, .85, 12);
+    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `500 12px ${SANS}`; ctx.textAlign = 'center';
+    ctx.fillText('From loop 2 on, every scale grows new species.', W / 2, y + 6);
+    ctx.fillText('Eat one to catch it. Catch all three in a scale for a prize.', W / 2, y + 26);
+  }
+  for (const { e, idx, x, y } of L.items) {
+    const sel = focus === ui.length, w = L.cw - 6, h = L.ch - 6, x1 = x + 3, y1 = y + 3;
+    ctx.fillStyle = sel ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.025)'; ctx.fillRect(x1, y1, w, h);
+    if (sel) { ctx.fillStyle = '#fff'; ctx.fillRect(x1, y1 + h - 2, w, 2); }
+    if (e.caught && e.g.rare) { ctx.strokeStyle = rgba(GOLD, .7); ctx.lineWidth = 1; ctx.strokeRect(x1 + .5, y1 + .5, w - 1, h - 1); }
+    ctx.fillStyle = rgba(TIERS[e.g.ti].col, e.caught ? .9 : .3); ctx.fillRect(x1, y1, 3, 14);
+    caption(TIERS[e.g.ti].name + (e.loop > 2 ? ` ${e.loop}×` : ''), x1 + 8, y1 + 9, e.caught ? .45 : .2, 7, 'left');
+    if (e.caught && e.g.rare) { ctx.fillStyle = rgba(GOLD, 1); ctx.font = `800 7px ${SANS}`; ctx.textAlign = 'right'; ctx.fillText('RARE', x1 + w - 6, y1 + 9); }
+    const [gen, ep] = e.g.name.split(' '), ny = y1 + h - (LAND ? 24 : 28);
+    ctx.textAlign = 'center';
+    if (e.caught) {
+      ctx.fillStyle = '#fff'; ctx.font = `800 ${LAND ? 9 : 10}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1.5px';
+      ctx.fillText(gen, x1 + w / 2, ny);
+      ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `600 ${LAND ? 8 : 9}px ${SANS}`; ctx.fillText(ep, x1 + w / 2, ny + 13);
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    } else caption('? ? ?', x1 + w / 2, ny + 6, .25, 9);
+    ui.push({ x: x1, y: y1, w, h, act: () => { specimen = idx; go('specimen'); focus = 1; } });
+  }
+  const fy = H - L.bot + (LAND ? 10 : 30);
+  if (L.pages > 1) caption(`PAGE ${bookPage + 1} / ${L.pages}`, W / 2, fy - 12, .4, 8);
+  bookNav(fy, () => { bookPage = Math.max(0, bookPage - 1); focus = 0; }, () => { bookPage = Math.min(L.pages - 1, bookPage + 1); focus = 0; }, bookPage > 0, bookPage < L.pages - 1, () => go(menuFrom));
+}
+function specLayout() {
+  const list = bookList(book); specimen = clamp(specimen, 0, Math.max(0, list.length - 1));
+  const r = LAND ? Math.min(H * .27, W * .17) : Math.min(W * .3, H * .2);
+  return { list, e: list[specimen], r, x: LAND ? W * .34 : W / 2, y: LAND ? H * .46 : H * .34 };
+}
+function renderSpecimen() {
+  const L = specLayout(), e = L.e; if (!e) { go('book'); return; }
+  const g = e.g, tx = LAND ? W * .68 : W / 2, ty = LAND ? L.y - 40 : H * .34 + L.r * 1.45 + 24;
+  ctx.textBaseline = 'middle';
+  if (e.caught && g.rare) tag('RARE', tx, ty - 34, 9);
+  ctx.save(); ctx.textAlign = 'center'; ctx.font = `900 ${Math.min(LAND ? 24 : 26, W * .058)}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+  ctx.fillStyle = rgba(e.caught ? g.col : COL.wht, e.caught ? 1 : .4); ctx.fillText(e.caught ? g.name : '? ? ?', tx + 2, ty); ctx.restore();
+  const lines = [
+    `${TIERS[g.ti].name}  ·  ${TIERS[g.ti].scale}  ·  LOOP ${e.loop}`,
+    `${PLAN_WORD[g.plan]}  ·  ${g.limb.toUpperCase()} LIMBS${g.sats ? '  ·  SILICA' : ''}`,
+    e.caught ? `CAUGHT  ${new Date(e.caught).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}` : 'SEEN  ·  EAT ONE TO CATCH IT',
+  ];
+  lines.forEach((t, i) => caption(t, tx, ty + 30 + i * 20, i === 2 && !e.caught ? .35 : .6, 9));
+  caption(`${specimen + 1} / ${L.list.length}`, tx, ty + 30 + lines.length * 20 + 8, .3, 8);
+  const fy = H - (LAND ? 48 : 70);
+  bookNav(fy, () => { specimen = Math.max(0, specimen - 1); }, () => { specimen = Math.min(L.list.length - 1, specimen + 1); }, specimen > 0, specimen < L.list.length - 1,
+    () => { bookPage = Math.floor(specimen / bookLayout().per); go('book'); });
+}
+
 // ------------------------------------------------------------------ menus
 let ui = [], focus = 0, inGameMenu = false, menuFrom = 'title';
 function pause() { if (state !== 'play') return; state = 'paused'; inGameMenu = true; focus = 0; js_release(); }
@@ -1376,7 +1511,7 @@ function menuKey(k) {
   if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
   else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
   else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); }
-  else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto') go(menuFrom); else if (state === 'over') go('title'); }
+  else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto' || state === 'book') go(menuFrom); else if (state === 'specimen') go('book'); else if (state === 'over') go('title'); }
 }
 function btn(label, cx, y, act, opts = {}) {
   const i = ui.length, sel = focus === i, size = (opts.size || 18) * (opts.size ? 1 : UIS);
@@ -1505,6 +1640,7 @@ function renderRunCard() {
 // overlay part of the backdrop: dim the game behind a pause menu, or the small scale readout
 function menuBackdrop(overGame) {
   if (overGame) { ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(0, 0, W, H); return; }
+  if (state === 'book' || state === 'specimen') return;
   const TI = TIERS[Math.floor(T / 5) % NT];
   ctx.fillStyle = rgba(TI.col, .55); ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
@@ -1526,9 +1662,16 @@ function renderMenus(overGame = false) {
     const run = loadRun(), canCont = run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
     if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
     y = btn(canCont ? 'NEW GAME' : 'PLAY', cx, y, () => start(0), mo);
-    y = btn('LEVELS', cx, y, () => go('levels'), mo);
-    y = btn('SETTINGS', cx, y, () => go('settings'), mo);
-    y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
+    const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
+    if (LAND) {   // two pairs side by side, so six buttons fit a phone held sideways
+      const dx = 92; btn('LEVELS', cx - dx, y, () => go('levels'), mo); y = btn(spLabel, cx + dx, y, openBook, mo);
+      btn('SETTINGS', cx - dx, y, () => go('settings'), mo); y = btn('HOW TO PLAY', cx + dx, y, () => go('howto'), mo);
+    } else {
+      y = btn('LEVELS', cx, y, () => go('levels'), mo);
+      y = btn(spLabel, cx, y, openBook, mo);
+      y = btn('SETTINGS', cx, y, () => go('settings'), mo);
+      y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
+    }
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
   } else if (state === 'mutate') {
     const tY = LAND ? H * .13 : H * .2;
@@ -1584,7 +1727,9 @@ function renderMenus(overGame = false) {
       ui.push({ x: x + 4, y, w: cw - 8, h: ch, act: open ? () => start(i, 1, 0, [], {}, { practice: true }) : () => {} });
     }
     btn('BACK', cx, y0 + Math.ceil(NT / cols) * (ch + 6) + 16, () => go('title'), { w: 220 });
-  } else if (state === 'howto') {
+  } else if (state === 'book') renderBook();
+  else if (state === 'specimen') renderSpecimen();
+  else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
     const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'use a stored boost · empty = dash'], ['CONTROLLER', 'sticks move & aim · RT fire · A boost · Start pause'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
@@ -1621,4 +1766,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
 // read-only hooks for automated tests
-window.__scalar = { get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+window.__scalar = { open: st => go(st), eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };

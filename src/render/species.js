@@ -13,6 +13,7 @@ export const hash = (...n) => n.reduce((h, v) => (Math.imul(h ^ (v | 0), 2654435
 
 const PAL = [COL.cyn, COL.mag, COL.gold, COL.grn, COL.coral, COL.vio, COL.ice, COL.yel, COL.algae, COL.lattice, COL.serpent, COL.sun, COL.org, COL.pale];
 const bright = c => { const k = 255 / Math.max(c[0], c[1], c[2], 1); return c.map(v => Math.min(255, v * k * .96)); };
+export const RARE_CHANCE = 1 / 20;
 const PLANS = ['radial', 'radial', 'swimmer', 'swimmer', 'branch', 'branch', 'jelly', 'sphere', 'sphere'];
 const LIMBS = ['leaf', 'frond', 'plume', 'tendril', 'paddle'];
 const CORES = ['dome', 'crystal', 'ring', 'eye'];
@@ -43,6 +44,8 @@ export function makeSpecies(seed, ti, avoid = []) {
   if (g.plan === 'sphere') g.len = .55 + g.len * .35;
   const cap = s => s[0].toUpperCase() + s.slice(1);
   g.name = (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (r() < .5 ? EPL[g.limb] : g.sats ? 'silicea' : pick(EPI[plan]))).toUpperCase();
+  g.rare = r() < RARE_CHANCE;   // a rare one: a golden halo, an extra crown of limbs, worth more
+  if (g.rare) g.tipc = [255, 228, 150];
   return g;
 }
 
@@ -135,6 +138,21 @@ function sats(g, t, small) {   // silica spicules on tipped orbits; the far ones
     S.dots.push(cx, cy, S.k * .018);
   }
 }
+// the rare ones' extra crown of limbs: a whorl round the core, a crest along a swimmer's back,
+// a circlet on top of a jelly's bell
+function crown(g, t, small) {
+  const f = [0, 0, 0], d = [0, 0, 0], n = [0, 0, 0], L = .3, W = .07;
+  const put = (ox, oy, oz, k) => limb(g, ox, oy, oz, 0, L, W, 0, u => .05 * Math.sin(t * 3 + k + u * 4) * u, t, k, small, f, d, n);
+  if (g.plan === 'swimmer') {
+    const sp = S.spine, N = sp.length - 1;
+    for (let i = 2; i < N - 2; i += small ? 3 : 2) { f[0] = -.35; f[1] = 0; f[2] = .94; d[0] = .94; d[1] = 0; d[2] = .35; n[0] = 0; n[1] = 1; n[2] = 0; put(sp[i][0], sp[i][1], sp[i][2] + S.wid(i / N) * .6, i); }
+  } else if (g.plan === 'jelly') {
+    for (let k = 0; k < 8; k++) { const th = k * TAU / 8 + t * .3, c = Math.cos(th), s = Math.sin(th); f[0] = .55; f[1] = .83 * c; f[2] = .83 * s; d[0] = 0; d[1] = -s; d[2] = c; n[0] = f[1] * d[2] - f[2] * d[1]; n[1] = f[2] * d[0] - f[0] * d[2]; n[2] = f[0] * d[1] - f[1] * d[0]; put(S.apex - .04, c * .08, s * .08, k); }
+  } else {
+    const m = small ? 7 : 12, r0 = g.core0 * 1.05;
+    for (let k = 0; k < m; k++) { const th = k * TAU / m - t * .4, c = Math.cos(th), s = Math.sin(th); f[0] = c * .9; f[1] = s * .9; f[2] = .44; d[0] = -s; d[1] = c; d[2] = 0; n[0] = -c * .44; n[1] = -s * .44; n[2] = .9; put(c * r0, s * r0, .04, k); }
+  }
+}
 const PLAN = {
   // a bloom of limbs around a core that opens and closes like a heartbeat
   radial(g, t, h, sd, small) {
@@ -170,7 +188,7 @@ const PLAN = {
     S.m = mul3(mat(.45 + .15 * Math.sin(t * .5 + sd), .25 * Math.sin(t * .37 + sd), h), mat(t * g.spin * 1.5 + sd, 0, 0));
     const sc = th => g.lobes ? 1 + .07 * Math.abs(Math.sin(th * g.lobes / 2)) - .035 : 1;   // scalloped rim
     const bell = (phi, th) => { const rr = rb * Math.cos(phi) * (phi < .3 ? sc(th) : 1); P(x0 - .1 + ht * Math.sin(phi), rr * Math.cos(th), rr * Math.sin(th)); };
-    const nm = small ? 4 : 7;
+    S.apex = x0 - .1 + ht; const nm = small ? 4 : 7;
     for (let j = 0; j < nm; j++) { const th = j * TAU / nm; for (let i = 0; i <= 6; i++) { bell(i / 6 * PI / 2, th); to(D, !i); } }   // meridians
     for (const phi of small ? [0] : [0, .55, 1.05]) { for (let i = 0; i <= 28; i++) { bell(phi, i / 28 * TAU); to(phi ? D : S.Of, !i); } }
     for (let k = 0; k < g.n; k++) {   // tendrils from the rim, waving behind
@@ -207,6 +225,7 @@ const PLAN = {
     const N = small ? 8 : 14, sp = [], ph = t * g.wave * 1.6 + sd;
     for (let i = 0; i <= N; i++) { const s = i / N; sp.push([.75 - 1.6 * s, g.amp * s ** 1.5 * Math.sin(g.wave * s * 3 - ph), .06 * Math.sin(g.wave * s * 3 - ph + 1.2) * s]); }
     const ang = i => { const a = sp[Math.max(0, i - 1)], b = sp[Math.min(N, i + 1)]; return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+    S.spine = sp; S.wid = s => g.body * Math.sin(PI * (.06 + .9 * s)) ** .7 * (1 - .45 * s);
     const wid = s => g.body * Math.sin(PI * (.06 + .9 * s)) ** .7 * (1 - .45 * s);
     const O = S.Of, D = S.D;
     for (let sd2 = 1; sd2 >= -1; sd2 -= 2) for (let j = 0; j <= N; j++) {
@@ -243,12 +262,18 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   }
   const beat = PLAN[g.plan](g, t, h, sd, small);
   if (g.sats) sats(g, t, small);
+  if (g.rare) crown(g, t, small);
   // far half first, dimmer
   ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob);
   ctx.strokeStyle = rgba(col, .45 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(S.Ob); ctx.stroke(S.Lb);
   if (g.plan === 'radial' || g.plan === 'branch' || g.plan === 'sphere') drawCore(g, t, beat, col, a, small);
   ctx.fillStyle = rgba(col, .1 * a); ctx.fill(S.Of);
   if (!small) { ctx.strokeStyle = rgba(col, .15 * a); ctx.lineWidth = 5 * LW; ctx.stroke(S.Of); }
+  if (g.rare) {   // golden halo that shimmers, and sparks circling it
+    const gold = [255, 222, 140], sh = .5 + .5 * Math.sin(t * 2.6 + sd);
+    ctx.strokeStyle = rgba(gold, (.05 + .06 * sh) * a); ctx.lineWidth = (small ? 4 : 7) * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+    for (let k = 0; k < 5; k++) { const th = t * .9 + k * TAU / 5, rr = r * (1.2 + .06 * Math.sin(t * 3 + k)); S.dots.push(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .8, r * .035 * (.6 + .4 * Math.sin(t * 5 + k * 2))); }
+  }
   ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
   ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(S.D);
   const d = S.dots; ctx.fillStyle = rgba(tipc, (.65 + .35 * beat) * a);
