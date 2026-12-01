@@ -72,7 +72,7 @@ function setupTier(fade = false) {
   let s = tier * 131 + loop * 17 + 7; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
   vort = Array.from({ length: 4 }, () => ({ x: (r() * 2 - 1) * ARENA * .6, y: (r() * 2 - 1) * ARENA * .6, s: (r() < .5 ? -1 : 1) * (60 + r() * 60), w: 260 + r() * 200 }));
   streaks = Array.from({ length: 140 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), life: rnd(0, 3) }));
-  Mus.setTier(tier);
+  Mus.setTier(tier, loop);
 }
 function flow(x, y) {
   let fx = 0, fy = 0;
@@ -517,7 +517,7 @@ function spawnBoss() {
   const n = 3 + Math.floor(tier / 3) + Math.min(2, loop - 1), r = P.r * 2.5;
   boss = { x: P.x + Math.cos(a) * d, y: P.y + Math.sin(a) * d, vx: 0, vy: 0, r, h: 0, t: 0, atk: 2.4, pat: 0, born: 0, seed: rnd(0, 9),
     pts: Array.from({ length: n }, (_, i) => ({ a: i * TAU / n, hp: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), max: 10 * (1 + .3 * (loop - 1)) * (1 + tier * .06), hitT: 0 })) };
-  banner = 'b:' + tier; bannerT = 2.6; shake = 1; Mus.rise();
+  banner = 'b:' + tier; bannerT = 2.6; shake = 1; Mus.rise(); Mus.boss(true);
 }
 const wpPos = p => [boss.x + Math.cos(p.a + boss.t * .55) * boss.r * .92, boss.y + Math.sin(p.a + boss.t * .55) * boss.r * .92];
 const wpR = () => boss.r * .17;
@@ -529,6 +529,7 @@ function hitWeak(p, dmg, x, y) {
 }
 function killBoss() {
   const b = boss; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2;
+  Mus.boss(false);
   for (let i = 0; i < 4; i++) rings.push({ x: b.x, y: b.y, r: b.r * (.4 + i * .3), t: -i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, TIERS[tier].col, 90, b.r * 4, 1.2); burst(b.x, b.y, COL.wht, 40, b.r * 3, .8);
   spawnFood(b.x, b.y, 60, b.r * 3); Mus.build(); Mus.eat();
