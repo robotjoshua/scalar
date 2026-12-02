@@ -5,7 +5,12 @@
 // (G.chunk). Whoever eats the chunk grows; it can win its chunks back. A ring on it shows your size and a red
 // band how much bigger it still is (drawSize). Once it fits inside the ring it is prey: it stops attacking and
 // flees (ph 'flee').
-// Four archetypes, one per scale (TIERS[i].boss), rotated across the 14 scales.
+// Four archetypes, one per scale (TIERS[i].boss), rotated across the 14 scales, each with its own twist on
+// how you make it shed (2026-12-02, Bob: "add the per-archetype twists"):
+//   chaser: bait it into the wall (a lunge that reaches the wall slams it: stunned, and a weak point cracks);
+//   spawner: its brood are its chunks (every brood you eat hurts the vent it came from);
+//   turret: overheat (right after its beams fire, the emitters glow white-hot and take WEAK_HOT x damage);
+//   devourer: choke it (while it inhales, shots into its body choke it and hurt its weakest point).
 //   SPAWNER  births brood you must eat before it outgrows you; its vents open after each birth.
 //   CHASER   winds up, lunges along a lane you can see; its weak points are on its back.
 //   TURRET   stands still and sweeps rotating beams with gaps; break the emitters to kill the beams.
@@ -20,17 +25,29 @@ import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
 export const HINT = {
-  spawner: 'SHOOT THE VENTS  ·  EAT THE CHUNKS  ·  FIT IT IN YOUR RING',
-  chaser: 'DODGE THE LUNGE  ·  BREAK ITS BACK  ·  EAT THE CHUNKS',
-  turret: 'SLIP THE BEAMS  ·  BREAK THE EMITTERS  ·  EAT THE CHUNKS',
-  devourer: 'BREAK IT  ·  BEAT IT TO THE CHUNKS  ·  OUTGROW IT',
+  spawner: 'EAT ITS BROOD  ·  SHOOT THE OPEN VENTS  ·  EAT THE CHUNKS',
+  chaser: 'BAIT IT INTO THE WALL  ·  SHOOT ITS BACK  ·  EAT THE CHUNKS',
+  turret: 'SLIP THE BEAMS  ·  HIT THE EMITTERS WHILE THEY GLOW  ·  EAT THE CHUNKS',
+  devourer: 'SHOOT IT WHILE IT INHALES  ·  BEAT IT TO THE CHUNKS',
 };
 // sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
 // a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
 export const ARRIVE_K = 2, CHUNK_K = .5, CHUNK_FOOD = .3, FLOOR_K = .6, NPTS = 3;   // fully broken: .5, edible even from your floor
 export const FED_K = .15;   // what it can put back on by eating hunters
 const HPK = { spawner: 1.4, chaser: 1.7, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
-const HP_K = .5;   // shed (2026-12-02): a break every ~6-10 s, so the three notches are the fight's beats
+const HP_K = .5;
+export const WEAK_HOT = 2.5, HOT_T = 1.8, CRACK_K = .6, BROOD_K = .34, CHOKE_K = 1.2;   // twist strengths (see the header)
+// how hard a hit on a weak point lands right now (turret: white-hot emitters)
+export const weakK = b => b && b.kind === 'turret' && b.hot > 0 ? WEAK_HOT : 1;
+const weakest = b => { let q = null; for (const p of b.pts) if (p.hp > 0 && (!q || p.hp < q.hp)) q = p; return q; };
+// devourer twist: a shot into its body while it inhales chokes it (true if it did)
+export function choke(G, b, dmg) {
+  if (b.kind !== 'devourer' || b.ph !== 'inhale' || b.prey) return false;
+  const q = weakest(b); if (!q) return false;
+  b.choke = .3; G.hitWeak(q, dmg * CHOKE_K); return true;
+}
+// distance along a heading until it would hit the arena wall
+function wallT(b, a) { const ux = Math.cos(a), uy = Math.sin(a), pu = b.x * ux + b.y * uy, L = ARENA - b.r * .5, c = b.x * b.x + b.y * b.y - L * L; return -pu + Math.sqrt(Math.max(0, pu * pu - c)); }   // shed (2026-12-02): a break every ~6-10 s, so the three notches are the fight's beats
 // spawner: seconds gestating (vents shut) and open after each birth; turret: seconds its beams fire
 const GEST = b => Math.max(2.2, 2.8 - .3 * b.L), OPEN_T = 6, FIRE_T = 3.4;
 const hyp = Math.hypot;
@@ -109,7 +126,7 @@ export function shed(G, b, p) {
 export function updateBoss(G, b, dt) {
   const P = G.P;
   b.t += dt; b.pt += dt; b.born = Math.min(1, b.born + dt);
-  b.gulp = Math.max(0, b.gulp - dt); b.flinch = Math.max(0, b.flinch - dt);
+  b.gulp = Math.max(0, b.gulp - dt); b.flinch = Math.max(0, b.flinch - dt); b.hot = Math.max(0, (b.hot || 0) - dt); b.choke = Math.max(0, (b.choke || 0) - dt);
   for (const p of b.pts) p.hitT = Math.max(0, p.hitT - dt);
   // its size: a notch off for every broken weak point, plus whatever it has eaten back
   b.snap = Math.max(0, b.snap - dt);
@@ -129,6 +146,7 @@ export function updateBoss(G, b, dt) {
       b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.hit();
       G.burst(b.x + Math.cos(b.dir) * b.r, b.y + Math.sin(b.dir) * b.r, COL.wht, 24, 300, .6);
       G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .8, col: COL.wht, blast: b.r * .8 });
+      const q = weakest(b); if (q) G.hitWeak(q, q.max * CRACK_K);   // the twist: the wall cracks it
     }
   }
 }
@@ -199,6 +217,7 @@ const UPDATE = {
       if (b.born >= 1 && b.pt >= b.dur) {
         // lock the lane now: it doesn't track you during the wind-up
         b.ph = 'wind'; b.pt = 0; b.dir = aP; b.len = clamp(d + P.r * 1.6, P.r * 3, ARENA * 1.3);
+        const w = wallT(b, aP); b.wall = w < d + P.r * 4.5; if (b.wall) b.len = w + b.r * .6;   // the wall is close behind you: it will carry on into it
         b.lx = b.x; b.ly = b.y; Mus.bump();
       }
     } else if (b.ph === 'wind') {
@@ -230,7 +249,7 @@ const UPDATE = {
     if (b.ph === 'rest' && b.pt >= 1.8) { b.ph = 'charge'; b.pt = 0; b.spin = -b.spin; Mus.rise(); }
     else if (b.ph === 'charge' && b.pt >= Math.max(.9, 1.3 - .1 * b.L)) { b.ph = 'fire'; b.pt = 0; Mus.hit(); G.shake = Math.max(G.shake, .3); }
     else if (b.ph === 'fire' && b.pt >= FIRE_T) {
-      b.ph = 'rest'; b.pt = 0;
+      b.ph = 'rest'; b.pt = 0; b.hot = HOT_T;   // the twist: white-hot emitters, open to a beating
       for (const p of live(b)) { const [px, py] = wpPos(b, p); shoot(G, b, px, py, Math.atan2(P.y - py, P.x - px), 1.25, 4.5); }
     }
     if (b.ph === 'fire' && P.inv <= 0) {
@@ -280,9 +299,9 @@ function birth(G, b) {
   const P = G.P, ti = G.tier, brood = G.enemies.filter(e => e.brood && !e.dead).length;
   const nb = Math.min(6 - brood, 2 + Math.min(2, b.L) + (ti >= 7 ? 1 : 0)), vents = live(b);
   for (let i = 0; i < nb && vents.length; i++) {
-    const p = vents[i % vents.length], [px, py] = wpPos(b, p), a = Math.atan2(py - b.y, px - b.x) + rnd(-.25, .25), m = P.mass * rnd(.1, .15);
+    const p = vents[i % vents.length], vent = b.pts.indexOf(p), [px, py] = wpPos(b, p), a = Math.atan2(py - b.y, px - b.x) + rnd(-.25, .25), m = P.mass * rnd(.1, .15);
     G.enemies.push({ x: px, y: py, vx: Math.cos(a) * 380, vy: Math.sin(a) * 380, mass: m, mass0: m, r: G.eR(ti, m), h: a, wander: a, seed: rnd(0, 9), lunge: 0, cd: rnd(2, 4),
-      chase: false, flee: false, born: .3, hitT: 0, orbit: 0, brood: true, grow: P.mass * .06 * (1 + .15 * b.L), cap: P.mass * .82 });   // it stays small enough to eat: brood is food you race it for
+      chase: false, flee: false, born: .3, hitT: 0, orbit: 0, brood: true, vent, grow: P.mass * .06 * (1 + .15 * b.L), cap: P.mass * .82 });   // it stays small enough to eat: brood is food you race it for
   }
   b.gulp = .35;
   G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .9, col: TIERS[ti].col, blast: b.r * .7 });
@@ -363,8 +382,10 @@ function drawBody(G, b) {
     const gest = b.ph === 'gest' ? clamp(b.pt / GEST(b), 0, 1) : 0;
     scale *= 1 + .12 * ease(gest);
     // tethers to the brood that's still small enough to eat
-    ctx.setLineDash([5 * LW, 9 * LW]); ctx.lineDashOffset = -T * 40 * LW; ctx.lineWidth = 1.1 * LW;
-    for (const e of G.enemies) if (e.brood && !e.dead && P.r > e.r * 1.08) { ctx.strokeStyle = rgba(tcol, .28 * ba); ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(e.x, e.y); ctx.stroke(); }
+    ctx.setLineDash([6 * LW, 7 * LW]); ctx.lineDashOffset = -T * 40 * LW; ctx.lineWidth = 1.8 * LW;
+    for (const e of G.enemies) if (e.brood && !e.dead && P.r > e.r * 1.08) {   // from its vent: eat it and that vent takes the hit
+      const v = b.pts[e.vent], [vx, vy] = v && v.hp > 0 ? wpPos(b, v) : [b.x, b.y];
+      ctx.strokeStyle = rgba(tcol, .7 * ba); ctx.beginPath(); ctx.moveTo(vx, vy); ctx.lineTo(e.x, e.y); ctx.stroke(); }
     ctx.setLineDash([]);
     // womb: a counter-rotating dashed shell that fills as the next brood gestates
     ctx.setLineDash([14 * LW, 10 * LW]); ctx.lineDashOffset = T * 30 * LW;
@@ -398,6 +419,12 @@ function drawBody(G, b) {
       ctx.strokeStyle = rgba(COL.wht, .7 * la); ctx.lineWidth = 2 * LW; ctx.beginPath();
       for (let i = 1; i <= 4; i++) { const u = ((i / 5 + T * .9) % 1) * L, cx = x0 + ux * u, cy = y0 + uy * u, c = hw * .45; ctx.moveTo(cx - ux * c + nx * c, cy - uy * c + ny * c); ctx.lineTo(cx, cy); ctx.lineTo(cx - ux * c - nx * c, cy - uy * c - ny * c); }
       ctx.stroke();
+      if (b.wall) {   // it will slam the wall: a white crack where the lane meets it
+        const cx = x0 + ux * (L - b.r * .1), cy = y0 + uy * (L - b.r * .1), cr = b.r * (.35 + .25 * (b.ph === 'lunge' ? 1 : wind));
+        ctx.strokeStyle = rgba(COL.wht, .9 * la); ctx.lineWidth = 2 * LW; ctx.beginPath();
+        for (let i = 0; i < 7; i++) { const a = b.dir + PI + (i - 3) * .42, j = i % 2 ? .55 : 1; ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a + .2) * cr * .5 * j, cy + Math.sin(a + .2) * cr * .5 * j); ctx.lineTo(cx + Math.cos(a) * cr * j, cy + Math.sin(a) * cr * j); }
+        ctx.stroke();
+      }
       if (wind) { bx += (Math.random() - .5) * b.r * .06 * wind; by += (Math.random() - .5) * b.r * .06 * wind; }
     }
     // afterimages during the lunge
@@ -453,7 +480,12 @@ function drawBody(G, b) {
         ctx.stroke();
       }
       // emitter: a spinning octahedron on the rim
-      drawMesh(MESH.octa, q.ex, q.ey, wpR(b) * (.75 + .2 * charge), mat(T * 2 + p.a, T * 1.4, b.rot + p.a), fire ? COL.wht : tcol, ba, 1.6, .35);
+      drawMesh(MESH.octa, q.ex, q.ey, wpR(b) * (.75 + .2 * charge), mat(T * 2 + p.a, T * 1.4, b.rot + p.a), fire || b.hot > 0 ? COL.wht : tcol, ba, 1.6, .35);
+      if (b.hot > 0) {   // white-hot: a pulsing ring and a glow, fading as it cools
+        const hk = Math.min(1, b.hot / HOT_T * 1.6), g = ctx.createRadialGradient(q.ex, q.ey, 0, q.ex, q.ey, wpR(b) * 2.4); g.addColorStop(0, rgba(COL.wht, .5 * hk * ba)); g.addColorStop(1, rgba(COL.wht, 0));
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.ex, q.ey, wpR(b) * 2.4, 0, TAU); ctx.fill();
+        ctx.strokeStyle = rgba(COL.wht, (.6 + .4 * Math.sin(T * 14)) * hk * ba); ctx.lineWidth = 2.4 * LW; ctx.beginPath(); ctx.arc(q.ex, q.ey, wpR(b) * 1.7, 0, TAU); ctx.stroke();
+      }
       drawWeak(G, b, p, wpOpen(b, p, P.x, P.y), ba);
     }
     return;
@@ -469,7 +501,7 @@ function drawBody(G, b) {
     ctx.strokeStyle = rgba(COL.danger, .3 * k * ba); ctx.lineWidth = 1.2 * LW; ctx.beginPath(); ctx.arc(b.x, b.y, reach, 0, TAU); ctx.stroke();
   }
   const rs = b.r * scale, nT = 16, spin = T * (inhale ? 2.6 : .6);
-  ctx.strokeStyle = rgba(COL.danger, .75 * ba); ctx.lineWidth = 1.8 * LW; ctx.beginPath();
+  ctx.strokeStyle = b.choke > 0 ? rgba(COL.wht, ba) : rgba(COL.danger, .75 * ba); ctx.lineWidth = (b.choke > 0 ? 3 : 1.8) * LW; ctx.beginPath();
   for (let i = 0; i < nT; i++) { const a = spin + i * TAU / nT, w = TAU / nT * .42, r1 = rs * 1.22, r2 = rs * (inhale ? .9 : 1.02);
     ctx.moveTo(b.x + Math.cos(a - w) * r1, b.y + Math.sin(a - w) * r1); ctx.lineTo(b.x + Math.cos(a) * r2, b.y + Math.sin(a) * r2); ctx.lineTo(b.x + Math.cos(a + w) * r1, b.y + Math.sin(a + w) * r1); }
   ctx.stroke();

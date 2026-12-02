@@ -360,7 +360,7 @@ function update(rdt) {
           b.hit.add(p); hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0;   // a piercing shot hits each weak point once
         }
       }
-      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten
+      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; if (!BS.choke(G, boss, b.dmg)) boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten (a devourer that is inhaling chokes on them)
     }
     for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
     hazards = hazards.filter(h => !h.dead);
@@ -730,7 +730,8 @@ const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort
 // ---- bosses: four archetypes (src/boss.js), one per scale; break every weak point to grow up
 const G = {
   get P() { return P; }, get tier() { return tier; }, get loop() { return loop; }, get foods() { return foods; }, get enemies() { return enemies; },
-  get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c), get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
+  get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c),
+  hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
   hit: e => hit(e), burst, ring: r => rings.push(r), eR,
   get species() { return species; }, get busy() { return !!trans || bossDead > 0 || clearT > 0 || overT > 0; },
@@ -748,6 +749,7 @@ const wpR = () => BS.wpR(boss);
 const wpOpen = (p, sx, sy) => BS.wpOpen(boss, p, sx, sy);
 function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
+  dmg *= BS.weakK(boss);
   p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
   if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.eat(); buzz(.5, .6, 120); score += 400 * loop; BS.shed(G, boss, p); }
   BS.onWeakHit(G, boss, p);
@@ -931,6 +933,7 @@ function fire(a, strong) {
         if (t < ht) { ht = t; hp_ = p; }
       }
       if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
+      else if (bodyT < L) BS.choke(G, boss, Wp.dmg * dmgK);
     }
     shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
     return;
@@ -1006,6 +1009,10 @@ function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); feed(e.mass * .45);
   if (e.sp) catchSpecies(e.sp, e);
+  if (e.brood && boss && !boss.prey) {   // spawner twist: its brood are its chunks; the vent it came from takes the hit
+    const v = boss.pts[e.vent], q = v && v.hp > 0 ? v : boss.pts.find(p => p.hp > 0);
+    if (q) { const [x, y] = wpPos(q); hitWeak(q, q.max * BS.BROOD_K, x, y); rings.push({ x, y, r: wpR(), t: 0, dur: .6, col: COL.wht }); }
+  }
   score += Math.round(250 * (tier + 1) * loop * mlt);
   burst(e.x, e.y, COL.wht, 8, 140, .35);   // a small flash where the bite lands; the big burst comes when it is swallowed
   gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.42 + e.r / P.r * .2, .45, .66) });
