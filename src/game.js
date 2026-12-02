@@ -42,6 +42,8 @@ addEventListener('resize', resize); if (window.visualViewport) visualViewport.ad
 // ------------------------------------------------------------------ state
 let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, unlocked = 0;
 // mutation generator: from loop 2 on, each scale grows new species (seeded by the run, so Continue brings the same ones back)
+// gulps: eaten enemies being drawn into you (absorb animation)
+let gulps = [];
 let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
 const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8;
 const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
@@ -86,7 +88,7 @@ function setupTier(fade = false) {
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   if (boss) Mus.boss(false, true);   // restarting mid-fight: drop the boss layer without the kill sting
-  shots = []; fx = []; boss = null; bossDead = 0; bBullets = [];
+  shots = []; fx = []; gulps = []; boss = null; bossDead = 0; bBullets = [];
   makeHazards(); makeAllies();
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
@@ -360,6 +362,16 @@ function update(rdt) {
 
   // --- boosts (introduced periodically)
   powerT -= dt; bannerT = Math.max(0, bannerT - dt);
+  P.gulp = Math.max(0, (P.gulp || 0) - dt / .38);
+  for (const g of gulps) {
+    g.t += dt;
+    if (g.t >= g.dur && !g.done) {   // swallowed: you swell for a beat, and it bursts inside you
+      g.done = true; P.gulp = 1;
+      burst(P.x, P.y, TIERS[tier].col, 30, 300, .7); burst(P.x, P.y, COL.wht, 12, 200, .45);
+      rings.push({ x: P.x, y: P.y, r: P.r * .9, t: 0, dur: .7, col: TIERS[tier].col });
+    }
+  }
+  if (gulps.length) gulps = gulps.filter(g => !g.done);
   if (spCard) { spCard.t -= dt; if (spCard.t <= 0) spCard = null; }
   else if (species.length && !boss && bannerT <= 0) {   // the first time a new species swims into view, name it
     const vx = W / 2 / VS, vy = H / 2 / VS;
@@ -872,8 +884,8 @@ function eatEnemy(e) {
   const mlt = bumpCombo(); grow(e.mass * .45);
   if (e.sp) catchSpecies(e.sp, e);
   score += Math.round(250 * (tier + 1) * loop * mlt);
-  burst(e.x, e.y, TIERS[tier].col, 36, 360, .8); burst(e.x, e.y, COL.wht, 14, 220, .5);
-  rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .9, col: TIERS[tier].col });
+  burst(e.x, e.y, COL.wht, 8, 140, .35);   // a small flash where the bite lands; the big burst comes when it is swallowed
+  gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.32 + e.r / P.r * .18, .34, .55) });
   Mus.eat();
   const prog = P.mass / GOAL();
   if (!boss && !bossDead) spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
@@ -886,8 +898,8 @@ function catchSpecies(g, e) {
   const bonus = 1500 * (tier + 1) * loop * (g.rare ? 3 : 1); score += bonus;
   spCard = { name: g.name, col: g.col, t: 2.8, dur: 2.8, caught: true, rare: g.rare, bonus };
   const c = g.rare ? [255, 222, 140] : COL.wht;
-  rings.push({ x: e.x, y: e.y, r: e.r * 1.2, t: 0, dur: 1.1, col: c }); rings.push({ x: e.x, y: e.y, r: e.r * .6, t: -.15, dur: 1, col: g.col });
-  burst(e.x, e.y, c, g.rare ? 40 : 18, 300, .8);
+  rings.push({ x: P.x, y: P.y, r: P.r * 1.1, t: -.35, dur: 1.1, col: c }); rings.push({ x: P.x, y: P.y, r: P.r * .6, t: -.5, dur: 1, col: g.col });   // after the swallow
+  if (g.rare) burst(P.x, P.y, c, 30, 260, .9);
   Mus.catch(g.rare); buzz(.4, .3, 120);
   if (species.length && species.every(s => isCaught(book, s))) setComplete();
 }
@@ -1094,6 +1106,17 @@ function drawWorld(ti, playerA = 1) {
     }
   }
   // allies
+  for (const g of gulps) {
+    const u = clamp(g.t / g.dur, 0, 1), k = u * u * (1.6 - .6 * u), tw = u * 1.4;   // eases in, then rushes the last stretch
+    const c = Math.cos(tw), s = Math.sin(tw), dx = (g.dx * c - g.dy * s) * (1 - k), dy = (g.dx * s + g.dy * c) * (1 - k);
+    const x = P.x + dx, y = P.y + dy, r = g.r * (1 - .82 * k), a = A * (1 - u ** 4), hd = Math.atan2(-dy, -dx);
+    // the pull: a few strands from it into you
+    const col = TIERS[g.ti].col; ctx.strokeStyle = rgba(col, .35 * a * (1 - u * .5)); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+    for (let i = 0; i < 4; i++) { const o = (i - 1.5) * r * .35, nx = -Math.sin(hd) * o, ny = Math.cos(hd) * o; ctx.moveTo(x + nx, y + ny); ctx.quadraticCurveTo(lerp(x, P.x, .5) + nx * .5 + dy * .2, lerp(y, P.y, .5) + ny * .5 - dx * .2, P.x, P.y); }
+    ctx.stroke();
+    if (g.form) drawSpecies(g.form, x, y, r, T * (1 + 3 * u), hd, g.seed, a, COL.wht, .45 * u);
+    else drawForm(enemyForm(g.ti), x, y, r, T * (1 + 3 * u), hd, g.seed, a);   // (no tint: the hand-drawn forms read a tint as the hunt flash)
+  }
   allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
   // boss
   if (boss) BS.drawBoss(G, boss);
@@ -1114,7 +1137,7 @@ function drawWorld(ti, playerA = 1) {
     const k = ease(morph.t);
     drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k);
     drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k));
-  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) drawForm(FORMS[ti], P.x, P.y, P.r, T, P.h, 0, pa);
+  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) drawForm(FORMS[ti], P.x, P.y, P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0)), T, P.h, 0, pa);
   for (const b of shots) drawShot(b);
   for (const f of fx) drawFx(f);
   for (const p of parts) {
@@ -1123,6 +1146,7 @@ function drawWorld(ti, playerA = 1) {
     ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); ctx.stroke();
   }
   for (const r of rings) {
+    if (r.t < 0) continue;   // delayed rings wait their turn
     const k = r.t / r.dur;
     ctx.strokeStyle = rgba(r.col, (1 - k) * A); ctx.lineWidth = 2.5 * R.LW * (1 - k * .6);
     ctx.beginPath(); ctx.arc(r.x, r.y, r.r + ease(k) * (r.blast || 220), 0, TAU); ctx.stroke();
@@ -1766,5 +1790,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
 // read-only hooks for automated tests
-window.__scalar = { open: st => go(st), eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
+window.__scalar = { open: st => go(st), eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+  eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
