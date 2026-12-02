@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCALAR GPU test</title>
+<style>
+  html, body { margin: 0; background: #000; color: #eee; font: 15px/1.45 ui-monospace, Menlo, monospace; }
+  body { padding: 18px 16px 40px; }
+  h1 { font: 600 16px -apple-system, Helvetica, sans-serif; letter-spacing: .2em; margin: 0 0 12px; }
+  .r { padding: 7px 0; border-top: 1px solid #222; }
+  .ok { color: #6f6; } .bad { color: #f76; } .meh { color: #fc6; }
+  button { margin-top: 16px; font: 600 16px -apple-system, Helvetica, sans-serif; padding: 12px 18px; background: #fff; color: #000; border: 0; }
+  small { color: #888; }
+</style></head>
+<body>
+<h1>SCALAR · GPU TEST</h1>
+<div id="info"></div>
+<div id="out"></div>
+<button id="again">RUN AGAIN (after a tap)</button>
+<script>
+// Tries every way of getting a WebGL context and says what happened, so we can see why the
+// game's GPU renderer can't start on this phone. Screenshot this page and send it over.
+const out = document.getElementById('out'), info = document.getElementById('info');
+info.innerHTML = `<div class="r"><small>${navigator.userAgent}</small></div>` +
+  `<div class="r">screen ${screen.width}×${screen.height} · dpr ${devicePixelRatio} · standalone ${!!navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches}</div>`;
+const GAME = { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
+const CASES = [
+  ['webgl2 · game settings', 'webgl2', GAME],
+  ['webgl2 · defaults', 'webgl2', undefined],
+  ['webgl2 · low-power', 'webgl2', { powerPreference: 'low-power' }],
+  ['webgl1 · defaults', 'webgl', undefined],
+  ['webgl2 · offscreen', 'webgl2', undefined, true],
+];
+const line = (cls, html) => { const d = document.createElement('div'); d.className = 'r ' + cls; d.innerHTML = html; out.appendChild(d); return d; };
+function one([label, kind, opts, off], tag) {
+  let why = '', lostEv = 0;
+  const c = off && typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(64, 64) : document.createElement('canvas');
+  if (off && !(c instanceof OffscreenCanvas || typeof OffscreenCanvas === 'undefined')) {}
+  if (c.addEventListener) {
+    c.addEventListener('webglcontextcreationerror', e => { why = e.statusMessage || 'creation error'; });
+    c.addEventListener('webglcontextlost', e => { lostEv++; e.preventDefault(); });
+  }
+  let gl = null, err = '';
+  try { gl = c.getContext(kind, opts); } catch (e) { err = e.message; }
+  if (!gl) { line('bad', `${tag}${label}: <b>no context</b>${why ? ' · ' + why : ''}${err ? ' · ' + err : ''}`); return; }
+  const lost0 = gl.isContextLost();
+  let gpu = '';
+  try { const d = gl.getExtension('WEBGL_debug_renderer_info'); gpu = d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch (e) {}
+  // can it actually draw? clear to a colour and read a pixel back
+  let draws = '';
+  if (!lost0) { try { gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); draws = px[1] > 200 ? 'draws ✓' : 'draw failed ' + px.join(','); } catch (e) { draws = 'draw threw ' + e.message; } }
+  const d = line(lost0 ? 'bad' : 'ok', `${tag}${label}: ${lost0 ? '<b>LOST at birth</b>' : '<b>ok</b> · ' + draws}${gpu ? ' · ' + gpu : ''}${why ? ' · ' + why : ''}`);
+  setTimeout(() => { if (gl.isContextLost() && !lost0) { d.className = 'r meh'; d.innerHTML += ' · <b>lost after 1 s</b>'; } if (lostEv) d.innerHTML += ` · lost events ${lostEv}`; }, 1000);
+}
+function run(tag) { for (const c of CASES) one(c, tag); }
+run('');
+setTimeout(() => { line('', '<small>— after 2 s —</small>'); run('2s · '); }, 2000);
+document.getElementById('again').onclick = () => { line('', '<small>— after a tap —</small>'); run('tap · '); };
+</script>
+</body></html>

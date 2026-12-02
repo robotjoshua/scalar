@@ -16,10 +16,20 @@ let ctx = gfx.V; R.ctx = ctx;
 
 // ------------------------------------------------------------------ layout
 let LAND = false, UIS = 1;
-let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, FX, FY, VS = 1, A = 1, ms = null, as = null;
+let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, BX, FX, FY, VS = 1, A = 1, ms = null, as = null;
+// iPhone always plays sideways. iOS ignores orientation locks from web pages, so when the phone
+// is held upright the game turns itself a quarter-turn (CSS on both canvases) and plays landscape,
+// even with Portrait Orientation Lock on. Touches are turned back with X()/Y().
+const PHONE = /iPhone|iPod/.test(navigator.userAgent) || /[?&]forceland/.test(location.search);
+let ROT = false;
+const X = e => ROT ? e.clientY : e.clientX, Y = e => ROT ? H - e.clientX : e.clientY;
 function resize() {
   DPR = Math.min(2, devicePixelRatio || 1);
-  W = innerWidth; H = (window.visualViewport && visualViewport.height) || innerHeight;
+  const vw = innerWidth, vh = (window.visualViewport && visualViewport.height) || innerHeight;
+  ROT = PHONE && vh > vw;
+  W = ROT ? vh : vw; H = ROT ? vw : vh;
+  const root = document.documentElement; root.classList.toggle('rot', ROT);
+  root.style.setProperty('--gw', W + 'px'); root.style.setProperty('--gh', H + 'px'); root.style.setProperty('--vw', vw + 'px');
   gfx.resize(W, H, DPR);
   LAND = W > H * 1.15;
   UIS = LAND && H < 560 ? .74 : 1;
@@ -27,16 +37,17 @@ function resize() {
     // sideways: sticks on the left and right edges at thumb height, boost at the bottom centre
     JR = clamp(H * .16, 46, 78);
     LX = JR + 34; RX = W - JR - 34; JX = W / 2; JY = H * .66;
-    DR = JR * .58; DX = W / 2; DY = H - DR - 16; FX = RX; FY = JY;
+    DR = JR * .5; DX = W / 2 - DR - 14; BX = W / 2 + DR + 14; DY = H - DR - 24; FX = RX; FY = JY;
     K = Math.min(W * .78, H) / 430;
   } else {
     JR = clamp(Math.min(W, H) * 0.11, 44, 70);
     LX = JR + 28; RX = W - JR - 28; JX = W / 2; JY = H - JR - 28;
-    DR = JR * .66; DX = W / 2; DY = H - DR - 30; FX = RX; FY = JY;
+    DR = JR * .56; DX = W / 2 - DR - 10; BX = W / 2 + DR + 10; DY = H - DR - 34; FX = RX; FY = JY;
     K = Math.min(W, H - JR * 2) / 520;
   }
   if (ms) { ms.cx = SET.swap ? RX : LX; ms.cy = JY; } if (as) { as.cx = SET.swap ? LX : RX; as.cy = JY; }
 }
+try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
 addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize); resize();
 
 // ------------------------------------------------------------------ state
@@ -159,40 +170,48 @@ function burst(x, y, col, n, sp, life = .6) { for (let i = 0; i < n; i++) { cons
 // ------------------------------------------------------------------ input
 const ptr = { x: 0, y: 0, on: false }, keys = {};
 ms = { id: null, cx: LX, cy: JY, dx: 0, dy: 0 }; as = { id: null, cx: RX, cy: JY, dx: 0, dy: 0 };
-let wantDash = false, dbgB = -1, mouseFire = false;
+let wantDash = false, wantBoost = false, dbgB = -1, mouseFire = false;
 const pad = createPad();
 let padToast = 0, padWas = false, navDir = 0, navT = 0;
 const pauseHit = (x, y) => x > W - 56 && y > 26 && y < 66;
-function setStick(st, e) { let dx = e.clientX - st.cx, dy = e.clientY - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = e.clientX - st.cx; dy = e.clientY - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
+function setStick(st, e) { let dx = X(e) - st.cx, dy = Y(e) - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = X(e) - st.cx; dy = Y(e) - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
 function grab(st, hx, e) {
   st.id = e.pointerId;
-  const near = Math.hypot(e.clientX - hx, e.clientY - JY) < JR * 1.6;
-  st.cx = near ? hx : e.clientX; st.cy = near ? JY : e.clientY;   // floating stick: appears under your thumb
+  const near = Math.hypot(X(e) - hx, Y(e) - JY) < JR * 1.6;
+  st.cx = near ? hx : X(e); st.cy = near ? JY : Y(e);   // floating stick: appears under your thumb
   setStick(st, e);
   try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
 }
 uiCv.addEventListener('pointerdown', e => {
   pad.touched();
-  if (state !== 'play') { uiTap(e.clientX, e.clientY); return; }
-  if (pauseHit(e.clientX, e.clientY)) { pause(); return; }
-  if (Math.hypot(e.clientX - DX, e.clientY - DY) < DR * 1.5) { wantDash = true; return; }
-  const inL = Math.hypot(e.clientX - LX, e.clientY - JY) < JR * 1.6, inR = Math.hypot(e.clientX - RX, e.clientY - JY) < JR * 1.6;
-  const moveSide = SET.swap ? e.clientX >= W / 2 : e.clientX < W / 2;
-  if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = e.clientX; ptr.y = e.clientY; return; }
-  if (e.clientY < H * (LAND ? .16 : .3) && !inL && !inR) return;
+  if (state !== 'play') { uiTap(X(e), Y(e)); return; }
+  if (pauseHit(X(e), Y(e))) { pause(); return; }
+  { const dd = Math.hypot(X(e) - DX, Y(e) - DY), db = Math.hypot(X(e) - BX, Y(e) - DY);   // the nearer of the two middle buttons
+    if (Math.min(dd, db) < DR * 1.5) { if (dd <= db) wantDash = true; else wantBoost = true; return; } }
+  const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.6, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.6;
+  const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
+  if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
+  if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
   if (moveSide) grab(ms, mH(), e);   // always: if iOS lost the last release, the new touch takes the stick over
   else grab(as, aH(), e);
 });
 uiCv.addEventListener('pointermove', e => {
   if (e.pointerId === ms.id) setStick(ms, e);
   else if (e.pointerId === as.id) setStick(as, e);
-  ptr.x = e.clientX; ptr.y = e.clientY;
+  ptr.x = X(e); ptr.y = Y(e);
 });
 const up = e => {
   if (e.pointerId === ms.id) { ms.id = null; ms.dx = ms.dy = 0; ms.cx = mH(); ms.cy = JY; }
   else if (e.pointerId === as.id) { as.id = null; as.dx = as.dy = 0; as.cx = aH(); as.cy = JY; }
   if (e.pointerType === 'mouse') mouseFire = false;
 };
+// iOS ignores "no zoom" in the viewport tag. Swallow the touch gestures that trigger double-tap zoom,
+// pinch zoom and the long-press magnifier (pointer events, which the game uses, still arrive).
+uiCv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+uiCv.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick']) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => { const t = performance.now(); if (t - lastTouchEnd < 400) e.preventDefault(); lastTouchEnd = t; }, { passive: false });
 addEventListener('pointerup', up); addEventListener('pointercancel', up); uiCv.addEventListener('lostpointercapture', up);
 // belt and braces for iOS: when no finger is left on the screen, nothing can still be holding a stick
 addEventListener('touchend', e => { if (!e.touches.length) js_release(); }, { passive: true });
@@ -203,7 +222,8 @@ addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); keys[k] = 1;
   if (state !== 'play') { menuKey(k); return; }
   if (k === 'escape' || k === 'p') { pause(); return; }
-  if (k === ' ' || k === 'e') wantDash = true;
+  if (k === ' ') wantDash = true;
+  if (k === 'e' || k === 'q') wantBoost = true;
   if (k === 'm') { SET.music = !SET.music; Mus.setMusic(SET.music); saveSet(); }
   if (k === 'f' || k === 'j') firing = true;
   if (k === 'n' && e.shiftKey && state === 'play' && !trans) grow(GOAL() - P.mass + .01);
@@ -223,7 +243,8 @@ function padInput(dt) {
   if (pad.down.some((d, i) => d && !pad.prev[i])) Mus.unlock();
   if (state === 'play') {
     if (hit(BTN.START) || hit(BTN.BACK)) { pause(); return; }
-    if (hit(BTN.A) || hit(BTN.X) || hit(BTN.LB) || hit(BTN.LT)) wantDash = true;
+    if (hit(BTN.A) || hit(BTN.LB) || hit(BTN.LT)) wantDash = true;
+    if (hit(BTN.X) || hit(BTN.Y) || hit(BTN.RB)) wantBoost = true;
     return;
   }
   // menus: D-pad or left stick moves the highlight (holding repeats), A picks, B goes back
@@ -334,7 +355,8 @@ function update(rdt) {
   { const si = 1 - Math.exp(-dt * 14); P.ix = lerp(P.ix || 0, ix, si); P.iy = lerp(P.iy || 0, iy, si); ix = P.ix; iy = P.iy; }
   // --- dash
   P.dash = Math.max(0, P.dash - dt);
-  if (wantDash && inv.length) { activate(inv.shift()); wantDash = false; }
+  if (wantBoost && inv.length) activate(inv.shift());
+  wantBoost = false;
   if (wantDash && P.dash <= 0 && !trans) {
     const dl = Math.hypot(ix, iy), dxn = dl > .1 ? ix / dl : Math.cos(P.h), dyn = dl > .1 ? iy / dl : Math.sin(P.h);
     P.vx = dxn * 1100 * (R0 / P.r) ** .1; P.vy = dyn * 1100 * (R0 / P.r) ** .1; P.dash = 1.4 * (.7 ** mu('reflex')); P.inv = Math.max(P.inv, .3);
@@ -1253,7 +1275,7 @@ function overlay() {
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
   const dbg = /[?&]debug/.test(location.search);
-  if ((gfx.note && state === 'title') || dbg) {
+  if (dbg) {   // renderer status is for debugging (?debug); players just get the 2D fallback quietly
     const lines = [gfx.note || (gfx.gl ? 'GPU on' : 'canvas 2D')].concat(dbg ? [gfx.diag, navigator.userAgent] : []);
     ctx.fillStyle = 'rgba(255,120,100,.85)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let y = 10; const per = Math.max(20, Math.floor((W - 20) / 6.2));
@@ -1415,50 +1437,107 @@ function renderClearCard() {
   caption(`SCALE TIME ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, cy + bh / 2 - 20, .5, 9);
   ctx.restore();
 }
+// On-screen sticks, drawn like instruments: a fine ring, a glowing knob in the scale's colour, and
+// an arc on the ring that lights up in the direction you push (longer the harder you push).
+// The move stick's ring is a compass of ticks; the aim stick's is a scope with four bracket arcs.
 function drawStickUI(st, hx, col, icon) {
-  const on = st.id !== null, cx = on ? st.cx : hx, cy = on ? st.cy : JY;
-  ctx.fillStyle = on ? rgba(col, .08) : 'rgba(255,255,255,.03)';
-  ctx.beginPath(); ctx.arc(cx, cy, JR, 0, TAU); ctx.fill();
-  ctx.strokeStyle = on ? rgba(col, .6) : 'rgba(255,255,255,.2)'; ctx.lineWidth = 1.5; ctx.stroke();
-  const kx = cx + st.dx, ky = cy + st.dy, kr = JR * .42;
-  if (on) { ctx.strokeStyle = rgba(col, .35); ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(kx, ky); ctx.stroke(); }
-  ctx.fillStyle = on ? rgba(mix(col, [255, 255, 255], .7), .95) : 'rgba(200,200,200,.75)';
-  ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 1.6; const q = kr * .45;
+  const on = st.id !== null, cx = on ? st.cx : hx, cy = on ? st.cy : JY, m = Math.min(1, Math.hypot(st.dx, st.dy) / JR), da = Math.atan2(st.dy, st.dx);
+  const pale = mix(col, [255, 255, 255], .55);
+  ctx.save(); ctx.lineCap = 'round';
+  // base: a soft pool of colour while held, a faint dark disc otherwise (keeps it legible over bright play)
+  const g = ctx.createRadialGradient(cx, cy, JR * .2, cx, cy, JR * 1.15);
+  g.addColorStop(0, on ? rgba(col, .16) : 'rgba(0,0,0,.18)'); g.addColorStop(1, on ? rgba(col, 0) : 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, JR * 1.15, 0, TAU); ctx.fill();
+  ctx.strokeStyle = on ? rgba(pale, .5) : 'rgba(255,255,255,.26)'; ctx.lineWidth = 1;
+  if (icon === 'aim') {   // scope: four bracket arcs, gaps at the cardinals, a notch in each gap
+    ctx.beginPath(); for (let k = 0; k < 4; k++) { const a0 = k * PI / 2 + .28; ctx.moveTo(cx + Math.cos(a0) * JR, cy + Math.sin(a0) * JR); ctx.arc(cx, cy, JR, a0, a0 + PI / 2 - .56); } ctx.stroke();
+    ctx.beginPath(); for (let k = 0; k < 4; k++) { const a = k * PI / 2, c0 = Math.cos(a), s0 = Math.sin(a); ctx.moveTo(cx + c0 * JR * 1.08, cy + s0 * JR * 1.08); ctx.lineTo(cx + c0 * JR * .84, cy + s0 * JR * .84); } ctx.stroke();
+  } else {                // compass: a fine ring with 24 ticks, longer at the cardinals
+    ctx.beginPath(); ctx.arc(cx, cy, JR, 0, TAU); ctx.stroke();
+    for (let k = 0; k < 24; k++) {
+      const a = k * TAU / 24, card = k % 6 === 0, near = on ? Math.max(0, Math.cos(a - da)) ** 8 * m : 0;
+      ctx.strokeStyle = near > .05 ? rgba(pale, .3 + .7 * near) : `rgba(255,255,255,${card ? .32 : .14})`;
+      const r0 = JR * (card ? .8 : .88); ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * JR * .96, cy + Math.sin(a) * JR * .96); ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = on ? rgba(pale, .14) : 'rgba(255,255,255,.07)'; ctx.beginPath(); ctx.arc(cx, cy, JR * .52, 0, TAU); ctx.stroke();
+  // the push: a lit arc on the rim and a fine tether to the knob
+  if (on && m > .05) {
+    const span = .3 + .9 * m;
+    ctx.shadowColor = rgba(col, 1); ctx.shadowBlur = 12;
+    ctx.strokeStyle = rgba(pale, .95); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, JR, da - span / 2, da + span / 2); ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(pale, .35); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + st.dx, cy + st.dy); ctx.stroke();
+  }
+  // knob: a glowing lens while held; a hollow ring at rest
+  const kx = cx + st.dx, ky = cy + st.dy, kr = JR * .36;
+  if (on) {
+    ctx.shadowColor = rgba(col, 1); ctx.shadowBlur = 16;
+    const kg = ctx.createRadialGradient(kx - kr * .3, ky - kr * .3, kr * .1, kx, ky, kr);
+    kg.addColorStop(0, 'rgba(255,255,255,.98)'); kg.addColorStop(1, rgba(mix(col, [255, 255, 255], .35), .9));
+    ctx.fillStyle = kg; ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.2; ctx.stroke();
+  }
+  // the glyph on the knob: four small arrowheads to move, a reticle to aim
+  ctx.strokeStyle = on ? 'rgba(0,0,0,.5)' : 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.3; const q = kr * .46;
   ctx.beginPath();
-  if (icon === 'aim') { ctx.arc(kx, ky, q * .8, 0, TAU); ctx.moveTo(kx - q * 1.5, ky); ctx.lineTo(kx - q * .5, ky); ctx.moveTo(kx + q * .5, ky); ctx.lineTo(kx + q * 1.5, ky); ctx.moveTo(kx, ky - q * 1.5); ctx.lineTo(kx, ky - q * .5); ctx.moveTo(kx, ky + q * .5); ctx.lineTo(kx, ky + q * 1.5); }
-  else { for (let i = 0; i < 4; i++) { const a = i * PI / 2; ctx.moveTo(kx + Math.cos(a) * q * 1.5, ky + Math.sin(a) * q * 1.5); ctx.lineTo(kx + Math.cos(a + .5) * q * .9, ky + Math.sin(a + .5) * q * .9); ctx.moveTo(kx + Math.cos(a) * q * 1.5, ky + Math.sin(a) * q * 1.5); ctx.lineTo(kx + Math.cos(a - .5) * q * .9, ky + Math.sin(a - .5) * q * .9); } }
+  if (icon === 'aim') {
+    ctx.moveTo(kx + q * .7, ky); ctx.arc(kx, ky, q * .7, 0, TAU);
+    for (let k = 0; k < 4; k++) { const a = k * PI / 2; ctx.moveTo(kx + Math.cos(a) * q * .35, ky + Math.sin(a) * q * .35); ctx.lineTo(kx + Math.cos(a) * q * 1.25, ky + Math.sin(a) * q * 1.25); }
+  } else {
+    for (let k = 0; k < 4; k++) { const a = k * PI / 2, tx = kx + Math.cos(a) * q * 1.3, ty = ky + Math.sin(a) * q * 1.3; for (const s2 of [-1, 1]) { ctx.moveTo(tx, ty); ctx.lineTo(tx - Math.cos(a + s2 * .7) * q * .55, ty - Math.sin(a + s2 * .7) * q * .55); } }
+  }
   ctx.stroke();
+  if (icon === 'aim' && on) { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(kx, ky, 1.6, 0, TAU); ctx.fill(); }
+  ctx.restore();
 }
 function drawControls() {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   const c = TIERS[tier].col;
   if (!pad.active) {
-    drawStickUI(ms, mH(), [255, 255, 255], 'move');
+    drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
     drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
-  } else padGlyph(DX + DR + 16, DY, 'A');
+  } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, DY - DR - 12, 'X'); }
+  // BOOST: the stored power-up turning in its ring, with the queue as pips; an empty slot otherwise
   if (P && inv.length) {
-    const B = BOOSTS[inv[0]], pul = 1 + .12 * Math.sin(T * 6) + usePulse * .4;
-    const g = ctx.createRadialGradient(DX, DY, 0, DX, DY, DR * 1.4);
-    g.addColorStop(0, rgba(B.col, .35)); g.addColorStop(1, rgba(B.col, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(DX, DY, DR * 1.4, 0, TAU); ctx.fill();
-    ctx.strokeStyle = rgba(B.col, 1); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(DX, DY, DR * pul, 0, TAU); ctx.stroke();
+    const B = BOOSTS[inv[0]], pul = 1 + .08 * Math.sin(T * 6) + usePulse * .4, bp = mix(B.col, [255, 255, 255], .4);
+    const g = ctx.createRadialGradient(BX, DY, 0, BX, DY, DR * 1.4);
+    g.addColorStop(0, rgba(B.col, .3)); g.addColorStop(1, rgba(B.col, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, DY, DR * 1.4, 0, TAU); ctx.fill();
+    ctx.shadowColor = rgba(B.col, 1); ctx.shadowBlur = 12;
+    ctx.strokeStyle = rgba(bp, 1); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(BX, DY, DR * pul, 0, TAU); ctx.stroke(); ctx.shadowBlur = 0;
     ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
-    drawMesh(MESH[B.mesh], DX, DY, DR * (B.mesh === 'skin' ? .4 : .5), mat(T * 1.6, T * 1.2, 0), B.col, 1, 1.6, .4);
+    drawMesh(MESH[B.mesh], BX, DY, DR * (B.mesh === 'skin' ? .4 : .5), mat(T * 1.6, T * 1.2, 0), B.col, 1, 1.4, .4);
     ctx.globalCompositeOperation = 'source-over';
-    for (let i = 0; i < inv.length; i++) {          // queued boosts as colored pips
-      const a = -PI / 2 - .5 + i * .5, px = DX + Math.cos(a) * (DR + 9), py = DY + Math.sin(a) * (DR + 9);
-      ctx.fillStyle = rgba(BOOSTS[inv[i]].col, i ? .7 : 1); ctx.beginPath(); ctx.arc(px, py, i ? 3 : 4, 0, TAU); ctx.fill();
+    for (let i = 0; i < inv.length; i++) {
+      const a = -PI / 2 - .45 + i * .45, px = BX + Math.cos(a) * (DR + 8), py = DY + Math.sin(a) * (DR + 8);
+      ctx.fillStyle = rgba(BOOSTS[inv[i]].col, i ? .7 : 1); ctx.beginPath(); ctx.arc(px, py, i ? 2.5 : 3.2, 0, TAU); ctx.fill();
     }
   } else {
-    const ready = !P || P.dash <= 0;
-    ctx.fillStyle = 'rgba(255,255,255,.03)'; ctx.beginPath(); ctx.arc(DX, DY, DR, 0, TAU); ctx.fill();
-    ctx.strokeStyle = ready ? rgba(c, .6) : 'rgba(255,255,255,.15)'; ctx.lineWidth = 1.5; ctx.stroke();
-    if (P && P.dash > 0) { ctx.strokeStyle = rgba(c, .7); ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(DX, DY, DR, -PI / 2, -PI / 2 + TAU * (1 - P.dash / 1.4)); ctx.stroke(); }
-    ctx.strokeStyle = ready ? rgba(c, .9) : 'rgba(255,255,255,.25)'; ctx.lineWidth = 2; ctx.lineJoin = 'round';
+    const g = ctx.createRadialGradient(BX, DY, DR * .2, BX, DY, DR * 1.2);
+    g.addColorStop(0, 'rgba(0,0,0,.18)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, DY, DR * 1.2, 0, TAU); ctx.fill();
+    ctx.setLineDash([2.5, 4]); ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(BX, DY, DR, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(BX, DY, 2, 0, TAU); ctx.fill();
+  }
+  // DASH: two chevrons; a ring fills back in while it recharges
+  {
+    const ready = !P || P.dash <= 0, pale = mix(c, [255, 255, 255], .5);
+    const g = ctx.createRadialGradient(DX, DY, DR * .2, DX, DY, DR * 1.2);
+    g.addColorStop(0, ready ? rgba(c, .14) : 'rgba(0,0,0,.18)'); g.addColorStop(1, ready ? rgba(c, 0) : 'rgba(0,0,0,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(DX, DY, DR * 1.2, 0, TAU); ctx.fill();
+    ctx.strokeStyle = ready ? rgba(pale, .6) : 'rgba(255,255,255,.16)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(DX, DY, DR, 0, TAU); ctx.stroke();
+    if (P && P.dash > 0) { ctx.strokeStyle = rgba(pale, .85); ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(DX, DY, DR, -PI / 2, -PI / 2 + TAU * (1 - P.dash / 1.4)); ctx.stroke(); }
+    ctx.save(); if (ready) { ctx.shadowColor = rgba(c, 1); ctx.shadowBlur = 10; }
+    ctx.strokeStyle = ready ? rgba(pale, .95) : 'rgba(255,255,255,.25)'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
     const s = DR * .26;
     ctx.beginPath(); ctx.moveTo(DX - s * 1.3, DY - s); ctx.lineTo(DX - s * .3, DY); ctx.lineTo(DX - s * 1.3, DY + s); ctx.moveTo(DX + s * .1, DY - s); ctx.lineTo(DX + s * 1.1, DY); ctx.lineTo(DX + s * .1, DY + s); ctx.stroke();
+    ctx.restore();
   }
+  // small captions under the two buttons
+  if (!pad.active) { ctx.textBaseline = 'middle'; caption('DASH', DX, DY + DR + 11, .38, 7); caption('BOOST', BX, DY + DR + 11, inv.length ? .55 : .28, 7); }
   ctx.restore();
 }
 // ------------------------------------------------------------------ specimen book
@@ -1820,7 +1899,7 @@ function renderMenus(overGame = false) {
   else if (state === 'specimen') renderSpecimen();
   else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
-    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'use a stored boost · empty = dash'], ['CONTROLLER', 'sticks move & aim · RT fire · A boost · Start pause'],
+    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost'], ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
     let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
     const step = LAND ? 31 : 40;
@@ -1857,4 +1936,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
