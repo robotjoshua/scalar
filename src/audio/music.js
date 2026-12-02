@@ -252,9 +252,9 @@ export const Mus = (() => {
   // Sound-effect levels (dB), so every effect sits at a deliberate level against the music (2026-12-02, Bob: "make sure
   // all levels are fine tuned"). Frequent small sounds (shots, pickups) sit lowest, events above them, stingers on top.
   // Measured alone (loudness over the sound's own length, music at about -21 dBFS): shots, zap, dash, bump about -32,
-  // pickup -30, weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
+  // pickup -36 (Bob: food was overwhelming everything; it fires constantly), weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
   // the flip and kill stingers -22. test/audio.html re-measures with Mus._sfx / Mus._weapon.
-  const SFX_DB = { pickup: .5, eat: -.5, build: 6, hit: 6.5, dash: 21.5, shot: 19, zap: 26.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1 };
+  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: 6.5, dash: 21.5, shot: 19, zap: 26.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1 };
   const WEAPON_DB = [13.5, 21.5, 18.5, 12.5, 17, 11, 19.5, 1.5, 12, 13, 9, -4, 15.5, 14];
   function via(name, db, f) {
     const k = name + ':' + db; let n = trimNodes[k];
@@ -618,10 +618,10 @@ export const Mus = (() => {
     // dozens at a time in a bloom): a soft round blip in the scale's own key. The combo walks up the mode and wraps within
     // one octave, there is no click, and a run of pickups gets quieter instead of piling up
     pickup(n) {
-      if (!gate('pickup', 0.06)) return;
+      if (!gate('pickup', 0.09)) return;
       const t = now(), m = S().mode, k = n % (m.length + 1);
-      pickRun = t - pickLast < .4 ? Math.min(pickRun + 1, 8) : 0; pickLast = t;
-      via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + (k === m.length ? 12 : m[k])), .38 / (1 + pickRun * .3), .08, 0, 1.3, .004));
+      pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
+      via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + (k === m.length ? 12 : m[k])), .38 / (1 + pickRun * .6), .07, 0, 1.2, .006));
     },
     eat() { if (!gate('eat', 0.06)) return; via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); }); },   // pop-pop
     build() { if (!gate('build', 0.15)) return; via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
