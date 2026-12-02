@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR apex bodies</title>
+<style>html,body,*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{width:0;height:0;display:none}
+body{margin:0;background:#000;color:#888;font:12px "IBM Plex Sans",system-ui,sans-serif}canvas{display:block}p{margin:8px 12px;letter-spacing:1px}</style></head>
+<body>
+<p>Every apex body (big, with its red danger tint as in the fight) next to the scale's hunter it used to be drawn as (small, right). Hand-made scales, then six generated ones (?run=n picks the run seed).</p>
+<canvas id="c"></canvas>
+<script type="module">
+// Each apex predator's own body (src/render/species.js apexBody): a body plan per archetype, the scale's colour pulled toward red, a crown.
+import { TIERS, NT, BOSS_NAMES, enemyForm, COL } from '../src/data.js';
+import { R, drawForm } from '../src/render/forms.js';
+import { apexBody, drawSpecies } from '../src/render/species.js';
+import { resetGen, ensureScale } from '../src/gen/scales.js';
+const q = new URLSearchParams(location.search), run = +q.get('run') || 1;
+resetGen(run); ensureScale(NT + 7);
+const list = Array.from({ length: NT + 6 }, (_, i) => i).map(ti => ({ ti, kind: TIERS[ti].boss || 'chaser', g: apexBody(ti, TIERS[ti].boss || 'chaser') }));
+const CW = 236, CH = 196, COLS = 5, W = CW * COLS, H = CH * Math.ceil(list.length / COLS), D = Math.min(2, devicePixelRatio || 1);
+const cv = document.getElementById('c'); cv.width = W * D; cv.height = H * D; cv.style.width = W + 'px';
+const ctx = cv.getContext('2d');
+window.draw = T => {
+  ctx.setTransform(D, 0, 0, D, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  R.ctx = ctx; R.LW = 1;
+  list.forEach(({ ti, kind, g }, i) => {
+    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
+    ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = '#1a1a1a'; ctx.strokeRect(x + .5, y + .5, CW - 1, CH - 1);
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    drawSpecies(g, x + 92, y + 104, 62, T, kind === 'chaser' ? -.3 : -PI_2, i, 1, COL.danger, .28);
+    drawForm(enemyForm(ti), x + 200, y + 150, 16, T, -.6, i, .9);
+    ctx.globalCompositeOperation = 'source-over'; ctx.textAlign = 'left';
+    ctx.fillStyle = '#fff'; ctx.font = '600 10px "IBM Plex Sans",sans-serif'; ctx.fillText(TIERS[ti].name + (TIERS[ti].gen ? '  · generated' : ''), x + 10, y + 18);
+    ctx.fillStyle = '#999'; ctx.font = '500 9px "IBM Plex Sans",sans-serif'; ctx.fillText(kind.toUpperCase() + '  ·  ' + (BOSS_NAMES[ti] || ''), x + 10, y + 32);
+    ctx.fillStyle = '#666'; ctx.fillText('hunter', x + 184, y + 182);
+  });
+  return true;
+};
+const PI_2 = Math.PI / 2;
+let t0 = performance.now(); const loop = now => { draw((now - t0) / 1000); requestAnimationFrame(loop); }; requestAnimationFrame(loop);
+window.ready = true;
+</script></body></html>

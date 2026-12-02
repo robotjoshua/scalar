@@ -51,6 +51,23 @@ export function makeSpecies(seed, ti, avoid = []) {
   return g;
 }
 
+// An apex predator's own body (2026-12-02, Bob: "give the apex its own body"; it used to be drawn as the
+// scale's hunter, only bigger). One per scale, the same every run for a hand-made scale: a body plan per
+// archetype (chaser: a long swimmer; turret: a sphere of spines; spawner: a jelly bell; devourer: a bloom
+// round a ring maw), in the scale's own colour pulled toward red, with a crown of limbs (the rare ones'
+// crown, without their gold) and white tips.
+const APEX_PLAN = { chaser: 'swimmer', turret: 'sphere', spawner: 'jelly', devourer: 'radial' };
+export function apexBody(ti, kind) {
+  const T = TIERS[ti], seed = hash(ti, ...[...T.name].map(c => c.charCodeAt(0)), 0xa9e7), r = rng(seed ^ 0x5bd1), pick = a => a[r() * a.length | 0], rr = (a, b) => a + r() * (b - a);
+  const g = makeSpecies(seed, ti), plan = APEX_PLAN[kind] || 'radial';
+  Object.assign(g, { plan, apex: true, rare: false, sats: 0, col: bright(mix(T.col, COL.danger, .38)), tipc: [255, 255, 255], beat: rr(1.4, 2.2) });
+  if (plan === 'swimmer') Object.assign(g, { n: 2 + (r() * 2 | 0), tail: 3 + (r() * 2 | 0), body: rr(.3, .36), amp: rr(.12, .2), wave: rr(1.8, 2.6), limb: pick(['paddle', 'frond', 'plume']), len: rr(.75, .95), wid: rr(.22, .32) });
+  if (plan === 'sphere') Object.assign(g, { n: 14 + (r() * 5 | 0), len: rr(.62, .78), wid: rr(.1, .18), limb: pick(['tendril', 'leaf', 'plume']), core: pick(['eye', 'crystal']), core0: rr(.26, .32), spin: rr(.2, .4) });
+  if (plan === 'jelly') Object.assign(g, { n: 8 + (r() * 4 | 0), lobes: 8, bellH: rr(.45, .6), len: rr(.8, 1), limb: pick(['frond', 'leaf', 'plume']), wid: rr(.18, .28) });
+  if (plan === 'radial') Object.assign(g, { n: 9 + (r() * 4 | 0), core: 'ring', core0: rr(.28, .34), open: rr(.5, .65), whorl: true, limb: pick(['leaf', 'frond', 'paddle']), len: rr(.8, 1), wid: rr(.2, .3) });
+  return g;
+}
+
 // a scale's set of species for one loop of one run
 export function speciesFor(run, ti, loop, n = 3) {
   const out = []; for (let k = 0; k < n; k++) out.push(makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan)));
@@ -142,16 +159,18 @@ function sats(g, t, small) {   // silica spicules on tipped orbits; the far ones
 }
 // the rare ones' extra crown of limbs: a whorl round the core, a crest along a swimmer's back,
 // a circlet on top of a jelly's bell
-function crown(g, t, small) {
+// lite (the apex): fewer limbs, so its crown stays cheap on the canvas-2D fallback
+function crown(g, t, small, lite = small) {
   const f = [0, 0, 0], d = [0, 0, 0], n = [0, 0, 0], L = .3, W = .07;
   const put = (ox, oy, oz, k) => limb(g, ox, oy, oz, 0, L, W, 0, u => .05 * Math.sin(t * 3 + k + u * 4) * u, t, k, small, f, d, n);
   if (g.plan === 'swimmer') {
     const sp = S.spine, N = sp.length - 1;
-    for (let i = 2; i < N - 2; i += small ? 3 : 2) { f[0] = -.35; f[1] = 0; f[2] = .94; d[0] = .94; d[1] = 0; d[2] = .35; n[0] = 0; n[1] = 1; n[2] = 0; put(sp[i][0], sp[i][1], sp[i][2] + S.wid(i / N) * .6, i); }
+    for (let i = 2; i < N - 2; i += lite ? 3 : 2) { f[0] = -.35; f[1] = 0; f[2] = .94; d[0] = .94; d[1] = 0; d[2] = .35; n[0] = 0; n[1] = 1; n[2] = 0; put(sp[i][0], sp[i][1], sp[i][2] + S.wid(i / N) * .6, i); }
   } else if (g.plan === 'jelly') {
-    for (let k = 0; k < 8; k++) { const th = k * TAU / 8 + t * .3, c = Math.cos(th), s = Math.sin(th); f[0] = .55; f[1] = .83 * c; f[2] = .83 * s; d[0] = 0; d[1] = -s; d[2] = c; n[0] = f[1] * d[2] - f[2] * d[1]; n[1] = f[2] * d[0] - f[0] * d[2]; n[2] = f[0] * d[1] - f[1] * d[0]; put(S.apex - .04, c * .08, s * .08, k); }
+    const nj = lite ? 5 : 8;
+    for (let k = 0; k < nj; k++) { const th = k * TAU / nj + t * .3, c = Math.cos(th), s = Math.sin(th); f[0] = .55; f[1] = .83 * c; f[2] = .83 * s; d[0] = 0; d[1] = -s; d[2] = c; n[0] = f[1] * d[2] - f[2] * d[1]; n[1] = f[2] * d[0] - f[0] * d[2]; n[2] = f[0] * d[1] - f[1] * d[0]; put(S.apex - .04, c * .08, s * .08, k); }
   } else {
-    const m = small ? 7 : 12, r0 = g.core0 * 1.05;
+    const m = lite ? 7 : 12, r0 = g.core0 * 1.05;
     for (let k = 0; k < m; k++) { const th = k * TAU / m - t * .4, c = Math.cos(th), s = Math.sin(th); f[0] = c * .9; f[1] = s * .9; f[2] = .44; d[0] = -s; d[1] = c; d[2] = 0; n[0] = -c * .44; n[1] = -s * .44; n[2] = .9; put(c * r0, s * r0, .04, k); }
   }
 }
@@ -254,6 +273,7 @@ const PLAN = {
 export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   if (a <= .01) return;
   const ctx = R.ctx, LW = R.LW, small = r / LW < 26, sd = seed * 1.7;
+  tk = Math.min(1, tk);   // (a boss winding up can ask for more than a full tint)
   const col = tint ? mix(g.col, tint, tk) : g.col, tipc = tint ? mix(g.tipc, tint, tk) : g.tipc, pale = mix(col, [255, 255, 255], .45);
   S.x = x; S.y = y; S.k = r; S.dots.length = 0;
   S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.D = newPath();
@@ -264,7 +284,7 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   }
   const beat = PLAN[g.plan](g, t, h, sd, small);
   if (g.sats) sats(g, t, small);
-  if (g.rare) crown(g, t, small);
+  if (g.rare || g.apex) crown(g, t, small, small || g.apex);
   // far half first, dimmer
   ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob);
   ctx.strokeStyle = rgba(col, .45 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(S.Ob); ctx.stroke(S.Lb);

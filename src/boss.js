@@ -18,9 +18,10 @@
 // Every boss keeps the shared weak-point list (pts) and the HUD health bar (sum of hp).
 // game.js hands in G: live getters for the state this module reads, plus hit/burst/ring/eR.
 import { TAU, PI, ARENA, R0, rnd, clamp, ease, angDiff, rgba, mix } from './util.js';
-import { COL, TIERS, enemyForm } from './data.js';
+import { COL, TIERS } from './data.js';
 import { MESH, mat } from './geom/meshes.js';
 import { R, drawForm, drawMesh } from './render/forms.js';
+import { apexBody } from './render/species.js';
 import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
@@ -76,6 +77,7 @@ export function makeBoss(G, land) {
   const pts = Array.from({ length: n }, (_, i) => ({ a: kind === 'chaser' ? (n > 1 ? (i / (n - 1) - .5) * 1.25 : 0) : i * TAU / n, hp, max: hp, hitT: 0 }));
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
+    body: [{ gen: apexBody(ti, kind) }],   // its own body, not the scale's hunter
     mass: mMax, mMax, a0: P.mass, extra: 0, fedM: 0, floor: P.mass * FLOOR_K, prey: false, snap: 0, shed: 0, hits: 0, regain: 0,
     pts, S, L, ph: 'intro', pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
   };
@@ -346,9 +348,9 @@ export function drawBoss(G, b) { drawBody(G, b); drawSize(G, b); }
 function drawSize(G, b) {
   const ctx = G.ctx, P = G.P, T = G.T, LW = R.LW, ba = G.A * ease(b.born), rr = P.r / 1.08, over = b.r - rr;
   if (over > 0) {
-    ctx.strokeStyle = rgba(COL.danger, .18 * ba); ctx.lineWidth = over; ctx.beginPath(); ctx.arc(b.x, b.y, (b.r + rr) / 2, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = rgba(COL.danger, .14 * ba); ctx.lineWidth = over; ctx.beginPath(); ctx.arc(b.x, b.y, (b.r + rr) / 2, 0, TAU); ctx.stroke();
     const n = Math.min(96, Math.round(TAU * b.r / (12 * LW))), sk = Math.min(.14, over / b.r * .6);
-    ctx.strokeStyle = rgba(COL.danger, .75 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath();
+    ctx.strokeStyle = rgba(COL.danger, .55 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath();
     for (let k = 0; k < n; k++) { const q = k * TAU / n + T * .04; ctx.moveTo(b.x + Math.cos(q) * rr, b.y + Math.sin(q) * rr); ctx.lineTo(b.x + Math.cos(q + sk) * b.r, b.y + Math.sin(q + sk) * b.r); }
     ctx.stroke();
   }
@@ -366,7 +368,7 @@ function drawSize(G, b) {
 }
 function drawBody(G, b) {
   const ctx = G.ctx, T = G.T, A = G.A, ti = G.tier, ba = A * ease(b.born), tcol = TIERS[ti].col, LW = R.LW;
-  const P = G.P, form = enemyForm(ti);
+  const P = G.P, form = b.body;
   // danger halo (in your colour once you can eat it)
   const hc = b.prey ? tcol : COL.danger, g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();

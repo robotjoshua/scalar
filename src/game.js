@@ -759,7 +759,7 @@ function eatApex() {
   const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
   Mus.boss(false); Mus.eat(); Mus.build(); buzz(.8, .8, 300);
   grow(b.mass * .3);
-  gulps.push({ form: null, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
+  gulps.push({ form: null, body: b.body, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
   for (let i = 0; i < 4; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .3), t: -.6 - i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, COL.wht, 20, 200, .4);
   score += 3000 * (tier + 1) * loop;
@@ -768,7 +768,7 @@ function eatApex() {
 // ---- chunks (direction A, "shed"): a broken weak point tears a chunk off the apex, and a hit tears one off you.
 // Big food: whoever eats it grows (m is mass for you, before GROW). The apex wins back its own as a notch.
 function addChunk({ x, y, a, sp, m, own }) {
-  chunks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, m, own, r: rOf(m) * .9, h: a, seed: rnd(0, 9), t: 0 });
+  chunks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, m, own, r: rOf(m) * .9, h: a, seed: rnd(0, 9), t: 0, form: own === 'you' ? FORMS[tier] : boss ? boss.body : enemyForm(tier) });
   burst(x, y, COL.wht, 10, sp * .5, .4);
 }
 function updateChunks(dt) {
@@ -781,7 +781,7 @@ function updateChunks(dt) {
     if (d < P.r * 2.2 && d > 1) { const s = 300 * dt / d; c.x -= (c.x - P.x) * s; c.y -= (c.y - P.y) * s; }   // a little pull when you're close
     if (d < P.r + c.r * .4) {
       c.dead = true; feed(c.m); Mus.eat(); shake = Math.max(shake, .35); buzz(.3, .4, 90);
-      gulps.push({ form: null, body: c.own === 'you' ? FORMS[tier] : null, ti: tier, dx: c.x - P.x, dy: c.y - P.y, r: c.r, h: c.h, seed: c.seed, t: 0, dur: .5 });
+      gulps.push({ form: null, body: c.form, ti: tier, dx: c.x - P.x, dy: c.y - P.y, r: c.r, h: c.h, seed: c.seed, t: 0, dur: .5 });
       rings.push({ x: P.x, y: P.y, r: P.r, t: -.4, dur: .8, col: COL.wht });
       score += Math.round(300 * (tier + 1) * loop);
       continue;
@@ -800,7 +800,7 @@ function drawChunks() {
     if (!onScreen(c.x, c.y) && Math.hypot(c.x - cam.x, c.y - cam.y) * VS > Math.max(W, H)) continue;
     const g = ctx.createRadialGradient(c.x, c.y, c.r * .3, c.x, c.y, c.r * 2); g.addColorStop(0, rgba(fc, .22 * a)); g.addColorStop(1, rgba(fc, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 2, 0, TAU); ctx.fill();
-    drawForm(c.own === 'you' ? FORMS[tier] : enemyForm(tier), c.x, c.y, c.r, T * .6, c.h, c.seed, a);
+    drawForm(c.form, c.x, c.y, c.r, T * .6, c.h, c.seed, a);
     ctx.setLineDash([5 * LW, 5 * LW]); ctx.lineDashOffset = -T * 30 * LW; ctx.strokeStyle = rgba(COL.wht, .85 * a); ctx.lineWidth = 2 * LW;
     ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
   }
