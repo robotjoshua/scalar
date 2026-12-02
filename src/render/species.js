@@ -5,7 +5,7 @@
 // so they turn in depth like the hand-made forms. Same seed, same creature.
 import { TAU, PI, clamp, rgba, mix } from '../util.js';
 import { COL, TIERS } from '../data.js';
-import { R, newPath, drawMesh, mul3 } from './forms.js';
+import { R, newPath, drawMesh, mul3, HOOK } from './forms.js';
 import { MESH, mat } from '../geom/meshes.js';
 
 const rng = s => () => { s = s + 0x6D2B79F5 | 0; let q = Math.imul(s ^ s >>> 15, 1 | s); q = q + Math.imul(q ^ q >>> 7, 61 | q) ^ q; return ((q ^ q >>> 14) >>> 0) / 4294967296; };
@@ -46,6 +46,8 @@ export function makeSpecies(seed, ti, avoid = []) {
   g.name = (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (r() < .5 ? EPL[g.limb] : g.sats ? 'silicea' : pick(EPI[plan]))).toUpperCase();
   g.rare = r() < RARE_CHANCE;   // a rare one: a golden halo, an extra crown of limbs, worth more
   if (g.rare) g.tipc = [255, 228, 150];
+  const T = TIERS[ti];
+  if (T && T.gen) { g.sn = T.name; g.sc = T.col; g.sl = T.scale; }   // a generated scale is gone next run: the book keeps its name
   return g;
 }
 
@@ -279,3 +281,4 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   const d = S.dots; ctx.fillStyle = rgba(tipc, (.65 + .35 * beat) * a);
   for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[i], d[i + 1], d[i + 2], 0, TAU); ctx.fill(); }
 }
+HOOK.species = drawSpecies;   // so drawForm can draw a generated 'you' (FORMS[i] = [{ gen: genome }])

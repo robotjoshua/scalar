@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR scales</title>
+<style>html,body{margin:0;background:#000;overflow:hidden} canvas{position:absolute;left:0;top:0}</style></head>
+<body><canvas id="g"></canvas><canvas id="u"></canvas>
+<script type="module">
+// The scale generator: the first scales past GALAXY for one run seed (?run=n, ?from=k skips ahead).
+// Each card: you (large), what hunts you there (the next scale's you), its food, its recipe pieces,
+// and its name, size, law, weapon and boss.
+import { TIERS, NT, WEAPONS, BOSS_NAMES, FORMS } from '../src/data.js';
+import { R, drawForm, drawFood, drawPiece } from '../src/render/forms.js';
+import '../src/render/species.js';
+import { resetGen, ensureScale, LAWS } from '../src/gen/scales.js';
+import { createGfx } from '../src/engine/gl.js';
+const q = new URLSearchParams(location.search), RUN = +(q.get('run') || 1), FROM = NT + (+(q.get('from') || 0)), N = 12;
+resetGen(RUN); ensureScale(FROM + N + 1);
+const W = 1600, H = 1000, D = 1, COLS = 4, CW = W / COLS, CH = H / Math.ceil(N / COLS);
+const g = document.getElementById('g'), u = document.getElementById('u');
+const gfx = createGfx(g, u); gfx.resize(W, H, D);
+for (const c of [g, u]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const U = u.getContext('2d'), PI = Math.PI;
+const hex = c => `rgb(${c.join(',')})`;
+window.__scales = Array.from({ length: N }, (_, n) => TIERS[FROM + n]);
+window.draw = T => {
+  gfx.begin(); const V = gfx.V; R.ctx = V; R.LW = 1;
+  V.setTransform(D, 0, 0, D, 0, 0); V.globalCompositeOperation = 'lighter'; V.lineCap = 'round';
+  U.setTransform(D, 0, 0, D, 0, 0); U.clearRect(0, 0, W, H); U.textBaseline = 'middle';
+  for (let n = 0; n < N; n++) {
+    const i = FROM + n, TI = TIERS[i], x0 = CW * (n % COLS), y0 = CH * Math.floor(n / COLS), cx = x0 + CW * .3, cy = y0 + CH * .5;
+    V.fillStyle = `rgba(${TI.col.join(',')},.05)`; V.fillRect(x0 + 6, y0 + 6, CW - 12, CH - 12);
+    R.ctx = V; drawForm(FORMS[i], cx, cy, CH * .2, T, -PI / 2 + Math.sin(T * .3 + n) * .5, 0);
+    drawForm(FORMS[i + 1], x0 + CW * .72, y0 + CH * .42, CH * .12, T, T * .4 + n, 3, 1, [255, 50, 50], .35);
+    for (let k = 0; k < 3; k++) drawFood(i, x0 + CW * (.6 + k * .1), y0 + CH * .7, 9, T, k + n, TI.food);
+    TI.pieces.forEach((p, k) => drawPiece(p, x0 + CW * (.6 + k * .12), y0 + CH * .84, 15, T, k));
+    U.textAlign = 'left';
+    U.fillStyle = '#fff'; U.font = '500 15px "IBM Plex Sans", Arial'; U.letterSpacing = '3px'; U.fillText(TI.name, x0 + 18, y0 + 24);
+    U.fillStyle = 'rgba(255,255,255,.5)'; U.font = '11px "IBM Plex Sans", Arial'; U.letterSpacing = '1px';
+    U.fillText(`${TI.scale}${TI.law ? '  ·  LAW ' + LAWS[TI.law].name : ''}`, x0 + 18, y0 + 44);
+    U.fillText(`${WEAPONS[i].name}  ·  ${BOSS_NAMES[i]} (${TI.boss})`, x0 + 18, y0 + CH - 20);
+    U.fillStyle = 'rgba(255,255,255,.35)'; U.font = '9px "IBM Plex Sans", Arial'; U.letterSpacing = '2px';
+    U.fillText('HUNTER', x0 + CW * .66, y0 + CH * .2); U.fillText('FOOD · PIECES', x0 + CW * .57, y0 + CH * .61);
+    U.fillStyle = hex(TI.col); U.fillRect(x0 + 6, y0 + 6, 3, 28);
+  }
+  gfx.end({ glow: true });
+  return true;
+};
+let t0 = performance.now();
+const loop = () => { if (!window.__frozen) draw((performance.now() - t0) / 1000); requestAnimationFrame(loop); };
+requestAnimationFrame(loop);
+window.ready = true;
+</script></body></html>
