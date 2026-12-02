@@ -23,8 +23,10 @@ export const HINT = {
   devourer: 'RACE IT FOR FOOD  ·  SHOOT IT  ·  OUTGROW IT',
 };
 const MASSK = { spawner: 2.6, chaser: 2.1, turret: 2.3, devourer: 2.6 };   // its mass when it arrives, × yours
-export const MIN_K = .8, FLOOR_K = .6;   // fully broken it weighs MIN_K × your arrival mass; hits can't shrink you below FLOOR_K × it
-const HPK = { spawner: 1.6, chaser: 2.2, turret: 2.3, devourer: 1.8 };     // × the old per-point hp
+export const MIN_K = .55, FLOOR_K = .6;   // fully broken it weighs MIN_K × your arrival mass; hits can't shrink you below FLOOR_K × it
+const HPK = { spawner: 1.4, chaser: 2.2, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
+// spawner: seconds gestating (vents shut) and open after each birth; turret: seconds its beams fire
+const GEST = b => Math.max(2.2, 2.8 - .3 * b.L), OPEN_T = 6, FIRE_T = 3.4;
 const hyp = Math.hypot;
 const LUNGE_T = .5;
 
@@ -69,10 +71,12 @@ export function wpPos(b, p) {
 export const wpR = b => b.kind === 'turret' ? b.r * .2 : b.r * .17;
 // can a hit coming from (sx, sy) land on this weak point?
 export function wpOpen(b, p, sx, sy) {
+  if (p.hp > 0 && b.pts.every(q => q === p || q.hp <= 0)) return true;   // the last one left is exposed from every side
   if (b.kind === 'spawner') return b.ph === 'open';
   if (b.kind === 'chaser' || b.kind === 'turret') {   // on the shell, facing out: hittable from their own half of the arena
     const [px, py] = wpPos(b, p);
-    return (sx - b.x) * (px - b.x) + (sy - b.y) * (py - b.y) > 0;
+    const ax = sx - b.x, ay = sy - b.y, qx = px - b.x, qy = py - b.y;
+    return ax * qx + ay * qy > (b.kind === 'turret' ? -.35 : 0) * hyp(ax, ay) * hyp(qx, qy);   // a turret's emitters: from a wider angle
   }
   return true;
 }
@@ -144,13 +148,13 @@ const UPDATE = {
         e.h = Math.atan2(b.y - e.y, b.x - e.x);
         if (hyp(e.x - b.x, e.y - b.y) < b.r * .9) {
           e.dead = true; e.eatenByPlayer = true;   // (no respawn during a boss either way)
-          const lp = live(b); for (const p of lp) p.hp = Math.min(p.max, p.hp + p.max * .06);
+          const lp = live(b); for (const p of lp) p.hp = Math.min(p.max, p.hp + p.max * .025);
           G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .7, col: COL.danger }); Mus.eat();
         }
       }
     }
     if (b.born < 1) return;
-    const gest = Math.max(2.4, 3.4 - .35 * b.L), open = 5;
+    const gest = GEST(b), open = OPEN_T;
     if (b.ph === 'intro') { b.ph = 'gest'; b.pt = 0; b.fired = 0; }
     if (b.ph === 'gest') {
       if (!b.fired && b.pt > gest * .55) {
@@ -212,7 +216,7 @@ const UPDATE = {
     if (b.born < 1) return;
     if (b.ph === 'rest' && b.pt >= 1.8) { b.ph = 'charge'; b.pt = 0; b.spin = -b.spin; Mus.rise(); }
     else if (b.ph === 'charge' && b.pt >= Math.max(.9, 1.3 - .1 * b.L)) { b.ph = 'fire'; b.pt = 0; Mus.hit(); G.shake = Math.max(G.shake, .3); }
-    else if (b.ph === 'fire' && b.pt >= 4.6) {
+    else if (b.ph === 'fire' && b.pt >= FIRE_T) {
       b.ph = 'rest'; b.pt = 0;
       for (const p of live(b)) { const [px, py] = wpPos(b, p); shoot(G, b, px, py, Math.atan2(P.y - py, P.x - px), 1.25, 4.5); }
     }
@@ -263,7 +267,7 @@ function birth(G, b) {
   for (let i = 0; i < nb && vents.length; i++) {
     const p = vents[i % vents.length], [px, py] = wpPos(b, p), a = Math.atan2(py - b.y, px - b.x) + rnd(-.25, .25), m = P.mass * rnd(.1, .15);
     G.enemies.push({ x: px, y: py, vx: Math.cos(a) * 380, vy: Math.sin(a) * 380, mass: m, mass0: m, r: G.eR(ti, m), h: a, wander: a, seed: rnd(0, 9), lunge: 0, cd: rnd(2, 4),
-      chase: false, flee: false, born: .3, hitT: 0, orbit: 0, brood: true, grow: P.mass * .13 * (1 + .15 * b.L), cap: P.mass * 1.25 });
+      chase: false, flee: false, born: .3, hitT: 0, orbit: 0, brood: true, grow: P.mass * .06 * (1 + .15 * b.L), cap: P.mass * .82 });   // it stays small enough to eat: brood is food you race it for
   }
   b.gulp = .35;
   G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .9, col: TIERS[ti].col, blast: b.r * .7 });
@@ -318,7 +322,7 @@ export function drawBoss(G, b) {
   let bx = b.x, by = b.y, scale = 1 + b.gulp * .35 - b.flinch * .25;
 
   if (b.kind === 'spawner') {
-    const gest = b.ph === 'gest' ? clamp(b.pt / Math.max(2.4, 3.4 - .35 * b.L), 0, 1) : 0;
+    const gest = b.ph === 'gest' ? clamp(b.pt / GEST(b), 0, 1) : 0;
     scale *= 1 + .12 * ease(gest);
     // tethers to the brood that's still small enough to eat
     ctx.setLineDash([5 * LW, 9 * LW]); ctx.lineDashOffset = -T * 40 * LW; ctx.lineWidth = 1.1 * LW;
@@ -332,7 +336,7 @@ export function drawBoss(G, b) {
     }
     drawForm(form, bx, by, b.r * scale, T * .7, b.h, b.seed, ba, COL.danger, tk);
     // vents: lips that part when they open
-    const open = b.ph === 'open', ow = open ? Math.min(1, b.pt * 4) * Math.min(1, (5 - b.pt) * 3) : 0;
+    const open = b.ph === 'open', ow = open ? Math.min(1, b.pt * 4) * Math.min(1, (OPEN_T - b.pt) * 3) : 0;
     for (const p of b.pts) {
       if (p.hp <= 0) continue;
       const [px, py] = wpPos(b, p), a = Math.atan2(py - b.y, px - b.x), wr = wpR(b);
@@ -388,7 +392,7 @@ export function drawBoss(G, b) {
     drawForm(form, bx, by, b.r * .92 * scale, T * .4, b.h, b.seed, ba, COL.danger, tk);
     // beams
     const charge = b.ph === 'charge' ? clamp(b.pt / Math.max(.9, 1.3 - .1 * b.L), 0, 1) : 0, fire = b.ph === 'fire';
-    const fadeOut = fire ? Math.min(1, (4.6 - b.pt) * 4, b.pt * 8) : 0, bc = mix(COL.danger, tcol, .25);
+    const fadeOut = fire ? Math.min(1, (FIRE_T - b.pt) * 4, b.pt * 8) : 0, bc = mix(COL.danger, tcol, .25);
     for (const p of b.pts) {
       if (p.hp <= 0) continue;
       const q = beamGeo(b, p), segs = [[0, q.g0], [q.g1, q.len]], nx = -q.uy, ny = q.ux;

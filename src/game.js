@@ -356,7 +356,7 @@ function update(rdt) {
           b.hit.add(p); hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0;   // a piercing shot hits each weak point once
         }
       }
-      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }
+      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten
     }
     for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
     hazards = hazards.filter(h => !h.dead);
@@ -826,8 +826,8 @@ function updateBoss(dt) {
   if (b.prey) { if (d < P.r * .9 + b.r * .3) eatApex(); return; }
   if (d < b.r * (b.kind === 'chaser' && b.ph === 'lunge' ? .7 : .8) + P.r * .5 && P.inv <= 0) { hit(b); return; }
   // it hunts too: smaller things it touches are eaten (and it grows a little)
-  for (const e of enemies) if (!e.dead && e.r < b.r * .8 && Math.hypot(e.x - b.x, e.y - b.y) < b.r * .8) {
-    e.dead = true; b.extra = Math.min(b.extra + e.mass * .35, b.mMax * .25); b.gulp = .25;
+  for (const e of enemies) if (!e.dead && !e.brood && e.r < b.r * .8 && Math.hypot(e.x - b.x, e.y - b.y) < b.r * .8) {
+    e.dead = true; b.extra = Math.min(b.extra + e.mass * .35, b.mMax * .15); b.gulp = .25;
     burst(e.x, e.y, COL.danger, 14, 200, .5); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .7, col: COL.danger });
   }
 }
