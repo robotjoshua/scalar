@@ -1,7 +1,10 @@
 // Bosses are apex predators: the biggest thing at each scale. One arrives partway through the level
 // (the stage keeps going around it) and you finish the scale by outgrowing it and eating it.
-// Its size follows its health: every hit on a weak point shrinks it (broken points spill food), and it
-// grows back when it feeds. Once you are bigger it stops attacking and flees (ph 'flee').
+// SHED (2026-12-02, Bob picked direction A): it arrives ARRIVE_K × your size with three weak points. Breaking one
+// tears a chunk off its body: it drops a notch (CHUNK_K × your arrival mass) and the chunk flies out as big food
+// (G.chunk). Whoever eats the chunk grows; it can win its chunks back. A ring on it shows your size and a red
+// band how much bigger it still is (drawSize). Once it fits inside the ring it is prey: it stops attacking and
+// flees (ph 'flee').
 // Four archetypes, one per scale (TIERS[i].boss), rotated across the 14 scales.
 //   SPAWNER  births brood you must eat before it outgrows you; its vents open after each birth.
 //   CHASER   winds up, lunges along a lane you can see; its weak points are on its back.
@@ -17,14 +20,17 @@ import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
 export const HINT = {
-  spawner: 'EAT ITS BROOD  ·  SHOOT THE VENTS  ·  OUTGROW IT',
-  chaser: 'DODGE THE LUNGE  ·  SHOOT ITS BACK  ·  OUTGROW IT',
-  turret: 'SLIP THE BEAMS  ·  BREAK THE EMITTERS  ·  OUTGROW IT',
-  devourer: 'RACE IT FOR FOOD  ·  SHOOT IT  ·  OUTGROW IT',
+  spawner: 'SHOOT THE VENTS  ·  EAT THE CHUNKS  ·  FIT IT IN YOUR RING',
+  chaser: 'DODGE THE LUNGE  ·  BREAK ITS BACK  ·  EAT THE CHUNKS',
+  turret: 'SLIP THE BEAMS  ·  BREAK THE EMITTERS  ·  EAT THE CHUNKS',
+  devourer: 'BREAK IT  ·  BEAT IT TO THE CHUNKS  ·  OUTGROW IT',
 };
-const MASSK = { spawner: 2.6, chaser: 2.1, turret: 2.3, devourer: 2.6 };   // its mass when it arrives, × yours
-export const MIN_K = .55, FLOOR_K = .6;   // fully broken it weighs MIN_K × your arrival mass; hits can't shrink you below FLOOR_K × it
-const HPK = { spawner: 1.4, chaser: 2.2, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
+// sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
+// a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
+export const ARRIVE_K = 2, CHUNK_K = .5, CHUNK_FOOD = .3, FLOOR_K = .6, NPTS = 3;   // fully broken: .5, edible even from your floor
+export const FED_K = .15;   // what it can put back on by eating hunters
+const HPK = { spawner: 1.4, chaser: 1.7, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
+const HP_K = .5;   // shed (2026-12-02): a break every ~6-10 s, so the three notches are the fight's beats
 // spawner: seconds gestating (vents shut) and open after each birth; turret: seconds its beams fire
 const GEST = b => Math.max(2.2, 2.8 - .3 * b.L), OPEN_T = 6, FIRE_T = 3.4;
 const hyp = Math.hypot;
@@ -35,7 +41,7 @@ export const bossKind = ti => TIERS[ti].boss || 'chaser';
 // ------------------------------------------------------------------ spawn
 export function makeBoss(G, land) {
   const P = G.P, ti = G.tier, kind = bossKind(ti), L = TIERS[ti].gen ? 0 : Math.min(3, G.loop - 1), S = P.r / R0;   // generated scales fight like loop 1: fun, not a slog
-  const mMax = P.mass * MASSK[kind], r = R0 * Math.sqrt(mMax);
+  const mMax = P.mass * ARRIVE_K, r = R0 * Math.sqrt(mMax);
   // it comes in from just off screen along the screen's long axis (beside you in landscape), towards the arena centre
   const d = r + P.r * (kind === 'turret' ? 5 : 6.5), lim = ARENA - r * (kind === 'turret' ? 1.25 : .7);
   let best = null;
@@ -47,16 +53,13 @@ export function makeBoss(G, land) {
     if (!best || gap > best.gap) best = { x, y, gap };
     if (gap > r + P.r * 1.8) break;
   }
-  const n = kind === 'chaser' ? 3 + Math.min(2, L)
-    : kind === 'turret' ? clamp(3 + Math.floor(ti / 5) + Math.min(2, L), 3, 6)
-    : kind === 'spawner' ? 3 + Math.floor(ti / 6) + Math.min(1, L)
-    : 4 + Math.min(2, L);
+  const n = NPTS;   // three weak points, three chunks: the ring shows a notch for each
   // generated scales (past GALAXY) keep their bosses short: GALAXY-level health at most, scaled by bossK
-  const hp = 10 * (1 + .3 * L) * (1 + Math.min(ti, 13) * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1) * (TIERS[ti].bossK || 1);
+  const hp = 10 * (1 + .3 * L) * (1 + Math.min(ti, 13) * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1) * (TIERS[ti].bossK || 1) * HP_K;
   const pts = Array.from({ length: n }, (_, i) => ({ a: kind === 'chaser' ? (n > 1 ? (i / (n - 1) - .5) * 1.25 : 0) : i * TAU / n, hp, max: hp, hitT: 0 }));
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
-    mass: mMax, mMax, mMin: P.mass * MIN_K, extra: 0, floor: P.mass * FLOOR_K, prey: false,
+    mass: mMax, mMax, a0: P.mass, extra: 0, fedM: 0, floor: P.mass * FLOOR_K, prey: false, snap: 0, shed: 0, hits: 0, regain: 0,
     pts, S, L, ph: 'intro', pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
   };
 }
@@ -94,20 +97,30 @@ function shoot(G, b, x, y, a, k = 1, life = 5) {
   G.bBullets.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, life });
 }
 const live = b => b.pts.filter(p => p.hp > 0);
+export const broken = b => b.pts.reduce((n, p) => n + (p.hp <= 0), 0);
+// a weak point broke: a chunk of its body tears off and flies out, away from it
+export function shed(G, b, p) {
+  const [px, py] = wpPos(b, p), a = Math.atan2(py - b.y, px - b.x) + rnd(-.35, .35);
+  b.snap = .35; b.shed++; b.flinch = .3;
+  G.chunk({ x: px, y: py, a, sp: 520 * b.S ** .35, m: b.a0 * CHUNK_FOOD, own: 'it' });
+  G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .7, col: COL.wht, blast: b.r * .5 });
+}
 
 export function updateBoss(G, b, dt) {
   const P = G.P;
   b.t += dt; b.pt += dt; b.born = Math.min(1, b.born + dt);
   b.gulp = Math.max(0, b.gulp - dt); b.flinch = Math.max(0, b.flinch - dt);
   for (const p of b.pts) p.hitT = Math.max(0, p.hitT - dt);
-  // size follows health (plus whatever it has eaten)
-  let tot = 0, mx = 0; for (const p of b.pts) { tot += Math.max(0, p.hp); mx += p.max; }
-  b.mass = b.mMin + (b.mMax - b.mMin) * tot / mx + b.extra;
-  b.r += (R0 * Math.sqrt(b.mass) - b.r) * (1 - Math.exp(-dt * 3));
+  // its size: a notch off for every broken weak point, plus whatever it has eaten back
+  b.snap = Math.max(0, b.snap - dt);
+  if (broken(b) === b.pts.length) b.extra = 0;   // all three gone: spent, it can't put anything back on
+  b.mass = Math.max(b.a0 * .5, b.mMax - b.a0 * CHUNK_K * broken(b) + b.extra);
+  b.r += (R0 * Math.sqrt(b.mass) - b.r) * (1 - Math.exp(-dt * (b.snap > 0 ? 14 : 3)));   // a break snaps it down
   const dx = P.x - b.x, dy = P.y - b.y, d = hyp(dx, dy) || 1;
   // outgrown: it stops attacking and runs; if it grows back past you, it starts over
   const prey = P.r > b.r * 1.08;
   if (prey !== b.prey) { b.prey = prey; b.ph = prey ? 'flee' : 'intro'; b.pt = 0; b.fired = 0; }
+  b.regain = Math.max(0, b.regain - dt);
   if (prey) flee(G, b, dt, dx, dy); else UPDATE[b.kind](G, b, dt, dx, dy, d);
   const lim = ARENA - b.r * (b.kind === 'turret' ? 1.1 : .5), rr = hyp(b.x, b.y);
   if (rr > lim) {
@@ -125,7 +138,7 @@ function flee(G, b, dt, dx, dy) {
   let a = Math.atan2(-dy, -dx) + .5 * Math.sin(b.t * .7 + b.seed);
   if (hyp(b.x, b.y) > ARENA * .7) { const out = Math.atan2(b.y, b.x); a = out + PI / 2 * (angDiff(a, out) > 0 ? 1 : -1) + PI * .15 * (angDiff(a, out) > 0 ? 1 : -1); }   // slides along the edge instead of pinning itself
   b.h += clamp(angDiff(a, b.h), -dt * 2.5, dt * 2.5);
-  const sp = 340 * (P.r / R0) ** .08 * .72;   // a little slower than you
+  const sp = 340 * (P.r / R0) ** .08 * .72 * clamp((b.pt - .6) * 1.5, .15, 1);   // a beat of shock, then a little slower than you
   b.vx += (Math.cos(b.h) * sp - b.vx) * k; b.vy += (Math.sin(b.h) * sp - b.vy) * k;
   b.x += b.vx * dt; b.y += b.vy * dt; b.rot += dt * .3;
   if (b.trail.length) b.trail.length -= 2;
@@ -236,6 +249,7 @@ const UPDATE = {
     if ((b.retarget -= dt) <= 0 || (b.tgt && b.tgt.dead)) {
       b.retarget = .5; b.tgt = null; let bd = 1e9;
       for (const f of foods) { const q = hyp(f.x - b.x, f.y - b.y) + .35 * hyp(f.x - P.x, f.y - P.y); if (q < bd) { bd = q; b.tgt = f; } }
+      for (const c of G.chunks) { const q = hyp(c.x - b.x, c.y - b.y) * .4; if (q < bd) { bd = q; b.tgt = c; } }   // its chunks first
     }
     const tx = b.tgt ? b.tgt.x : P.x, ty = b.tgt ? b.tgt.y : P.y, ta = Math.atan2(ty - b.y, tx - b.x);
     b.h += clamp(angDiff(ta, b.h), -dt * 2.2, dt * 2.2);
@@ -249,6 +263,7 @@ const UPDATE = {
       if (fd < b.r * .85) { f.dead = true; feed(G, b); continue; }
       if (inhale && fd < reach && fd > 1) { const s = 520 * (1 - fd / reach) ** .5 * dt / fd; f.x -= fx * s; f.y -= fy * s; }
     }
+    if (inhale) for (const c of G.chunks) { const cx = c.x - b.x, cy = c.y - b.y, cd = hyp(cx, cy); if (cd < reach && cd > 1) { const s = 380 * (1 - cd / reach) ** .5 * dt / cd; c.x -= cx * s; c.y -= cy * s; } }
     if (inhale && d < reach) { const g = 1500 * (1 - d / reach) ** 1.2; P.vx -= dx / d * g * dt; P.vy -= dy / d * g * dt; }
     if (b.born < 1) return;
     if (b.ph === 'roam' && b.pt >= Math.max(3.8, 5.6 - .6 * b.L)) { b.ph = 'inhale'; b.pt = 0; b.fed = 0; Mus.rise(); }
@@ -305,15 +320,38 @@ export function bossBox(b) {
 }
 
 // ------------------------------------------------------------------ draw
-export function drawBoss(G, b) {
+export function drawBoss(G, b) { drawBody(G, b); drawSize(G, b); }
+// the size race, drawn on it: a white ring at your size (whatever fits inside it you can swallow), a red hatched
+// band for how much bigger it still is, and a notch on the ring for each weak point (filled once broken).
+// Canvas-2D cost: two arcs and one path of short strokes.
+function drawSize(G, b) {
+  const ctx = G.ctx, P = G.P, T = G.T, LW = R.LW, ba = G.A * ease(b.born), rr = P.r / 1.08, over = b.r - rr;
+  if (over > 0) {
+    ctx.strokeStyle = rgba(COL.danger, .18 * ba); ctx.lineWidth = over; ctx.beginPath(); ctx.arc(b.x, b.y, (b.r + rr) / 2, 0, TAU); ctx.stroke();
+    const n = Math.min(96, Math.round(TAU * b.r / (12 * LW))), sk = Math.min(.14, over / b.r * .6);
+    ctx.strokeStyle = rgba(COL.danger, .75 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath();
+    for (let k = 0; k < n; k++) { const q = k * TAU / n + T * .04; ctx.moveTo(b.x + Math.cos(q) * rr, b.y + Math.sin(q) * rr); ctx.lineTo(b.x + Math.cos(q + sk) * b.r, b.y + Math.sin(q + sk) * b.r); }
+    ctx.stroke();
+  }
+  const prey = b.prey, pulse = prey ? .7 + .3 * Math.sin(T * 9) : 1;
+  ctx.setLineDash(prey ? [] : [11 * LW, 7 * LW]); ctx.lineDashOffset = -T * 18 * LW;
+  ctx.strokeStyle = rgba(COL.wht, (prey ? 1 : .85) * pulse * ba); ctx.lineWidth = (prey ? 4 : 2.6) * LW;
+  ctx.beginPath(); ctx.arc(b.x, b.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  const nb = broken(b), np = b.pts.length, step = Math.min(.4, 17 * LW / rr), s = 6 * LW;
+  ctx.lineWidth = 1.5 * LW; ctx.strokeStyle = rgba(COL.wht, .95 * ba); ctx.fillStyle = rgba(COL.wht, ba);
+  for (let i = 0; i < np; i++) {
+    const a = PI / 2 - (i - (np - 1) / 2) * step, x = b.x + Math.cos(a) * rr, y = b.y + Math.sin(a) * rr;
+    ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * .8, y); ctx.lineTo(x, y + s); ctx.lineTo(x - s * .8, y); ctx.closePath();
+    if (i < nb) ctx.fill(); ctx.stroke();
+  }
+}
+function drawBody(G, b) {
   const ctx = G.ctx, T = G.T, A = G.A, ti = G.tier, ba = A * ease(b.born), tcol = TIERS[ti].col, LW = R.LW;
   const P = G.P, form = enemyForm(ti);
   // danger halo (in your colour once you can eat it)
   const hc = b.prey ? tcol : COL.danger, g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();
-  if (b.prey) {   // outgrown: the edible ring, pulsing, and it shows its belly
-    ctx.setLineDash([6 * LW, 7 * LW]); ctx.lineDashOffset = T * 40 * LW; ctx.strokeStyle = rgba(tcol, (.55 + .35 * Math.sin(T * 7)) * ba); ctx.lineWidth = 2 * LW;
-    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.3, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  if (b.prey) {   // outgrown (your ring, drawn by drawSize, goes solid): it shows its belly
     drawForm(form, b.x, b.y, b.r, T * 1.4, b.h, b.seed, ba, null, 0);
     for (const p of b.pts) if (p.hp > 0) drawWeak(G, b, p, false, ba * .6);
     return;
