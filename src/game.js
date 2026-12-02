@@ -1193,6 +1193,7 @@ function drawWorld(ti, playerA = 1) {
 // The world (everything that glows) is drawn on the GPU surface V; text, HUD and controls
 // go on the 2D overlay U, which sits on top and is cleared every frame.
 function useCtx(c) { ctx = c; R.ctx = c; }
+try { for (const f of ['300 12px', 'italic 300 12px', '400 12px', '500 12px', '700 12px']) document.fonts.load(`${f} "IBM Plex Sans"`); document.fonts.load('400 12px "IBM Plex Mono"'); } catch (e) {}
 function render() {
   gfx.begin();
   useCtx(gfx.V);
@@ -1574,37 +1575,61 @@ function menuKey(k) {
   else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto' || state === 'book') go(menuFrom); else if (state === 'specimen') go('book'); else if (state === 'over') go('title'); }
 }
 function btn(label, cx, y, act, opts = {}) {
-  const i = ui.length, sel = focus === i, size = (opts.size || 18) * (opts.size ? 1 : UIS);
-  ctx.font = `800 ${size}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
-  const w = Math.max(opts.w || 0, ctx.measureText(label).width + 40), h = size + 26, x = cx - w / 2;
+  const i = ui.length, sel = focus === i, size = (opts.size || 15) * (opts.size ? 1 : UIS), sp = Math.round(size * .26);
+  ctx.font = `500 ${size}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
+  const tw = ctx.measureText(label).width, w = Math.max(opts.w || 0, tw + 40), h = size + 26, x = cx - w / 2;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (sel) { const c = opts.col || menuCol(); ctx.fillStyle = rgba(c, .08); ctx.fillRect(x, y, w, h); ctx.fillStyle = rgba(c, 1); ctx.fillRect(x, y + h - 2, w, 2); ctx.fillStyle = rgba(c, .25); ctx.fillRect(x, y + h - 5, w, 3); }
-  ctx.fillStyle = opts.dim ? 'rgba(255,255,255,.25)' : sel ? '#fff' : 'rgba(255,255,255,.72)';
-  ctx.fillText(label, cx + 2.5, y + h / 2 + 1);
+  ctx.fillStyle = opts.dim ? 'rgba(255,255,255,.2)' : sel ? '#fff' : 'rgba(255,255,255,.6)';
+  ctx.fillText(label, cx + sp / 2, y + h / 2 + 1);
+  if (sel && !opts.dim) {   // specimen style: an arrow points at the chosen item
+    const c = opts.col || menuCol(); ctx.letterSpacing !== undefined && (ctx.letterSpacing = '0px');
+    ctx.strokeStyle = rgba(mix(c, [255, 255, 255], .25), 1); ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+    const ax = cx - tw / 2 - 14, ay = y + h / 2 + .5; ctx.beginPath(); ctx.moveTo(ax - 13, ay); ctx.lineTo(ax, ay); ctx.moveTo(ax - 4, ay - 4); ctx.lineTo(ax, ay); ctx.lineTo(ax - 4, ay + 4); ctx.stroke();
+  }
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ui.push({ x, y, w, h, act: opts.dim ? () => {} : act });
   return y + h + (opts.gap ?? (LAND ? 2 : 6));
 }
-function title(text, y, size, col = menuCol()) {
+function title(text, y, size, col = menuCol(), opts = {}) {
   ctx.save();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `900 ${size}px ${SANS}`; ctx.lineJoin = 'round';
-  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${Math.round(size * .07)}px`;
-  const x = W / 2 + size * .035;
-  ctx.globalCompositeOperation = 'lighter';
-  for (const [w, a] of [[size * .16, .05], [size * .08, .1]]) { ctx.strokeStyle = rgba(col, a); ctx.lineWidth = w; ctx.strokeText(text, x, y); }
-  ctx.globalCompositeOperation = 'source-over';
+  const sp = Math.round(size * .3);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `300 ${size}px ${SANS}`;
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
+  const x = (opts.x ?? W / 2) + sp / 2;
+  ctx.shadowColor = rgba(col, .55); ctx.shadowBlur = size * .5;   // a soft glow in the scale's colour
   ctx.fillStyle = '#fff'; ctx.fillText(text, x, y);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.restore();
 }
 // the one-line pitch under the logo: caps, letter-spaced; splits in two when it doesn't fit
-function tagline(y) {
-  const parts = ['EAT · FIGHT · GROW · HUNT'];
-  ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = 'rgba(255,255,255,.78)';
-  ctx.font = `800 ${LAND ? 11 : 12}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = W < 420 ? '3px' : '5px';
-  const one = parts.join('  ·  '), lines = ctx.measureText(one).width < W - 40 ? [one] : parts;
-  ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 4; ctx.lineJoin = 'round';   // dark edge keeps it readable over the glowing form
-  lines.forEach((t, i) => { ctx.strokeText(t, W / 2 + 1.5, y + i * 18); ctx.fillText(t, W / 2 + 1.5, y + i * 18); });
+const VERBS = [['EAT', [255, 74, 58]], ['FIGHT', [255, 160, 64]], ['GROW', [77, 255, 122]], ['HUNT', [90, 140, 255]]];
+function tagline(y, cx = W / 2) {
+  ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.font = `500 10px ${SANS}`; const sp = 1.6; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
+  const gap = 15, dot = 13, ws = VERBS.map(([t]) => ctx.measureText(t).width), tot = ws.reduce((a, b) => a + b, 0) + VERBS.length * dot + gap * (VERBS.length - 1);
+  let x = cx - tot / 2;
+  VERBS.forEach(([t, c], i) => {
+    ctx.shadowColor = rgba(c, 1); ctx.shadowBlur = 8; ctx.fillStyle = rgba(c, 1); ctx.beginPath(); ctx.arc(x + 3, y, 3, 0, TAU); ctx.fill();
+    ctx.shadowBlur = 0; ctx.fillStyle = 'rgba(255,255,255,.88)'; ctx.fillText(t, x + dot, y + .5);
+    x += dot + ws[i] + gap;
+  });
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+  ctx.restore();
+}
+// the specimen plate on the title: where the hero sits, its labels, and where the text column goes
+const FIG = ['the strings', 'nucleus', 'atom', 'amoeba', 'cell', 'xenobot', 'swarm', 'polyp', 'basket star', 'feathered serpent', 'cyclone', 'planet', 'star', 'galaxy'];
+function titleLayout() {
+  if (LAND) { const s = Math.min(H * .33, W * .2); return { px: W * .3, py: H * .5, s, tx: W * .68 }; }
+  const s = Math.min(W * .32, H * .15); return { px: W / 2, py: H * .29, s, tx: W / 2 };
+}
+function plate(L) {
+  const { px, py, s } = L, ci = Math.floor(T / 5) % NT, TI = TIERS[ci], m = 15;
+  ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1; ctx.beginPath();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const x = px + sx * s, y = py + sy * s; ctx.moveTo(x - sx * m, y); ctx.lineTo(x, y); ctx.lineTo(x, y - sy * m); }
+  ctx.stroke();
+  ctx.font = `400 9px ${MONO}`; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.textBaseline = 'alphabetic'; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0.5px';
+  ctx.textAlign = 'left'; ctx.fillText(`PL. ${String(ci + 1).padStart(2, '0')}`, px - s + 1, py - s - 8); ctx.fillText(`fig. ${FIG[ci]}`, px - s + 1, py + s + 16);
+  ctx.textAlign = 'right'; ctx.fillText(TI.name, px + s - 1, py - s - 8); ctx.fillText(TI.scale, px + s - 1, py + s + 16);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.restore();
 }
@@ -1620,12 +1645,14 @@ function menuWorld() {
     ctx.fillStyle = rgba(mix(TI.col, [255, 255, 255], .35), .08 + z * .3); ctx.fillRect(x, y, 1 + z * 1.8, 1 + z * 1.8);
   }
   // the form for this scale, large and slow; at the end it swells and the next one grows in
-  const R2 = Math.min(W, H) * .27, cy = H * .36, k = u > .78 ? ease((u - .78) / .22) : 0;
-  const glow = ctx.createRadialGradient(W / 2, cy, 0, W / 2, cy, R2 * 2.2);
+  const TL = state === 'title' ? titleLayout() : null, fx = TL ? TL.px : W / 2;
+  const R2 = TL ? TL.s * .62 : Math.min(W, H) * .27, cy = TL ? TL.py : H * .36, k = u > .78 ? ease((u - .78) / .22) : 0;
+  const glow = ctx.createRadialGradient(fx, cy, 0, fx, cy, R2 * 2.2);
   glow.addColorStop(0, rgba(TI.col, .12)); glow.addColorStop(1, rgba(TI.col, 0));
-  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(W / 2, cy, R2 * 2.2, 0, TAU); ctx.fill();
-  drawForm(FORMS[ci], W / 2, cy, R2 * (1 + k * 1.6), T * .6, -PI / 2 + T * .25, ci, .55 * (1 - k));
-  if (k > 0) drawForm(FORMS[nx], W / 2, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, .55 * k);
+  ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(fx, cy, R2 * 2.2, 0, TAU); ctx.fill();
+  const fa = TL ? .55 : .2;   // behind a menu's list it stays faint, so the text reads
+  drawForm(FORMS[ci], fx, cy, R2 * (1 + k * (TL ? .5 : 1.6)), T * .6, -PI / 2 + T * .25, ci, fa * (1 - k));
+  if (k > 0) drawForm(FORMS[nx], fx, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, fa * k);
   ctx.restore();
 }
 // ---- run card (game over): the 14 forms with the reached ones lit, then score, time, best.
@@ -1700,7 +1727,7 @@ function renderRunCard() {
 // overlay part of the backdrop: dim the game behind a pause menu, or the small scale readout
 function menuBackdrop(overGame) {
   if (overGame) { ctx.fillStyle = 'rgba(0,0,0,.72)'; ctx.fillRect(0, 0, W, H); return; }
-  if (state === 'book' || state === 'specimen') return;
+  if (state === 'book' || state === 'specimen' || state === 'title') return;
   const TI = TIERS[Math.floor(T / 5) % NT];
   ctx.fillStyle = rgba(TI.col, .55); ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
@@ -1714,24 +1741,25 @@ function renderMenus(overGame = false) {
   const cx = W / 2, big = LAND ? Math.min(90, H * .2) : Math.min(110, W * .165);
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
-    const tY = LAND ? H * .24 : H * .36;
-    title('SCALAR', tY, big);
-    tagline(tY + big * (LAND ? .62 : .66));
-    let y = LAND ? tY + big * .85 + 14 : Math.max(tY + big * 1.35, H * .58);
-    const mo = { w: 170, size: 12, gap: 2 };
+    // specimen layout: the hero on a plate, a light wide wordmark, the verbs, then a quiet list
+    const TL = titleLayout(), tx = TL.tx;
+    plate(TL);
     const run = loadRun(), canCont = run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
-    if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, cx, y, continueRun, mo);
-    y = btn(canCont ? 'NEW GAME' : 'PLAY', cx, y, () => start(0), mo);
+    const nItems = canCont ? 6 : 5, ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
+    const mo = { w: LAND ? 280 : 220, size: LAND ? clamp(Math.round(H * .017), 12, 16) : 13, gap: 0 }, itemH = mo.size + 26;
+    let y = LAND ? H / 2 - (ws * 1.9 + 34 + nItems * itemH) / 2 + ws * .5 : TL.py + TL.s + 50;
+    title('SCALAR', y, ws, menuCol(), { x: tx });
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `italic 300 ${LAND ? 13 : 15}px ${SANS}`; ctx.fillStyle = 'rgba(255,255,255,.72)';
+    ctx.fillText('from quark to galaxy', tx, y + ws * .78); ctx.restore();
+    tagline(y + ws * .78 + 25, tx);
+    y += ws * .78 + (LAND ? 46 : 54);
+    if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
+    y = btn(canCont ? 'NEW GAME' : 'PLAY', tx, y, () => start(0), mo);
     const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
-    if (LAND) {   // two pairs side by side, so six buttons fit a phone held sideways
-      const dx = 92; btn('LEVELS', cx - dx, y, () => go('levels'), mo); y = btn(spLabel, cx + dx, y, openBook, mo);
-      btn('SETTINGS', cx - dx, y, () => go('settings'), mo); y = btn('HOW TO PLAY', cx + dx, y, () => go('howto'), mo);
-    } else {
-      y = btn('LEVELS', cx, y, () => go('levels'), mo);
-      y = btn(spLabel, cx, y, openBook, mo);
-      y = btn('SETTINGS', cx, y, () => go('settings'), mo);
-      y = btn('HOW TO PLAY', cx, y, () => go('howto'), mo);
-    }
+    y = btn('LEVELS', tx, y, () => go('levels'), mo);
+    y = btn(spLabel, tx, y, openBook, mo);
+    y = btn('SETTINGS', tx, y, () => go('settings'), mo);
+    y = btn('HOW TO PLAY', tx, y, () => go('howto'), mo);
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
   } else if (state === 'mutate') {
     const tY = LAND ? H * .13 : H * .2;

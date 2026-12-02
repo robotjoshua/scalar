@@ -1,7 +1,7 @@
 // Shared math, colour and layout constants.
 export const TAU = Math.PI * 2, PI = Math.PI;
-export const MONO = 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
-export const SANS = 'Inter,system-ui,-apple-system,Helvetica,sans-serif';
+export const MONO = '"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace';
+export const SANS = '"IBM Plex Sans",Inter,system-ui,-apple-system,Helvetica,sans-serif';
 export const ARENA = 1150, R0 = 22;
 export const rnd = (a, b) => a + Math.random() * (b - a);
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
