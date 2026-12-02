@@ -1,89 +1,187 @@
 // Generative score plus every sound effect.
-// Each scale has its own tempo, pad, arpeggio, bass and texture (SCALES below); changing scale
-// crossfades the pad. On top of that: a boss layer (kick + bass ostinato) while a boss is alive,
-// a 1-bar stinger when you outgrow a hunter, a short one when a boss dies, and the whole score
-// moves up a whole step (and a little faster) per loop.
+// Each scale has its own tempo, pad, arpeggio, bass, texture and a short THEME (SCALES below).
+// The score runs in 8-bar phrases and grows with you in four sections (intensity = how close you
+// are to the goal): SPARSE (pad, bass, a hint of the theme) → GROOVE (beat, arp, theme and answer)
+// → FULL (theme, sequence, answer, phrase fills) → CLIMAX (theme an octave up with a harmony).
+// Changing scale crossfades the pad over a riser and the new beat lands on the bar.
+// The apex predator layer builds over the fight (heartbeat → drive → a ratcheting ostinato) and
+// turns into a hunt with the theme on top once you outgrow it. Stingers for the flip and the kill,
+// and the whole score moves up a whole step (and a little faster) per loop.
+// Mixed for a phone speaker: bass and kick go through a saturator so their harmonics carry where the
+// speaker can't play the fundamental, pads sit an octave higher, and a limiter brings the level up.
 // ------------------------------------------------------------------ generative music
 export const Mus = (() => {
-  let ac = null, offline = false, master, send, musG, sfxG, cur, bossG, bossF, voice = null;
+  let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
-  let noiseBuf = null, windBuf = null, kickBuf = null, pat = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
+  let noiseBuf = null, windBuf = null, kickBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
+  let sec = 0, intro = 0, bossT0 = -1, prey = false;
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const MODE = {
     minPent: [0, 3, 5, 7, 10], majPent: [0, 2, 4, 7, 9], sus: [0, 2, 5, 7, 9], dorian: [0, 2, 3, 5, 7, 9, 10], aeol: [0, 2, 3, 5, 7, 8, 10],
     phryg: [0, 1, 3, 5, 7, 8, 10], harm: [0, 2, 3, 5, 7, 8, 11], lyd: [0, 2, 4, 6, 7, 9, 11], mixo: [0, 2, 4, 5, 7, 9, 10], whole: [0, 2, 4, 6, 8, 10],
   };
-  // One row per scale (TIERS order). bpm: tempo. mode: notes the arp and ostinato use. prog: bar roots (4 bars).
+  // One row per scale (TIERS order). bpm: tempo. mode: notes the arp, ostinato and theme use. prog: bar roots (4 bars, repeated).
   // pad: 3 oscillators (w types, iv intervals, det detune) into a lowpass (cut + open × intensity, q),
   //      g level, lfo [rate, depth] on the cutoff, wind [freq, Q, gain, rate, depth] adds a swelling noise band.
+  //      The pad is lifted by octaves until its lowest note is audible on a phone speaker.
   // arp: w type, oct register, dens/up (chance per step, base and with intensity), dur (in 16th steps), g level,
   //      style (how notes are picked), every (only every n steps), len (polymeter), slide (pitch ratio), att, cut.
-  // bass: shape (16 steps, semitones or _ for rest), dur in steps. tex: extra texture. hat: intensity hats.
-  // Oscillators per step stay around today's budget: every voice here is one oscillator per note.
+  // bass: shape (16 steps, semitones or _ for rest), dur in steps. tex: extra texture. hat: this scale has a beat.
+  // vol: level trim in dB so every scale sits at about the same loudness.
+  // theme: 2 bars of 16th steps, one token per step: a mode degree (0 = tonic, mode length = octave up,
+  //        negatives go below), '-' holds the note, '.' rests. lead: its voice (w, g, att, rel × length,
+  //        slide, cut, reg = the MIDI note the theme centres on). Generated scales past GALAXY copy a row and
+  //        get a mutated theme (inverted, reversed, shifted, re-timed) from their name.
+  // Oscillators per step stay around the old budget: every voice here is one oscillator per note,
+  // and the arp thins out while the theme plays.
   const SCALES = [
     { name: 'QUARK', root: 45, bpm: 140, mode: MODE.minPent, prog: [0, 0, 5, -2], tex: 'click', hat: true,      // fast, clicky triangles
       pad: { w: ['triangle', 'triangle', 'square'], iv: [0, 12, 19], det: [-6, 6, 0], cut: 700, open: 2600, q: 2, g: .55 },
       arp: { w: 'triangle', oct: 2, dens: .3, up: .45, dur: .9, g: .05, style: 'pp' },
-      bass: { w: 'triangle', shape: [0, _, _, _, _, _, 12, _, 0, _, _, _, 7, _, _, _], dur: 1.5, g: .13 } },
+      bass: { w: 'triangle', shape: [0, _, _, _, _, _, 12, _, 0, _, _, _, 7, _, _, _], dur: 1.5, g: .13 },
+      theme: '5 . . 4 . 3 . . 4 - - . 2 - - .   5 . . 4 . 3 . . 7 - - . 5 - - -',
+      lead: { w: 'square', g: .042, rel: .8, cut: 3200 } },
     { name: 'NUCLEUS', root: 47, bpm: 128, mode: MODE.aeol, prog: [0, -4, 3, -2], tex: _, hat: true,             // pulsing, bound
       pad: { w: ['square', 'square', 'sawtooth'], iv: [0, 7, 12], det: [-10, 10, 0], cut: 420, open: 1800, q: 6, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .4, dur: 1.2, g: .035, style: 'oct', every: 2, cut: 2600 },
-      bass: { w: 'sine', shape: [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 12, _], dur: 1.1, g: .13 } },
-    { name: 'ATOM', root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
+      bass: { w: 'sine', shape: [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 12, _], dur: 1.1, g: .13 },
+      theme: '0 . 0 . 2 . 0 . 4 - 3 - 2 - - .   0 . 0 . 2 . 0 . -1 - 0 - - - - .',
+      lead: { w: 'square', g: .04, rel: .9, cut: 2400 } },
+    { name: 'ATOM', vol: -1, root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 16], det: [0, 4, -4], cut: 1200, open: 2400, q: 1, g: .8 },
       arp: { w: 'sine', oct: 2, dens: .45, up: .4, dur: 3, g: .05, style: 'pp' },
-      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 7, _, _, _, _, _, _, _], dur: 6, g: .15 } },
-    { name: 'PROTEIN', root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
+      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 7, _, _, _, _, _, _, _], dur: 6, g: .15 },
+      theme: '4 - - - 3 - 4 - 6 - - - - - - .   7 - - - 6 - 4 - 3 - - - - - - .',
+      lead: { w: 'triangle', g: .07, att: .004, rel: 2.2, cut: 4000 } },
+    { name: 'PROTEIN', vol: 1, root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
       pad: { w: ['sawtooth', 'sawtooth', 'triangle'], iv: [0, 10, 15], det: [-8, 8, 0], cut: 500, open: 2000, q: 4, g: .55 },
       arp: { w: 'triangle', oct: 1, dens: .5, up: .4, dur: 1.5, g: .05, style: 'fold', len: 12 },
-      bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 7, _, _, 0, _, _, 10, _, _, _], dur: 1.6, g: .13 } },
-    { name: 'CELL', root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
+      bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 7, _, _, 0, _, _, 10, _, _, _], dur: 1.6, g: .13 },
+      theme: '0 . 2 3 . 4 3 . 2 0 . 2 - - . .   0 . 2 3 . 4 5 . 6 4 - - - - . .',
+      lead: { w: 'triangle', g: .065, rel: 1, cut: 2800 } },
+    { name: 'CELL', vol: -1.5, root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 14], det: [-5, 5, 12], cut: 600, open: 1600, q: 8, g: .75, lfo: [.35, 300] },
       arp: { w: 'sine', oct: 2, dens: .32, up: .35, dur: 2, g: .05, style: 'rand', slide: 1.5 },
-      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 0, _, _, 7, _, _, _, _], dur: 3, g: .16, slide: .8 } },
+      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 0, _, _, 7, _, _, _, _], dur: 3, g: .16, slide: .8 },
+      theme: '2 - . 3 . 4 - - . 3 . 2 - - - .   0 - . 2 . 3 - - . 4 . 6 - - - -',
+      lead: { w: 'sine', g: .075, att: .01, rel: 1.3, slide: 1.02, cut: 3000 } },
     { name: 'XENOBOT', root: 46, bpm: 108, mode: MODE.whole, prog: [0, 0, -2, 2], tex: 'click', hat: true,        // mechanical, 7-step motor
       pad: { w: ['square', 'sawtooth', 'square'], iv: [0, 6, 12], det: [-3, 3, 0], cut: 350, open: 1400, q: 10, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .35, dur: .8, g: .035, style: 'up', len: 7, cut: 2200 },
-      bass: { w: 'sawtooth', shape: [0, _, 0, _, _, _, _, 0, _, _, 0, _, 6, _, _, _], dur: .8, g: .08 } },
-    { name: 'SWARM', root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
+      bass: { w: 'sawtooth', shape: [0, _, 0, _, _, _, _, 0, _, _, 0, _, 6, _, _, _], dur: .8, g: .08 },
+      theme: '0 . 0 . 3 . . 0 . 0 . 4 . . 2 .   0 . 0 . 3 . . 5 . 4 . 3 . . 1 .',
+      lead: { w: 'square', g: .04, rel: .7, cut: 1800 } },
+    { name: 'SWARM', vol: 1, root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 0, 12], det: [-22, 22, 7], cut: 900, open: 2200, q: 3, g: .65, lfo: [6, 120] },
       arp: { w: 'sawtooth', oct: 2, dens: .38, up: .35, dur: .5, g: .032, style: 'rand', cut: 3500 },
-      bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 0, _, 0, _, _, 0, _, _, 7, _], dur: 1, g: .12 } },
-    { name: 'ORGANISM', root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
+      bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 0, _, 0, _, _, 0, _, _, 7, _], dur: 1, g: .12 },
+      theme: '0 1 2 3 4 - - . 3 - 2 - 0 - - .   . . 2 3 5 - - . 4 - 6 - 5 - - -',
+      lead: { w: 'sawtooth', g: .034, rel: .9, cut: 3000 } },
+    { name: 'ORGANISM', vol: -1, root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
       pad: { w: ['triangle', 'triangle', 'sine'], iv: [0, 7, 16], det: [-6, 6, 0], cut: 800, open: 1800, q: 2, g: .8 },
       arp: { w: 'triangle', oct: 1, dens: .4, up: .4, dur: 2, g: .05, style: 'walk' },
-      bass: { w: 'triangle', shape: [0, _, _, _, 4, _, _, _, 7, _, _, _, 9, _, 7, _], dur: 3, g: .15 } },
-    { name: 'LATTICE', root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
+      bass: { w: 'triangle', shape: [0, _, _, _, 4, _, _, _, 7, _, _, _, 9, _, 7, _], dur: 3, g: .15 },
+      theme: '2 - 3 - 4 - - . 3 . 2 . 0 - - .   2 - 3 - 4 - 6 - 5 - - - . . . .',
+      lead: { w: 'triangle', g: .07, rel: 1.2, cut: 3000 } },
+    { name: 'LATTICE', vol: 2, root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
       pad: { w: ['sine', 'sine', 'triangle'], iv: [12, 19, 26], det: [0, 3, -3], cut: 2400, open: 3000, q: 1, g: .5 },
       arp: { w: 'sine', oct: 3, dens: .6, up: .35, dur: 4, g: .035, style: 'up', every: 3 },
-      bass: { w: 'triangle', shape: [0, _, _, _, _, _, _, _, _, _, _, _, -5, _, _, _], dur: 6, g: .13 } },
-    { name: 'SERPENT', root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
+      bass: { w: 'triangle', shape: [0, _, _, _, _, _, _, _, _, _, _, _, -5, _, _, _], dur: 6, g: .13 },
+      theme: '7 . . 4 . . 6 . . 3 . . 4 - - .   7 . . 4 . . 8 . . 9 . . 7 - - .',
+      lead: { w: 'sine', g: .065, att: .003, rel: 3, cut: 5000, reg: 76 } },
+    { name: 'SERPENT', vol: 1, root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
       pad: { w: ['sawtooth', 'sawtooth', 'sine'], iv: [0, 3, 7], det: [-12, 12, 0], cut: 380, open: 1500, q: 7, g: .6, lfo: [.15, 200] },
       arp: { w: 'sawtooth', oct: 1, dens: .38, up: .35, dur: 3, g: .032, style: 'snake', slide: .94, cut: 1800 },
-      bass: { w: 'triangle', shape: [0, _, _, 1, _, _, 0, _, _, _, -2, _, _, _, _, _], dur: 3, g: .15, slide: .94 } },
-    { name: 'VORTEX', root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
+      bass: { w: 'triangle', shape: [0, _, _, 1, _, _, 0, _, _, _, -2, _, _, _, _, _], dur: 3, g: .15, slide: .94 },
+      theme: '0 - - 1 - - 0 - . . -2 - - . . .   0 - - 1 - - 3 - - 2 - 1 - 0 - .',
+      lead: { w: 'sawtooth', g: .04, att: .02, rel: 1, slide: .97, cut: 1500, reg: 68 } },
+    { name: 'VORTEX', vol: 1, root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 12], det: [0, 5, -5], cut: 500, open: 1400, q: 3, g: .55, wind: [900, 2.5, .5, .07, 700] },
       arp: { w: 'triangle', oct: 2, dens: .22, up: .35, dur: 2, g: .045, style: 'rand', every: 2, slide: 1.12 },
-      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 12, g: .17 } },
-    { name: 'PLANET', root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
+      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 12, g: .17 },
+      theme: '4 - - - - - 3 - 2 - - - - - . .   4 - - - - - 5 - 6 - - - 4 - - -',
+      lead: { w: 'triangle', g: .065, att: .08, rel: 1.3, cut: 2600 } },
+    { name: 'PLANET', vol: -1, root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
       pad: { w: ['sawtooth', 'triangle', 'triangle'], iv: [0, 7, 12], det: [-6, 0, 6], cut: 300, open: 1200, q: 4, g: .75 },
       arp: { w: 'sine', oct: 1, dens: .3, up: .4, dur: 3, g: .065, style: 'walk', every: 2 },
-      bass: { w: 'triangle', shape: [0, _, _, _, _, _, 0, _, _, _, _, _, -5, _, _, _], dur: 4, g: .18 } },
-    { name: 'STAR', root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
+      bass: { w: 'triangle', shape: [0, _, _, _, _, _, 0, _, _, _, _, _, -5, _, _, _], dur: 4, g: .18 },
+      theme: '0 - - - . . 0 - 2 - - - 1 - - .   0 - - - . . -1 - -3 - - - - - - .',
+      lead: { w: 'square', g: .04, att: .02, rel: 1, cut: 1300, reg: 64 } },
+    { name: 'STAR', vol: 1, root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 7, 12], det: [-20, 0, 20], cut: 600, open: 3000, q: 1.5, g: .85, glide: .8 },
       arp: { w: 'sawtooth', oct: 1, dens: .3, up: .35, dur: 6, g: .036, style: 'up', every: 2, att: .15, cut: 2400 },
-      bass: { w: 'sawtooth', shape: [0, _, _, _, _, _, _, _, 0, _, _, _, _, _, _, _], dur: 7, g: .07, att: .08 } },
+      bass: { w: 'sawtooth', shape: [0, _, _, _, _, _, _, _, 0, _, _, _, _, _, _, _], dur: 7, g: .07, att: .08 },
+      theme: '4 - - - - - - - 3 - - - 2 - 4 -   6 - - - - - - - 5 - - - 4 - - -',
+      lead: { w: 'sawtooth', g: .04, att: .12, rel: 1.1, cut: 2200 } },
     { name: 'GALAXY', root: 44, bpm: 62, mode: MODE.lyd, prog: [0, 4, -3, 2], tex: 'sparkle', hat: false,          // very slow, glassy
       pad: { w: ['sine', 'triangle', 'sine'], iv: [12, 19, 28], det: [0, 4, -4], cut: 2000, open: 1500, q: .7, g: .7, lfo: [.1, 600], glide: 1.5, fade: 1.5 },
       arp: { w: 'sine', oct: 3, dens: .25, up: .3, dur: 8, g: .035, style: 'rand', every: 2, att: .02 },
-      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 14, g: .15, att: .3 } },
+      bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 14, g: .15, att: .3 },
+      theme: '7 - - - - - - - 6 - - - 3 - - -   4 - - - - - - - - - - - - - - .',
+      lead: { w: 'sine', g: .065, att: .2, rel: 1.4, cut: 3000, reg: 76 } },
   ];
+  const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
+  const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
+  const DEF_THEME = '0 - . 2 . 4 - - 3 . 2 . 0 - - .   2 - . 4 . 5 - - 4 . 2 . 3 - - .';
   const S = () => SCALES[tier];
+  const trim = () => 10 ** ((S().vol || 0) / 20);   // per-scale level (dB), so scales sit at about the same loudness
   const shift = () => ((loopN - 1) * 2) % 12;                                    // one whole step up per loop
   const base = () => S().root + shift() + key;                                   // the tonic right now
   const spb = () => 60 / (S().bpm * (1 + .04 * Math.min(loopN - 1, 5))) / 4;     // one 16th; loops run a bit faster
-  function setPattern() { let s = tier * 7919 + 13; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280; pat = Array.from({ length: 16 }, () => r()); }
+  const lcg = s => () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  const hashStr = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
+  // the first half of each phrase uses patA, the second patB, so 8 bars don't repeat one bar's dice
+  function setPattern() { const r = lcg(tier * 7919 + 13), r2 = lcg(tier * 104729 + 71); patA = Array.from({ length: 16 }, r); patB = Array.from({ length: 16 }, r2); }
+  // ---------------------------------------------------------------- themes
+  // '0 . 2 -' → [{ s: step, d: degree, len }] on a 32-step grid
+  function parseTheme(str) {
+    const tk = String(str).trim().split(/\s+/), out = [];
+    tk.slice(0, 32).forEach((t, i) => {
+      const last = out[out.length - 1];
+      if (t === '-') { if (last && last.s + last.len === i) last.len++; }
+      else if (t !== '.' && !isNaN(+t)) out.push({ s: i, d: +t, len: 1 });
+    });
+    return out.length ? out : parseTheme(DEF_THEME);
+  }
+  // a generated scale's theme: its template's, put through one or two transformations picked from its name
+  function mutate(notes, seed) {
+    const r = lcg(seed % 233280), n = notes.map(x => ({ ...x }));
+    const ops = {
+      invert() { const d0 = n[0].d; n.forEach(x => { x.d = Math.max(-3, Math.min(10, 2 * d0 - x.d)); }); },
+      reverse() { const ds = n.map(x => x.d).reverse(); n.forEach((x, i) => { x.d = ds[i]; }); },
+      shift() { const k = [1, 2, -1, 3][r() * 4 | 0]; n.forEach(x => { x.d += k; }); },
+      retime() { for (let i = 1; i < n.length; i += 2) { const x = n[i], nx = n[i + 1]; if (x.len > 1 && (!nx || x.s + 1 < nx.s)) { x.s++; x.len--; } } },
+    };
+    const names = Object.keys(ops).sort(() => r() - .5), k = 1 + (r() < .6);
+    names.slice(0, k).forEach(o => ops[o]());
+    return n;
+  }
+  const themeCache = new WeakMap();
+  function themeOf(sp, i) {
+    let T = themeCache.get(sp);
+    if (!T) {
+      let notes = parseTheme(sp.theme || DEF_THEME);
+      if (i >= HAND) notes = mutate(notes, hashStr(sp.name + ':' + sp.root + ':' + sp.bpm));
+      const slots = Array(32).fill(null); notes.forEach(x => { slots[x.s] = x; });
+      T = { notes, slots, last: notes[notes.length - 1], heads: new Set(notes.slice(0, 3)) };
+      themeCache.set(sp, T);
+    }
+    return T;
+  }
+  const deg = (m, d) => { const n = m.length; return m[((d % n) + n) % n] + 12 * Math.floor(d / n); };
+  // which variant of the theme plays in phrase bar p (0..7) at section k; null = the theme rests
+  //   head: its first three notes; main; seq: one step up the mode; answer: ends on the tonic;
+  //   high: an octave up with a harmony under it (the climax); low: the apex's dark echo
+  function plan(k, p) {
+    if (bossLive) return prey ? ['high', 'seq', 'high', 'answer'][p >> 1] : (p === 0 || p === 1) ? 'low' : null;
+    switch (k) {
+      case 0: return p === 4 || p === 5 ? 'head' : null;
+      case 1: return p < 2 ? 'main' : p === 4 || p === 5 ? 'answer' : null;
+      case 2: return ['main', 'seq', 'main', 'answer'][p >> 1];
+      default: return ['high', 'seq', 'high', 'answer'][p >> 1];
+    }
+  }
   // iPhone audio rules:
   //  - an AudioContext starts 'suspended' unless resume() runs inside a real tap. iOS only
   //    counts pointerup / touchend / click as a tap, not pointerdown, which is where the game
@@ -124,30 +222,54 @@ export const Mus = (() => {
     } catch (e) { ac = null; }
   }
   function build() {
-    master = ac.createGain(); master.gain.value = .55;
-    musG = ac.createGain(); sfxG = ac.createGain(); musG.connect(master); sfxG.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
-    const comp = ac.createDynamicsCompressor(); master.connect(comp); comp.connect(ac.destination);
-    const dly = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
-    dly.delayTime.value = .43; fb.gain.value = .34; lp.type = 'lowpass'; lp.frequency.value = 2200;
-    send = ac.createGain(); send.gain.value = .35; send.connect(dly); dly.connect(lp); lp.connect(fb); fb.connect(dly); lp.connect(master);
-    // boss layer: kick + filtered saw ostinato, faded in and out as one
-    bossG = ac.createGain(); bossG.gain.value = 0; bossG.connect(musG);
-    bossF = ac.createBiquadFilter(); bossF.type = 'lowpass'; bossF.frequency.value = 600; bossF.Q.value = 6; bossF.connect(bossG);
     const sr = ac.sampleRate;
+    // master: buses → highpass (sub rumble a phone can't play only eats headroom) → limiter → out
+    master = ac.createGain(); master.gain.value = .9;
+    musG = ac.createGain(); sfxG = ac.createGain(); mix = ac.createGain(); mix.gain.value = trim(); musG.connect(mix); mix.connect(master); sfxG.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
+    const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .7;
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .004; comp.release.value = .22;
+    const out = ac.createGain(); out.gain.value = 1.12;
+    master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(ac.destination);
+    // echo + a short room. Both are nodes, not oscillators: no cost per note
+    const dly = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
+    dly.delayTime.value = .43; fb.gain.value = .32; lp.type = 'lowpass'; lp.frequency.value = 2200;
+    send = ac.createGain(); send.gain.value = .3; send.connect(dly); dly.connect(lp); lp.connect(fb); fb.connect(dly); lp.connect(master);
+    const rev = ac.createConvolver(), ir = ac.createBuffer(1, sr * 1.6 | 0, sr), rd = ir.getChannelData(0);
+    for (let i = 0; i < rd.length; i++) { const t = i / sr; rd[i] = (Math.random() * 2 - 1) * Math.exp(-t * 3.2) * (t < .01 ? t / .01 : 1); }
+    rev.normalize = true; rev.buffer = ir; const rg = ac.createGain(); rg.gain.value = .55; send.connect(rev); rev.connect(rg); rg.connect(master);
+    // bass bus: dry, plus a saturated copy band-passed to 250-1600 Hz so a phone speaker
+    // plays the bass's overtones and the ear fills in the fundamental
+    bassBus = ac.createGain(); const bd = ac.createGain(); bd.gain.value = .75; bassBus.connect(bd); bd.connect(musG);
+    const ws = ac.createWaveShaper(), curve = new Float32Array(1024);
+    for (let i = 0; i < curve.length; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 5) * .9; }
+    ws.curve = curve; const bh = ac.createBiquadFilter(), bl = ac.createBiquadFilter(), bg = ac.createGain();
+    bh.type = 'highpass'; bh.frequency.value = 240; bl.type = 'lowpass'; bl.frequency.value = 1600; bg.gain.value = .6;
+    bassBus.connect(ws); ws.connect(bh); bh.connect(bl); bl.connect(bg); bg.connect(musG);
+    // apex layer: kick + filtered saw ostinato, faded in and out as one, through the bass bus
+    bossG = ac.createGain(); bossG.gain.value = 0; bossG.connect(bassBus);
+    bossF = ac.createBiquadFilter(); bossF.type = 'lowpass'; bossF.frequency.value = 600; bossF.Q.value = 5; bossF.connect(bossG);
     noiseBuf = ac.createBuffer(1, sr * .5, sr); let d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     windBuf = ac.createBuffer(1, sr * 3, sr); d = windBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    // the kick is rendered once into a buffer: no oscillator per beat
+    // the kick is rendered once into a buffer: no oscillator per beat. A second partial and a click
+    // give it a knock a phone can play
     kickBuf = ac.createBuffer(1, sr * .4, sr); d = kickBuf.getChannelData(0);
-    for (let i = 0, ph = 0; i < d.length; i++) { const t = i / sr; ph += 2 * Math.PI * (44 + 120 * Math.exp(-t * 28)) / sr; d[i] = Math.sin(ph) * Math.exp(-t * 8) + (Math.random() * 2 - 1) * Math.exp(-t * 400) * .25; }
-    setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1;
+    for (let i = 0, ph = 0; i < d.length; i++) {
+      const t = i / sr; ph += 2 * Math.PI * (50 + 130 * Math.exp(-t * 30)) / sr;
+      d[i] = Math.sin(ph) * Math.exp(-t * 8) * .85 + Math.sin(ph * 2.02) * Math.exp(-t * 18) * .3 + (Math.random() * 2 - 1) * Math.exp(-t * 300) * .3;
+    }
+    setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; bossT0 = -1; prey = false;
   }
-  // a voice = one scale's pad (+ wind) and the filter its arpeggio plays through, behind one crossfade gain
+  // a voice = one scale's pad (+ wind), the filters its arpeggio and theme play through, behind one crossfade gain
+  function padOct(sp) { const lo = sp.root + shift() + Math.min(...sp.pad.iv); return Math.max(0, Math.ceil((53 - lo) / 12)) * 12; }
   function makeVoice(i) {
-    const sp = SCALES[i], P = sp.pad, root = sp.root + shift() + sp.prog[0];
+    const sp = SCALES[i], P = sp.pad, po = padOct(sp), root = sp.root + shift() + sp.prog[0] + po;
     const vg = ac.createGain(); vg.gain.value = 0; vg.connect(musG);
     const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = P.cut; f.Q.value = P.q;
-    const pg = ac.createGain(); pg.gain.value = P.g * .07; f.connect(pg); pg.connect(vg);
+    const pg = ac.createGain(); pg.gain.value = P.g * .06; f.connect(pg); pg.connect(vg);
+    const pw = ac.createGain(); pw.gain.value = .25; pg.connect(pw); pw.connect(send);   // a little of the pad into the room
     const arp = ac.createBiquadFilter(); arp.type = 'lowpass'; arp.frequency.value = sp.arp.cut || 8000; arp.Q.value = .7; arp.connect(vg);
+    const L = { ...DEF_LEAD, ...(sp.lead || {}) };
+    const lf = ac.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = L.cut; lf.Q.value = 1; lf.connect(vg);
     const oscs = P.w.map((w, k) => { const o = ac.createOscillator(); o.type = w; o.detune.value = P.det[k]; o.frequency.value = mtof(root + P.iv[k]); o.connect(f); o.start(); return o; });
     const srcs = oscs.slice();
     const lfo = (rate, depth, param) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = rate; g.gain.value = depth; o.connect(g); g.connect(param); o.start(); srcs.push(o); };
@@ -158,16 +280,23 @@ export const Mus = (() => {
       n.connect(nf); nf.connect(ng); ng.connect(vg); n.start(); srcs.push(n);
       lfo(rate, depth, nf.frequency); lfo(rate * .7, gn * .08, ng.gain);
     }
-    return { sp, vg, f, arp, oscs, srcs };
+    // the theme sits round MIDI 72 (L.reg), where a phone speaker is at its best
+    const T = themeOf(sp, i), avg = T.notes.reduce((a, x) => a + deg(sp.mode, x.d), 0) / T.notes.length;
+    const lo = Math.round(((L.reg || 72) - (sp.root + shift() + avg)) / 12) * 12;
+    return { sp, i, vg, f, arp, lf, L, T, lo, po, oscs, srcs };
   }
-  function swapVoice() {   // crossfade: the old pad fades out over ~1.5 s while the new one fades in (in sched)
+  function swapVoice() {   // crossfade: the old pad fades out over ~2 s under a riser; the new beat lands one bar later
     if (!ac) return;
-    const t = ac.currentTime;
+    const t = ac.currentTime, had = !!voice;
     if (voice) {
-      const v = voice; v.vg.gain.cancelScheduledValues(t); v.vg.gain.setValueAtTime(v.vg.gain.value, t); v.vg.gain.setTargetAtTime(0, t, .5);
-      v.srcs.forEach(o => { try { o.stop(t + 3); } catch (e) {} }); v.srcs[0].onended = () => v.vg.disconnect();
+      const v = voice; v.vg.gain.cancelScheduledValues(t); v.vg.gain.setValueAtTime(v.vg.gain.value, t); v.vg.gain.setTargetAtTime(0, t, .7);
+      v.srcs.forEach(o => { try { o.stop(t + 4); } catch (e) {} }); v.srcs[0].onended = () => v.vg.disconnect();
     }
-    setPattern(); voice = makeVoice(tier); step = 0;
+    setPattern(); voice = makeVoice(tier); step = 0; sec = 0; bossT0 = -1; prey = false;
+    if (had) {
+      intro = 16;   // pad only for a bar, then everything comes in on the downbeat
+      const c = cur; cur = musG; try { swell(t + .02, 16 * spb() + .1, .07, 400, 3600, .97); } finally { cur = c; }
+    }
   }
   function pluck(f, t, dur, g, type = 'triangle', wet = true, slide = 0, att = .006, out = cur) {
     const o = ac.createOscillator(), e = ac.createGain();
@@ -175,13 +304,13 @@ export const Mus = (() => {
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + att); e.gain.exponentialRampToValueAtTime(.0001, t + Math.max(dur, att + .03));
     o.connect(e); e.connect(out); if (wet && ((cur === musG && mOn) || (cur === sfxG && sOn))) e.connect(send); o.start(t); o.stop(t + Math.max(dur, att + .03) + .05);
   }
-  function noise(t, dur, g, freq = 7000, buf = noiseBuf) {
+  function noise(t, dur, g, freq = 7000, buf = noiseBuf, q = 1.2) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
-    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 1.2;
+    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
     e.gain.setValueAtTime(g, t); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
     s.connect(f); f.connect(e); e.connect(cur); s.start(t); s.stop(t + dur + .02);
   }
-  function kick(t, g = 1, out = bossG) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
+  function kick(t, g = 1, out = bossG, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = rate; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
   // a noise band that swells up and back down over dur, filter sweeping with it (wind, risers)
   function swell(t, dur, g, f0, f1, peak = .5) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -190,7 +319,7 @@ export const Mus = (() => {
     e.gain.setValueAtTime(.0001, t); e.gain.exponentialRampToValueAtTime(g, t + dur * peak); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
     s.connect(f); f.connect(e); e.connect(cur); s.start(t, Math.random() * 2); s.stop(t + dur + .05);
   }
-  function pick(style, k, n, s, bar) {
+  function pick(style, k, n, s, bar, pat) {
     switch (style) {
       case 'up': return k % (n + 1);                                                       // runs up to the octave
       case 'pp': { const i = k % (2 * n); return i <= n ? i : 2 * n - i; }                 // up and back down
@@ -204,16 +333,54 @@ export const Mus = (() => {
   function playStep(s, t) {
     cur = musG; try { playStep0(s, t); } finally { cur = sfxG; }
   }
+  // section from intensity, with a little hysteresis so a hit doesn't flicker the arrangement
+  function nextSection() {
+    const up = [.2, .48, .78], down = [.12, .4, .7];
+    let k = sec;
+    while (k < 3 && inten >= up[k]) k++;
+    while (k > 0 && inten < down[k - 1]) k--;
+    return k;
+  }
   function playStep0(s, t) {
-    const sp = S(), d = spb(), q = s % 16, bar = (s / 16 | 0) % 4, root = base() + sp.prog[bar], m = sp.mode, n = m.length;
-    if (q === 0) voice.oscs.forEach((o, k) => o.frequency.setTargetAtTime(mtof(root + sp.pad.iv[k]), t, sp.pad.glide || .4));
-    // bass (the boss ostinato takes its place)
+    const sp = S(), d = spb(), q = s % 16, p = (s / 16 | 0) % 8, root = base() + sp.prog[p % sp.prog.length], m = sp.mode, n = m.length;
+    const pat = p < 4 ? patA : patB, beat = !!sp.hat;
+    if (q === 0) {
+      sec = nextSection();
+      voice.oscs.forEach((o, k) => o.frequency.setTargetAtTime(mtof(root + voice.po + sp.pad.iv[k]), t, sp.pad.glide || .4));
+    }
+    if (intro > 0) {   // the bar after a scale change: pad and riser only
+      intro--;
+      if (intro === 0) { noise(t + d, 1.2, .05, 6000); kick(t + d, .5, bassBus); }
+      return;
+    }
+    // apex layer timing: how long it has been here
+    if (bossLive && bossT0 < 0) bossT0 = t;
+    if (!bossLive) bossT0 = -1;
+    const bt = bossT0 < 0 ? 0 : t - bossT0, stage = !bossLive ? -1 : prey ? 3 : bt < 6 ? 0 : bt < 20 ? 1 : 2;
+    // theme
+    const v = plan(sec, p), T = voice.T;
+    if (v && t >= stingUntil) {
+      const x = T.slots[(p % 2) * 16 + q];
+      if (x && (v !== 'head' || T.heads.has(x)) && (v !== 'low' || T.heads.has(x))) {
+        const L = voice.L; let dd = x.d, g = L.g, o = voice.lo;
+        if (v === 'seq') dd += n > 6 ? 2 : 1;
+        if (v === 'answer' && x === T.last) dd = n * Math.round(dd / n);
+        if (v === 'head') g *= .75;
+        if (v === 'low') { o -= 12; g *= .9; }
+        if (v === 'high') o += 12;
+        const f0 = mtof(base() + o + deg(m, dd)), len = Math.max(.09, x.len * d * L.rel);
+        pluck(f0, t, len, g, L.w, true, L.slide || 0, L.att, voice.lf);
+        if (v === 'high' && p >= 4) pluck(mtof(base() + o + deg(m, dd - (n > 6 ? 2 : 1))), t, len, g * .55, L.w, true, L.slide || 0, L.att, voice.lf);   // harmony
+      }
+    }
+    // bass (the apex ostinato takes its place once it has built up)
     const B = sp.bass, bn = B.shape[q];
-    if (!bossLive && bn !== null) pluck(mtof(root + 12 * (B.oct || 0) + bn), t, B.dur * d, B.g * (.6 + inten * .4), B.w, false, B.slide || 0, B.att, musG);
-    // arpeggio, quiet while a stinger plays
-    const A = sp.arp, ev = A.every || 1;
-    if (t >= stingUntil && s % ev === 0 && pat[q] < A.dens + inten * A.up * (bossLive ? .4 : 1)) {   // thinner under the boss layer
-      const idx = pick(A.style, A.len ? s % A.len : s / ev | 0, n, s, bar);
+    if (stage < 1 && bn !== null) pluck(mtof(root + 12 * (B.oct || 0) + bn), t, B.dur * d, B.g * (sec ? .6 + inten * .4 : .6), B.w, false, B.slide || 0, B.att, bassBus);
+    else if (stage < 1 && sec && p === 7 && q === 14) pluck(mtof(base() + sp.prog[0] - 1), t, 1.5 * d, B.g * .7, B.w, false, 0, B.att, bassBus);   // walk into the next phrase
+    // arpeggio, quiet while a stinger plays, thinner under the theme and the apex layer
+    const A = sp.arp, ev = A.every || 1, thin = (v ? Math.max(.25, .7 - 1.2 * T.notes.length / 32) : 1) * (sec === 0 ? .6 : 1) * (stage === 0 ? 0 : stage > 0 && stage < 3 ? .4 : 1);
+    if (t >= stingUntil && s % ev === 0 && pat[q] < (A.dens + inten * A.up) * thin) {
+      const idx = pick(A.style, A.len ? s % A.len : s / ev | 0, n, s, p, pat);
       pluck(mtof(root + 12 * A.oct + m[idx % n] + 12 * Math.floor(idx / n)), t, A.dur * d, A.g, A.w, true, A.slide || 0, A.att, voice.arp);
     }
     // texture
@@ -221,37 +388,66 @@ export const Mus = (() => {
       case 'click': if (pat[(q + 3) % 16] < .55) noise(t, .014, .03 + inten * .025, 7000 + pat[q] * 5000); break;
       case 'bubble': if (q % 2 && pat[(q + 9) % 16] < .16 + inten * .2) pluck(mtof(root + 24 + m[(s * 7) % n]), t, .14, .03, 'sine', true, 2.4, .004, voice.arp); break;
       case 'gust': if (s % 32 === 8) swell(t, 20 * d, .05 + inten * .05, 300, 1800 + inten * 2000, .45); break;
-      case 'sparkle': if (q % 4 === 3 && pat[(q + 5) % 16] < .2 + inten * .25) pluck(mtof(root + 48 + m[(s * 3) % n]), t, 1.4, .012, 'sine', true, 0, .004, voice.arp); break;
+      case 'sparkle': if (q % 4 === 3 && pat[(q + 5) % 16] < .2 + inten * .25 + (sec === 3) * .2) pluck(mtof(root + 48 + m[(s * 3) % n]), t, 1.4, .012, 'sine', true, 0, .004, voice.arp); break;
     }
-    if (sp.hat && inten > .3 && q % 4 === 2) noise(t, .05, .028 * inten);
-    if (sp.hat && inten > .65 && s % 2 === 1 && pat[(s + 5) % 16] < .5) noise(t, .03, .015, 9000);
-    if (danger > .12 && (s % 8 === 0 || s % 8 === 2)) pluck(55, t, .28, .22 * danger, 'sine', false, 0, .006, musG);
-    // boss: four-on-the-floor kick, offbeat hats and a saw ostinato (16ths on slow scales so it still drives)
-    if (bossLive) {
-      if (q % 4 === 0) kick(t, .65);
-      if (q % 4 === 2) noise(t, .04, .03, 8000);
-      const oe = sp.bpm < 95 ? 1 : 2;
-      if (s % oe === 0) {
-        const f5 = m.includes(7) ? 7 : m[3], o = [0, 0, 12, 0, f5, 0, m[n - 1], 12][(s / oe | 0) % 8];
-        pluck(mtof(root + o), t, oe * d * .9, .075, 'sawtooth', false, 0, .004, bossF);
-      }
+    if (bossLive) bossStep(s, t, q, p, root, bt, stage, m, n, d);
+    else if (beat) {
+      // the beat grows with the section: a kick a bar → two with a push → four on the floor
+      if (sec >= 1 && (q === 0 || (sec >= 2 && q === 8) || (sec >= 2 && q === 10 && p % 2) || (sec === 3 && q % 4 === 0))) kick(t, sec === 1 ? .35 : .45, bassBus);
+      if (sec >= 1 && q % 4 === 2) noise(t, .05, .02 + .018 * inten);
+      if (sec >= 2 && q % 2 === 1 && pat[(s + 5) % 16] < (sec === 3 ? .8 : .45)) noise(t, .03, .012, 9000);
+      if (sec >= 2 && (sp.bpm >= 100 ? q % 8 === 4 : q === 8)) noise(t, .13, .045, 1800, noiseBuf, .8);   // a snap on the backbeat
+      if (sec >= 1 && p === 7 && q >= 12) noise(t, .05, .015 + (q - 12) * .008, 3000 + (q - 12) * 1500);   // fill into the next phrase
+    } else if (sec >= 2) {
+      if (q % 8 === 6 && pat[(q + 2) % 16] < .7) noise(t, .04, .014, 1400, noiseBuf, 6);   // a soft wooden tick
+      if (p === 7 && q === 0) swell(t, 16 * d, .035, 500, 3000, .95);                       // breathe into the next phrase
     }
+    if (sec >= 2 && p === 0 && q === 0 && !bossLive) noise(t, 1.4, .03, 6500);   // a wash on the phrase's downbeat
+    // danger: a heartbeat through the bass bus, so it's felt on a phone too
+    if (danger > .12 && !bossLive && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), bassBus, .85);
+  }
+  // the apex predator: 0 heartbeat and a low drone, 1 the drive comes in, 2 the ostinato ratchets up a
+  // semitone every 4 bars, 3 (you outgrew it) a hunt: back to the tonic, everything open, the theme on top
+  function bossStep(s, t, q, p, root, bt, stage, m, n, d) {
+    if (stage === 0) {
+      if (q === 0 || q === 3 || q === 8 || q === 11) kick(t, q % 8 ? .45 : .7);
+      if (q === 0 && p % 2 === 0) pluck(mtof(root + 12), t, 32 * d, .07, 'sawtooth', false, 0, .4, bossF);
+      return;
+    }
+    const hard = stage >= 2;
+    if (q % 4 === 0) kick(t, hard ? .7 : .55);
+    if (q % 4 === 2) noise(t, .05, hard ? .07 : .045, 8000);
+    if (hard && q % 2 === 1 && patB[q] < .8) noise(t, .03, .04, 10000);
+    if (hard && q % 8 === 4) noise(t, .14, .11, 1800, noiseBuf, .8);                              // a snap on the backbeat
+    if (stage === 2 && q === 0 && p % 4 === 0) swell(t, 64 * d, .05, 400, 5000, .98);            // a riser into each ratchet
+    const rat = stage === 2 ? Math.min(3, 1 + ((bt - 20) / (64 * d) | 0)) : 0;   // a semitone up every 4 bars, up to +3
+    const oe = S().bpm < 95 ? 1 : 2;
+    if (s % oe === 0) {
+      const f5 = m.includes(7) ? 7 : m[3], o = [0, 0, 12, 0, f5, 0, m[n - 1], 12][(s / oe | 0) % 8];
+      pluck(mtof(root + 12 + rat + o), t, oe * d * .9, hard ? .085 : .06, 'sawtooth', false, 0, .004, bossF);
+    }
+    if (stage === 2 && q === 0 && p % 2 === 0) pluck(mtof(base() + 30 + rat), t, 32 * d, .03, 'triangle', true, 0, .6, musG);   // a thin high tension note (a tritone up)
   }
   function sched() {
     if (!ac || !voice) return;
     if (!offline && ac.state !== 'running') return;
     const t = ac.currentTime, d = spb(), P = voice.sp.pad;
-    // the boss layer plays only while the game keeps reporting in (Mus.set each frame), so pausing
+    // the apex layer plays only while the game keeps reporting in (Mus.set each frame), so pausing
     // or quitting to the title mid-fight lets it fade without any extra calls from the game
     bossLive = bossOn && t - lastSet < .6;
     // After a stall (background tab, suspended context, a slow frame) the clock has run ahead.
     // Catching up would fire every missed note at once as one loud burst: skip them instead.
     if (nextT < t) nextT = t + .05;
-    while (nextT < t + .12) { playStep(step, nextT + (step % 2 ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 64; }
+    while (nextT < t + .12) { playStep(step, nextT + (step % 2 ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 128; }
     voice.f.frequency.setTargetAtTime(P.cut + inten * P.open * (1 - danger * .6), t, .3);
-    voice.vg.gain.setTargetAtTime(1, t, P.fade || .6);
-    bossG.gain.setTargetAtTime(bossLive ? .7 : 0, t, bossLive ? .15 : .5);
-    bossF.frequency.setTargetAtTime(450 + inten * 1500, t, .2);
+    voice.lf.frequency.setTargetAtTime(voice.L.cut * (.7 + .15 * sec), t, .5);
+    // the level grows with the section too (the limiter would otherwise flatten the build), trimmed per scale
+    mix.gain.setTargetAtTime(trim() * (bossLive ? 1 : [.6, .75, .9, 1][sec]), t, 1.2);
+    const bt = bossT0 < 0 ? 0 : t - bossT0;
+    // the scale steps back while the apex is here: hushed on arrival, half under the drive, full again for the hunt
+    voice.vg.gain.setTargetAtTime(!bossLive || prey ? 1 : bt < 6 ? .35 : bt < 20 ? .6 : .5, t, bossLive ? .5 : (P.fade || .6));
+    bossG.gain.setTargetAtTime(bossLive ? .75 : 0, t, bossLive ? .4 : .5);
+    bossF.frequency.setTargetAtTime(!bossLive ? 400 : prey ? 3600 : bt < 6 ? 380 : Math.min(3200, 500 + (bt - 6) * 100 + inten * 400), t, .3);
   }
   // stingers play on the sfx bus (they are feedback, audible with music off) and quiet the arp meanwhile
   function flipSting() {
@@ -272,20 +468,22 @@ export const Mus = (() => {
   }
   return {
     init, unlock, get on() { return mOn; },
-    scales: SCALES, modes: MODE,   // the scale generator (src/gen/scales.js) appends a score per generated scale
+    // the scale generator (src/gen/scales.js) appends a retuned copy of a row per generated scale
+    scales: SCALES, modes: MODE,
     toggle() { this.setMusic(!mOn); },
     setMusic(v) { mOn = v; if (musG) musG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     // new scale (and loop): crossfade to its voice. Same scale again (a reset after dying) keeps playing.
-    setTier(i, lp = loopN) { const nt = i % SCALES.length, change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; if (change) swapVoice(); },
+    setTier(i, lp = loopN) { const nt = i < SCALES.length ? i : i % HAND, change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; prey = false; if (change) swapVoice(); },
     setLoop(n) { if (n !== loopN) { loopN = Math.max(1, n); swapVoice(); } },
     set(i, d) { inten = i; danger = d; if (ac) lastSet = ac.currentTime; },
-    flip() { key = 2; if (gate('flip', 1)) flipSting(); },
-    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the boss left without dying (you lost a life)
+    // a flip while the apex is here means you outgrew it (game.js calls flip for its EAT IT banner): the hunt begins
+    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) flipSting(); },
+    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
-    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t % SCALES.length; loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
+    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(),
-    scales: SCALES.map(s => s.name),
+    _state: () => ({ tier, sec, step, intro, bossLive, prey, theme: voice && voice.T.notes.map(x => x.d).join(' ') }),
     pickup(n) { if (!gate('pickup', 0.04)) return; pluck(mtof(base() + 24 + SCALE[n % SCALE.length]), now(), .3, .07); },
     eat() { if (!gate('eat', 0.06)) return; const t = now(); pluck(mtof(base() + 12), t, .5, .12, 'square'); pluck(mtof(base() + 19), t + .06, .5, .08); noise(t, .2, .05, 1200); },
     build() { if (!gate('build', 0.15)) return; const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); },
@@ -317,7 +515,8 @@ export const Mus = (() => {
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
     catch(rare) { if (!gate('catch', 0.3)) return; const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); },
     bump() { if (!gate('bump', 0.08)) return; noise(now(), .04, .02, 2500); },
-    rise() { if (!gate('rise', 0.5)) return; const t = now(); for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + i * 2), t + i * .11, .5, .05); },
+    // a rising run up this scale's own mode (apex arrival, its charge, level events)
+    rise() { if (!gate('rise', 0.5)) return; const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); },
     warp() { if (!gate('warp', 0.8)) return; const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },
   };
 })();
