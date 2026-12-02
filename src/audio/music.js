@@ -140,8 +140,25 @@ export const Mus = (() => {
   // the bass bus's overtones (see build). A phone or tablet speaker plays almost nothing under ~300 Hz, so there
   // the bass is driven hard into overtones and its sub is turned down; a laptop or headphones get a milder version
   const ON_PHONE = (() => { try { return /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); } catch (e) { return false; } })();
-  const PH = ON_PHONE ? { dry: .22, drive: 12, body: .8, bite: .3 } : { dry: .5, drive: 8, body: .25, bite: .1 };
+  const PH = ON_PHONE ? { dry: .22, drive: 12, body: .8, bite: .3, out: .5 } : { dry: .5, drive: 8, body: .25, bite: .1, out: .7 };   // out: final level, so both land at the same loudness
   const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
+  // Generated scales past GALAXY play as a triumph (2026-12-02, Bob: "speed up and make the generated scales more
+  // triumphant"): a march tempo, the copied mode turned bright, a heroic chord walk, a brass-like lead carrying the
+  // theme up high and a beat. Applied once to each generated row, replacing (never editing) the nested objects it
+  // shares with its hand-made template.
+  const ION = [0, 2, 4, 5, 7, 9, 11];
+  const BRIGHT = new Map([[MODE.minPent, MODE.majPent], [MODE.sus, MODE.majPent], [MODE.aeol, ION], [MODE.harm, ION], [MODE.phryg, MODE.lyd], [MODE.dorian, MODE.mixo], [MODE.whole, MODE.lyd]]);
+  const MARCH = [[0, 5, 7, 0], [0, -4, -2, 0], [0, 5, -2, 0], [0, 7, 5, 0], [0, -3, 5, 7]];   // I-IV-V-I, I-bVI-bVII-I, ...
+  function triumph(sp) {
+    if (!sp || sp._tri) return; sp._tri = true;
+    const h = hashStr(sp.name + ':tri');
+    sp.bpm = Math.max(120, Math.min(148, Math.round(sp.bpm * 1.3)));
+    sp.mode = BRIGHT.get(sp.mode) || sp.mode;
+    sp.prog = MARCH[h % MARCH.length];
+    sp.hat = true; sp.swing = 0;
+    sp.lead = { w: 'sawtooth', g: .05, att: .025, rel: 1.15, slide: 0, cut: 2800, reg: 76 };
+    sp.mix = { ...(sp.mix || {}), lead: Math.max(.85, (sp.mix || {}).lead ?? 1), beat: Math.max(1, (sp.mix || {}).beat ?? 1), bass: Math.max(.9, (sp.mix || {}).bass ?? 1) };
+  }
   const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
   const DEF_THEME = '0 - . 2 . 4 - - 3 . 2 . 0 - - .   2 - . 4 . 5 - - 4 . 2 . 3 - - .';
   const S = () => SCALES[tier];
@@ -248,7 +265,7 @@ export const Mus = (() => {
     musG = ac.createGain(); sfxG = ac.createGain(); mix = ac.createGain(); mix.gain.value = trim(); musG.connect(mix); mix.connect(master); sfxL = ac.createGain(); sfxG.connect(sfxL); sfxL.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .7;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .004; comp.release.value = .22;
-    const out = ac.createGain(); out.gain.value = 1.08;
+    const out = ac.createGain(); out.gain.value = PH.out;   // music around -21 dBFS: comfortable on headphones at half volume
     const lim = ac.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = .001; lim.release.value = .1;   // a fast safety catch so nothing clips
     master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(lim); lim.connect(ac.destination);
     // echo + a short room. Both are nodes, not oscillators: no cost per note
@@ -351,6 +368,15 @@ export const Mus = (() => {
     s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
     e.gain.setValueAtTime(g, t); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
     s.connect(f); f.connect(e); e.connect(out); s.start(t); s.stop(t + dur + .02);
+  }
+  // a pop (2026-12-02, Bob: "snappy crisp sounds of pops"): a sine that snaps down from 2.4x its pitch in ~20 ms
+  // and is gone in ~60 ms, with a short bright click on top. One oscillator; pitched where a phone speaker is loud
+  function pop(t, f, g, dur = .06, click = .5) {
+    const o = ac.createOscillator(), e = ac.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(f * 2.4, t); o.frequency.exponentialRampToValueAtTime(f, t + .02);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + .0015); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(e); e.connect(cur); o.start(t); o.stop(t + dur + .02);
+    if (click) noise(t, .012, g * click, 6000, noiseBuf, .7);
   }
   function kick(t, g = 1, out = bossG, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = rate; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
   // a noise band that swells up and back down over dur, filter sweeping with it (wind, risers)
@@ -518,7 +544,7 @@ export const Mus = (() => {
     setMusic(v) { mOn = v; if (musG) { musG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); mSend.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); } },
     setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     // new scale (and loop): crossfade to its voice. Same scale again (a reset after dying) keeps playing.
-    setTier(i, lp = loopN) { const nt = i < SCALES.length ? i : i % HAND, change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; prey = false; if (change) swapVoice(); },
+    setTier(i, lp = loopN) { const nt = i < SCALES.length ? i : i % HAND; if (nt >= HAND) triumph(SCALES[nt]); const change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; prey = false; if (change) swapVoice(); },
     setLoop(n) { if (n !== loopN) { loopN = Math.max(1, n); swapVoice(); } },
     set(i, d) { inten = i; danger = d; if (ac) lastSet = ac.currentTime; },
     arp(v) { arpOn = !!v; },   // the arpeggio layer on or off (test/listening pages; the game leaves it on)
@@ -529,12 +555,13 @@ export const Mus = (() => {
     flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) flipSting(); },
     boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
-    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
+    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(),
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
+    _triumph: triumph,   // test hook: dress a generated row now (setTier does it on arrival)
     _state: () => ({ tier, sec, step, intro, bossLive, prey, theme: voice && voice.T.notes.map(x => x.d).join(' ') }),
-    pickup(n) { if (!gate('pickup', 0.04)) return; pluck(mtof(base() + 24 + SCALE[n % SCALE.length]), now(), .3, .07); },
-    eat() { if (!gate('eat', 0.06)) return; const t = now(); pluck(mtof(base() + 12), t, .5, .12, 'square'); pluck(mtof(base() + 19), t + .06, .5, .08); noise(t, .2, .05, 1200); },
+    pickup(n) { if (!gate('pickup', 0.04)) return; pop(now(), mtof(base() + 24 + SCALE[n % SCALE.length]), .7); },
+    eat() { if (!gate('eat', 0.06)) return; const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); },   // pop-pop
     build() { if (!gate('build', 0.15)) return; const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); },
     hit() { if (!gate('hit', 0.12)) return; const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); },
     dash() { if (!gate('dash', 0.08)) return; noise(now(), .18, .06, 3000); },
@@ -563,7 +590,7 @@ export const Mus = (() => {
     power() { if (!gate('power', 0.2)) return; const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); },
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
     catch(rare) { if (!gate('catch', 0.3)) return; const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); },
-    bump() { if (!gate('bump', 0.08)) return; noise(now(), .04, .02, 2500); },
+    bump() { if (!gate('bump', 0.08)) return; pop(now(), mtof(base() + 7), .3, .04, .4); },
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
     rise() { if (!gate('rise', 0.5)) return; const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); },
     warp() { if (!gate('warp', 0.8)) return; const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },
