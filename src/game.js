@@ -16,7 +16,7 @@ let ctx = gfx.V; R.ctx = ctx;
 
 // ------------------------------------------------------------------ layout
 let LAND = false, UIS = 1;
-let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, BX, FX, FY, VS = 1, A = 1, ms = null, as = null;
+let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, BX, BY, FX, FY, VS = 1, A = 1, ms = null, as = null;
 // iPhone always plays sideways. iOS ignores orientation locks from web pages, so when the phone
 // is held upright the game turns itself a quarter-turn (CSS on both canvases) and plays landscape,
 // even with Portrait Orientation Lock on. Touches are turned back with X()/Y().
@@ -37,15 +37,16 @@ function resize() {
     // sideways: sticks on the left and right edges at thumb height, boost at the bottom centre
     JR = clamp(H * .16, 46, 78);
     LX = JR + 34; RX = W - JR - 34; JX = W / 2; JY = H * .66;
-    DR = JR * .5; DX = W / 2 - DR - 14; BX = W / 2 + DR + 14; DY = H - DR - 24; FX = RX; FY = JY;
+    DR = JR * .5; FX = RX; FY = JY;
     K = Math.min(W * .78, H) / 430;
   } else {
     JR = clamp(Math.min(W, H) * 0.11, 44, 70);
     LX = JR + 28; RX = W - JR - 28; JX = W / 2; JY = H - JR - 28;
-    DR = JR * .56; DX = W / 2 - DR - 10; BX = W / 2 + DR + 10; DY = H - DR - 34; FX = RX; FY = JY;
+    DR = JR * .56; FX = RX; FY = JY;
     K = Math.min(W, H - JR * 2) / 520;
   }
   if (ms) { ms.cx = SET.swap ? RX : LX; ms.cy = JY; } if (as) { as.cx = SET.swap ? LX : RX; as.cy = JY; }
+  if (ms) placeBtns();   // (the first resize runs before the sticks exist; drawing and input place them too)
 }
 try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
 addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize); resize();
@@ -62,6 +63,14 @@ const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
 const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick home positions (swap for left-handed)
+// DASH and BOOST sit in a small arc around the aim stick, opening toward the middle of the screen,
+// so the move thumb never has to leave its stick: the aim thumb rolls over to them.
+function placeBtns() {
+  const ax = aH(), d = JR + DR + (LAND ? 16 : 12), flip = SET.swap;
+  const at = a => flip ? -PI - a : a;   // mirror the arc when the aim stick is on the left
+  const a1 = at(LAND ? -2.75 : -2.6), a2 = at(LAND ? -1.95 : -1.85);   // dash lower and further in, boost above the stick
+  DX = ax + Math.cos(a1) * d; DY = JY + Math.sin(a1) * d; BX = ax + Math.cos(a2) * d; BY = JY + Math.sin(a2) * d;
+}
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
@@ -187,8 +196,9 @@ uiCv.addEventListener('pointerdown', e => {
   pad.touched();
   if (state !== 'play') { uiTap(X(e), Y(e)); return; }
   if (pauseHit(X(e), Y(e))) { pause(); return; }
-  { const dd = Math.hypot(X(e) - DX, Y(e) - DY), db = Math.hypot(X(e) - BX, Y(e) - DY);   // the nearer of the two middle buttons
-    if (Math.min(dd, db) < DR * 1.5) { if (dd <= db) wantDash = true; else wantBoost = true; return; } }
+  placeBtns();
+  { const dd = Math.hypot(X(e) - DX, Y(e) - DY), db = Math.hypot(X(e) - BX, Y(e) - BY);   // the nearer of the two action buttons
+    if (Math.min(dd, db) < DR * 1.3) { if (dd <= db) wantDash = true; else wantBoost = true; return; } }
   const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.6, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.6;
   const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
@@ -1497,31 +1507,32 @@ function drawStickUI(st, hx, col, icon) {
 function drawControls() {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   const c = TIERS[tier].col;
+  placeBtns();
   if (!pad.active) {
     drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
     drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
-  } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, DY - DR - 12, 'X'); }
+  } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, BY - DR - 12, 'X'); }
   // BOOST: the stored power-up turning in its ring, with the queue as pips; an empty slot otherwise
   if (P && inv.length) {
     const B = BOOSTS[inv[0]], pul = 1 + .08 * Math.sin(T * 6) + usePulse * .4, bp = mix(B.col, [255, 255, 255], .4);
-    const g = ctx.createRadialGradient(BX, DY, 0, BX, DY, DR * 1.4);
+    const g = ctx.createRadialGradient(BX, BY, 0, BX, BY, DR * 1.4);
     g.addColorStop(0, rgba(B.col, .3)); g.addColorStop(1, rgba(B.col, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, DY, DR * 1.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, BY, DR * 1.4, 0, TAU); ctx.fill();
     ctx.shadowColor = rgba(B.col, 1); ctx.shadowBlur = 12;
-    ctx.strokeStyle = rgba(bp, 1); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(BX, DY, DR * pul, 0, TAU); ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.strokeStyle = rgba(bp, 1); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.arc(BX, BY, DR * pul, 0, TAU); ctx.stroke(); ctx.shadowBlur = 0;
     ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
-    drawMesh(MESH[B.mesh], BX, DY, DR * (B.mesh === 'skin' ? .4 : .5), mat(T * 1.6, T * 1.2, 0), B.col, 1, 1.4, .4);
+    drawMesh(MESH[B.mesh], BX, BY, DR * (B.mesh === 'skin' ? .4 : .5), mat(T * 1.6, T * 1.2, 0), B.col, 1, 1.4, .4);
     ctx.globalCompositeOperation = 'source-over';
     for (let i = 0; i < inv.length; i++) {
-      const a = -PI / 2 - .45 + i * .45, px = BX + Math.cos(a) * (DR + 8), py = DY + Math.sin(a) * (DR + 8);
+      const a = (SET.swap ? 0 : PI) - .45 + i * .45, px = BX + Math.cos(a) * (DR + 8), py = BY + Math.sin(a) * (DR + 8);
       ctx.fillStyle = rgba(BOOSTS[inv[i]].col, i ? .7 : 1); ctx.beginPath(); ctx.arc(px, py, i ? 2.5 : 3.2, 0, TAU); ctx.fill();
     }
   } else {
-    const g = ctx.createRadialGradient(BX, DY, DR * .2, BX, DY, DR * 1.2);
+    const g = ctx.createRadialGradient(BX, BY, DR * .2, BX, BY, DR * 1.2);
     g.addColorStop(0, 'rgba(0,0,0,.18)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, DY, DR * 1.2, 0, TAU); ctx.fill();
-    ctx.setLineDash([2.5, 4]); ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(BX, DY, DR, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(BX, DY, 2, 0, TAU); ctx.fill();
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(BX, BY, DR * 1.2, 0, TAU); ctx.fill();
+    ctx.setLineDash([2.5, 4]); ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(BX, BY, DR, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(BX, BY, 2, 0, TAU); ctx.fill();
   }
   // DASH: two chevrons; a ring fills back in while it recharges
   {
@@ -1538,7 +1549,10 @@ function drawControls() {
     ctx.restore();
   }
   // small captions under the two buttons
-  if (!pad.active) { ctx.textBaseline = 'middle'; caption('DASH', DX, DY + DR + 11, .38, 7); caption('BOOST', BX, DY + DR + 11, inv.length ? .55 : .28, 7); }
+  if (!pad.active) {   // captions on the outer side of each button, away from the stick
+    const ax = aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
+    ctx.textBaseline = 'middle'; lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
+  }
   ctx.restore();
 }
 // ------------------------------------------------------------------ specimen book
@@ -1937,4 +1951,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
