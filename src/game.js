@@ -35,14 +35,14 @@ function resize() {
   UIS = LAND && H < 560 ? .74 : 1;
   if (LAND) {
     // sideways: sticks on the left and right edges at thumb height, boost at the bottom centre
-    JR = clamp(H * .16, 46, 78);
+    JR = clamp(H * .13, 40, 64);   // a bit smaller (2026-12-01): ~50 px on an iPhone held sideways
     LX = JR + 34; RX = W - JR - 34; JX = W / 2; JY = H * .66;
-    DR = JR * .5; FX = RX; FY = JY;
+    DR = JR * .6; FX = RX; FY = JY;   // the buttons keep about their old size
     K = Math.min(W * .78, H) / 430;
   } else {
-    JR = clamp(Math.min(W, H) * 0.11, 44, 70);
+    JR = clamp(Math.min(W, H) * 0.09, 38, 58);
     LX = JR + 28; RX = W - JR - 28; JX = W / 2; JY = H - JR - 28;
-    DR = JR * .56; FX = RX; FY = JY;
+    DR = JR * .66; FX = RX; FY = JY;
     K = Math.min(W, H - JR * 2) / 520;
   }
   if (ms) { ms.cx = SET.swap ? RX : LX; ms.cy = JY; } if (as) { as.cx = SET.swap ? LX : RX; as.cy = JY; }
@@ -72,6 +72,7 @@ function placeBtns() {
   DX = ax + Math.cos(a1) * d; DY = JY + Math.sin(a1) * d; BX = ax + Math.cos(a2) * d; BY = JY + Math.sin(a2) * d;
 }
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
+let wsI = 0, wsCap = 0, wsAcc = 0, wsN = 0, wsGood = 0, wsUpAt = -1e9;   // adaptive world resolution (adaptRes)
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
@@ -97,6 +98,7 @@ const rOf = m => R0 * Math.sqrt(m);
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
 function setupTier(fade = false) {
+  wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
@@ -187,7 +189,7 @@ const pauseHit = (x, y) => x > W - 56 && y > 26 && y < 66;
 function setStick(st, e) { let dx = X(e) - st.cx, dy = Y(e) - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = X(e) - st.cx; dy = Y(e) - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
 function grab(st, hx, e) {
   st.id = e.pointerId;
-  const near = Math.hypot(X(e) - hx, Y(e) - JY) < JR * 1.6;
+  const near = Math.hypot(X(e) - hx, Y(e) - JY) < JR * 1.9;
   st.cx = near ? hx : X(e); st.cy = near ? JY : Y(e);   // floating stick: appears under your thumb
   setStick(st, e);
   try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
@@ -199,7 +201,7 @@ uiCv.addEventListener('pointerdown', e => {
   placeBtns();
   { const dd = Math.hypot(X(e) - DX, Y(e) - DY), db = Math.hypot(X(e) - BX, Y(e) - BY);   // the nearer of the two action buttons
     if (Math.min(dd, db) < DR * 1.3) { if (dd <= db) wantDash = true; else wantBoost = true; return; } }
-  const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.6, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.6;
+  const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.9, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.9;
   const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
   if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
@@ -957,8 +959,11 @@ function drawBackground(ti) {
     ctx.fillStyle = rgba(mix(c, COL.wht, .3), (.12 + d.z * .35) * A);
     const s = d.s * (1.4 - d.z) * R.LW * 1.6; ctx.fillRect(x - s / 2, y - s / 2, s, s);
   }
+  // (gradient fills are the costly part of a frame on the canvas 2D fallback: skip what isn't on screen)
+  const vx = W / 2 / VS, vy = H / 2 / VS;
   for (let i = 0; i < 9; i++) {
     const bx = Math.sin(i * 12.9) * ARENA * .7 + cam.x * .55, by = Math.cos(i * 7.3) * ARENA * .7 + cam.y * .55, br = 180 + i * 40;
+    if (Math.abs(bx - cam.x) > vx + br || Math.abs(by - cam.y) > vy + br) continue;
     const g = ctx.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, rgba(c, .05 * A)); g.addColorStop(1, rgba(c, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
   }
@@ -966,9 +971,12 @@ function drawBackground(ti) {
   ctx.strokeStyle = rgba(c, .22 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
   for (const s of streaks) { if (s.px === undefined) continue; const dx = s.x - s.px, dy = s.y - s.py; ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - dx * 6, s.y - dy * 6); }
   ctx.stroke();
-  const g = ctx.createRadialGradient(0, 0, ARENA - 160, 0, 0, ARENA + 40);
-  g.addColorStop(0, rgba(c, 0)); g.addColorStop(.8, rgba(c, .1 * A)); g.addColorStop(1, rgba(c, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA + 40, 0, TAU); ctx.fill();
+  // the arena's edge glow: only the band itself (filling the whole disc shaded every pixel on screen), and only when in view
+  if (Math.hypot(cam.x, cam.y) + Math.hypot(vx, vy) > ARENA - 160) {
+    const g = ctx.createRadialGradient(0, 0, ARENA - 160, 0, 0, ARENA + 40);
+    g.addColorStop(0, rgba(c, 0)); g.addColorStop(.8, rgba(c, .1 * A)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA + 40, 0, TAU); ctx.arc(0, 0, ARENA - 160, 0, TAU, true); ctx.fill();
+  }
   ctx.strokeStyle = rgba(c, .5 * A); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
 }
 
@@ -1235,7 +1243,7 @@ try { for (const f of ['300 12px', 'italic 300 12px', '400 12px', '500 12px', '7
 function render() {
   gfx.begin();
   useCtx(gfx.V);
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const WD = DPR * (gfx.gl ? 1 : gfx.ws); ctx.setTransform(WD, 0, 0, WD, 0, 0);
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
   const bg = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
   bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
@@ -1932,8 +1940,25 @@ function renderMenus(overGame = false) {
 // ------------------------------------------------------------------ main loop
 let last = performance.now(), timeScale = 1;   // timeScale: slow motion for frame captures (__scalar.slowmo)
 const perf = { u: 0, r: 0, n: 0 };
+// Canvas 2D fallback (Bob's iPhone): when frames run slow (boss fights are the heaviest), draw the world at
+// a lower resolution, a step at a time, and climb back when there is room. A step up that turns out too slow
+// becomes the ceiling until the next scale. Measured on the rAF interval, so it includes the browser's drawing.
+const WS_STEPS = [1, .87, .75, .64];
+function adaptRes(ms, now) {
+  if (gfx.gl || state !== 'play' || ms > 100) return;   // (a long gap is the app in the background, not a slow frame)
+  wsAcc += ms; wsN++;
+  if (wsAcc < 1000) return;
+  const avg = wsAcc / wsN; wsAcc = wsN = 0;
+  if (avg > 21 && wsI < WS_STEPS.length - 1) {
+    if (now - wsUpAt < 3000) wsCap = wsI + 1;   // the last step up didn't hold
+    wsI++; wsGood = 0; gfx.setWorldScale(WS_STEPS[wsI]);
+  } else if (avg < 18) {
+    if ((wsGood += 1000) >= 6000 && wsI > wsCap) { wsI--; wsGood = 0; wsUpAt = now; gfx.setWorldScale(WS_STEPS[wsI]); }
+  } else wsGood = 0;
+}
 function frame(now) {
   requestAnimationFrame(frame);   // first, so one bad frame can never stop the game
+  adaptRes(now - last, now);
   const dt = clamp((now - last) / 1000, 0, 1 / 30) * timeScale; last = now;
   try { padInput(dt); } catch (e) { console.error(e); }   // a controller glitch must never stop the game
   const t0 = performance.now(); update(dt); const t1 = performance.now();
@@ -1951,4 +1976,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  dbg: () => ({ bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0 }),
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };

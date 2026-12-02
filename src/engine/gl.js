@@ -551,7 +551,9 @@ function webgl(gl, cv) {
 const GL_OPTS = { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
 
 export function createGfx(cv, ui) {
-  const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', diag: '', resize, begin, end };
+  const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', diag: '', resize, begin, end, ws: 1 };
+  // world resolution scale for the canvas 2D fallback (the GPU path always draws at full resolution)
+  api.setWorldScale = k => { api.ws = k; if (!api.gl && impl && impl.setScale) impl.setScale(k); };
   let impl = null, size = null, tested = false, tries = 0, why = '', losses = 0, gpu = '';
   const force2d = /[?&]canvas2d\b/.test(location.search);
   const msg = e => String(e && e.message || e).slice(0, 80) + (why ? ' · ' + why : '');
@@ -561,7 +563,7 @@ export function createGfx(cv, ui) {
   function show(c) { if (api.canvas !== c) { api.canvas.replaceWith(c); api.canvas = c; } }
   function use2D(reason) {
     const c = document.createElement('canvas'); c.id = 'c'; show(c);
-    impl = canvasFallback(c); api.gl = false; api.V = impl.V;
+    impl = canvasFallback(c); api.gl = false; api.V = impl.V; impl.setScale(api.ws);
     if (reason) { api.note = 'GPU off · ' + reason; console.warn(api.note); }
     if (size) impl.resize(...size);
   }
@@ -628,29 +630,39 @@ export function createGfx(cv, ui) {
 // ------------------------------------------------------------------ 2D fallback (old pipeline)
 function canvasFallback(cv) {
   const V = cv.getContext('2d');
-  const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d');
-  let W = 1, H = 1;
+  const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), BL3 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d'), b3 = BL3.getContext('2d'), VG = document.createElement('canvas'), g4 = VG.getContext('2d');
+  let W = 1, H = 1, D = 1, S = 1;
+  const fit = () => { cv.width = Math.max(1, Math.round(W * D * S)); cv.height = Math.max(1, Math.round(H * D * S)); };
   return {
     gl: false, V,
-    resize(w, h, d) { W = w; H = h; cv.width = Math.round(w * d); cv.height = Math.round(h * d); },
+    resize(w, h, d) { W = w; H = h; D = d; fit(); },
+    // the world can draw below screen resolution (the game lowers it when frames run slow; text and controls stay sharp)
+    setScale(k) { if (k !== S) { S = k; fit(); } },
     begin() { V.setTransform(1, 0, 0, 1, 0, 0); V.globalAlpha = 1; V.globalCompositeOperation = 'source-over'; V.setLineDash([]); },
     end(o = {}) {
       const ctx = V;
       if (o.glow) {
         const w1 = Math.max(2, cv.width >> 3), h1 = Math.max(2, cv.height >> 3), w2 = Math.max(2, w1 >> 2), h2 = Math.max(2, h1 >> 2);
-        if (BL1.width !== w1 || BL1.height !== h1) { BL1.width = w1; BL1.height = h1; BL2.width = w2; BL2.height = h2; }
+        if (BL1.width !== w1 || BL1.height !== h1) { BL1.width = BL3.width = w1; BL1.height = BL3.height = h1; BL2.width = w2; BL2.height = h2; }
         b1.globalCompositeOperation = 'copy'; b1.drawImage(cv, 0, 0, w1, h1);
         b2.globalCompositeOperation = 'copy'; b2.drawImage(BL1, 0, 0, w2, h2);
-        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = .38; ctx.drawImage(BL1, 0, 0, cv.width, cv.height);
-        ctx.globalAlpha = .32; ctx.drawImage(BL2, 0, 0, cv.width, cv.height);
+        // both bloom levels are summed at 1/8 size, so the full-screen pass happens once (blits that size are a big share of a frame on a phone)
+        b3.globalCompositeOperation = 'copy'; b3.globalAlpha = .38; b3.drawImage(BL1, 0, 0);
+        b3.globalCompositeOperation = 'lighter'; b3.globalAlpha = .32; b3.drawImage(BL2, 0, 0, w1, h1);
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1;
+        ctx.drawImage(BL3, 0, 0, cv.width, cv.height);
         ctx.restore();
       }
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       const PW = cv.width, PH = cv.height;
-      if (o.vig) {
-        const vg = ctx.createRadialGradient(PW / 2, PH / 2, Math.min(PW, PH) * .35, PW / 2, PH / 2, Math.max(PW, PH) * .75);
-        vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.65)'); ctx.fillStyle = vg; ctx.fillRect(0, 0, PW, PH);
+      if (o.vig) {   // the vignette is drawn once at 1/4 size and stretched (a full-screen gradient every frame is costly)
+        const vw = Math.max(2, PW >> 2), vh = Math.max(2, PH >> 2);
+        if (VG.width !== vw || VG.height !== vh) {
+          VG.width = vw; VG.height = vh;
+          const vg = g4.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * .35, vw / 2, vh / 2, Math.max(vw, vh) * .75);
+          vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.65)'); g4.fillStyle = vg; g4.fillRect(0, 0, vw, vh);
+        }
+        ctx.drawImage(VG, 0, 0, PW, PH);
       }
       for (const t of o.tints || []) if (t[3] > 0) { ctx.fillStyle = `rgba(${t[0]},${t[1]},${t[2]},${t[3]})`; ctx.fillRect(0, 0, PW, PH); }
       ctx.restore();
