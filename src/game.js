@@ -885,7 +885,7 @@ function eatEnemy(e) {
   if (e.sp) catchSpecies(e.sp, e);
   score += Math.round(250 * (tier + 1) * loop * mlt);
   burst(e.x, e.y, COL.wht, 8, 140, .35);   // a small flash where the bite lands; the big burst comes when it is swallowed
-  gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.32 + e.r / P.r * .18, .34, .55) });
+  gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.42 + e.r / P.r * .2, .45, .66) });
   Mus.eat();
   const prog = P.mass / GOAL();
   if (!boss && !bossDead) spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
@@ -1030,6 +1030,39 @@ function drawFx(f) {
   }
 }
 
+// a tentacle from the base (bx,by) to the prey at (px,py): it shoots out (ext), wriggles, and past the
+// attach point wraps round the prey (wrap); a tapering ribbon with a row of suckers
+const TL = [], TR = [], TP = [];
+function tentacle(bx, by, px, py, pr, att, wrapS, ext, wrap, w0, col, a, ph, u) {
+  if (a <= .01 || ext <= .01) return;
+  const N = 14, ex = px + Math.cos(att) * pr, ey = py + Math.sin(att) * pr;
+  const L = Math.hypot(ex - bx, ey - by) || 1, tx = (ex - bx) / L, ty = (ey - by) / L, nx = -ty, ny = tx;
+  TP.length = 0;
+  for (let i = 0; i <= N; i++) {
+    const s = i / N * ext, wave = Math.sin(s * 8 - T * 13 + ph) * Math.sin(PI * s) * L * .1 * (1 - u * .6);
+    TP.push(bx + tx * L * s + nx * wave, by + ty * L * s + ny * wave);
+  }
+  if (ext >= 1 && wrap > 0) for (let i = 1; i <= 7; i++) { const th = att + wrapS * wrap * 2 * i / 7, rr = pr * (1 - i * .035); TP.push(px + Math.cos(th) * rr, py + Math.sin(th) * rr); }
+  const M = TP.length / 2 - 1; TL.length = TR.length = 0;
+  for (let i = 0; i <= M; i++) {
+    const i0 = Math.max(0, i - 1) * 2, i1 = Math.min(M, i + 1) * 2, ddx = TP[i1] - TP[i0], ddy = TP[i1 + 1] - TP[i0 + 1], l = Math.hypot(ddx, ddy) || 1;
+    const w = w0 * (1 - .82 * i / M) * (.55 + .45 * ext) + R.LW * .4;
+    TL.push(TP[i * 2] - ddy / l * w, TP[i * 2 + 1] + ddx / l * w); TR.push(TP[i * 2] + ddy / l * w, TP[i * 2 + 1] - ddx / l * w);
+  }
+  ctx.beginPath(); ctx.moveTo(TL[0], TL[1]);
+  for (let i = 1; i <= M; i++) ctx.lineTo(TL[i * 2], TL[i * 2 + 1]);
+  for (let i = M; i >= 0; i--) ctx.lineTo(TR[i * 2], TR[i * 2 + 1]);
+  ctx.closePath();
+  ctx.fillStyle = rgba(col, .2 * a); ctx.fill();
+  ctx.strokeStyle = rgba(col, .14 * a); ctx.lineWidth = 4 * R.LW; ctx.stroke();
+  ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.3 * R.LW; ctx.stroke();
+  // suckers: beads along the inner side, shrinking toward the tip
+  ctx.fillStyle = rgba(mix(col, [255, 255, 255], .6), .9 * a);
+  for (let i = 2; i < M; i += 2) {
+    const w = w0 * (1 - .82 * i / M), qx = (TP[i * 2] + TR[i * 2]) / 2, qy = (TP[i * 2 + 1] + TR[i * 2 + 1]) / 2;
+    if (w * .3 > R.LW * .5) { ctx.beginPath(); ctx.arc(qx, qy, w * .3, 0, TAU); ctx.fill(); }
+  }
+}
 function drawWorld(ti, playerA = 1) {
   drawBackground(ti);
   const TI = TIERS[ti];
@@ -1110,12 +1143,15 @@ function drawWorld(ti, playerA = 1) {
     const u = clamp(g.t / g.dur, 0, 1), k = u * u * (1.6 - .6 * u), tw = u * 1.4;   // eases in, then rushes the last stretch
     const c = Math.cos(tw), s = Math.sin(tw), dx = (g.dx * c - g.dy * s) * (1 - k), dy = (g.dx * s + g.dy * c) * (1 - k);
     const x = P.x + dx, y = P.y + dy, r = g.r * (1 - .82 * k), a = A * (1 - u ** 4), hd = Math.atan2(-dy, -dx);
-    // the pull: a few strands from it into you
-    const col = TIERS[g.ti].col; ctx.strokeStyle = rgba(col, .35 * a * (1 - u * .5)); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
-    for (let i = 0; i < 4; i++) { const o = (i - 1.5) * r * .35, nx = -Math.sin(hd) * o, ny = Math.cos(hd) * o; ctx.moveTo(x + nx, y + ny); ctx.quadraticCurveTo(lerp(x, P.x, .5) + nx * .5 + dy * .2, lerp(y, P.y, .5) + ny * .5 - dx * .2, P.x, P.y); }
-    ctx.stroke();
     if (g.form) drawSpecies(g.form, x, y, r, T * (1 + 3 * u), hd, g.seed, a, COL.wht, .45 * u);
     else drawForm(enemyForm(g.ti), x, y, r, T * (1 + 3 * u), hd, g.seed, a);   // (no tint: the hand-drawn forms read a tint as the hunt flash)
+    // three tentacles shoot out of you, wrap round it and reel it in
+    const ext = ease(clamp(u / .22, 0, 1)), wrap = ease(clamp((u - .16) / .2, 0, 1)), aim = Math.atan2(dy, dx), back = aim + PI;
+    const tcol = mix(TIERS[tier].col, [255, 255, 255], .2), w0 = clamp(r * .26, P.r * .06, P.r * .13), ta = a * (u > .8 ? (1 - u) / .2 : 1);
+    for (let i = 0; i < 3; i++) {
+      const o = i - 1, ba = aim + o * .62;
+      tentacle(P.x + Math.cos(ba) * P.r * .55, P.y + Math.sin(ba) * P.r * .55, x, y, r * .82, back + o * 1.15, o < 0 ? -1 : 1, ext, wrap, w0, tcol, ta, g.seed * 3 + i * 2.1, u);
+    }
   }
   allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
   // boss
@@ -1771,11 +1807,11 @@ function renderMenus(overGame = false) {
 }
 
 // ------------------------------------------------------------------ main loop
-let last = performance.now();
+let last = performance.now(), timeScale = 1;   // timeScale: slow motion for frame captures (__scalar.slowmo)
 const perf = { u: 0, r: 0, n: 0 };
 function frame(now) {
   requestAnimationFrame(frame);   // first, so one bad frame can never stop the game
-  const dt = clamp((now - last) / 1000, 0, 1 / 30); last = now;
+  const dt = clamp((now - last) / 1000, 0, 1 / 30) * timeScale; last = now;
   try { padInput(dt); } catch (e) { console.error(e); }   // a controller glitch must never stop the game
   const t0 = performance.now(); update(dt); const t1 = performance.now();
   try { render(); } catch (e) { if (!gfx.fail(e)) console.error(e); }
@@ -1790,6 +1826,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
 // read-only hooks for automated tests
-window.__scalar = { open: st => go(st), eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
