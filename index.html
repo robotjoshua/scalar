@@ -21,7 +21,7 @@
 <style>
   html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;
     user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
-  canvas{display:block;position:fixed;left:0;top:0;width:100vw;height:100vh;-webkit-touch-callout:none}
+  canvas{display:block;position:fixed;left:0;top:0;width:100vw;height:100vh;-webkit-touch-callout:none;touch-action:none;-webkit-user-select:none;user-select:none}
   /* iPhone held upright: the game is turned a quarter-turn so it always plays landscape */
   html.rot canvas{width:var(--gw);height:var(--gh);transform-origin:0 0;transform:translateX(var(--vw)) rotate(90deg)}
   #err{position:fixed;left:8px;right:8px;bottom:8px;color:#f86;font:12px ui-monospace,monospace;white-space:pre-wrap;z-index:9;pointer-events:none}
