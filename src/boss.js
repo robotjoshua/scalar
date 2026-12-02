@@ -1,4 +1,8 @@
-// Bosses: four archetypes, one per scale (TIERS[i].boss), rotated across the 14 scales.
+// Bosses are apex predators: the biggest thing at each scale. One arrives partway through the level
+// (the stage keeps going around it) and you finish the scale by outgrowing it and eating it.
+// Its size follows its health: every hit on a weak point shrinks it (broken points spill food), and it
+// grows back when it feeds. Once you are bigger it stops attacking and flees (ph 'flee').
+// Four archetypes, one per scale (TIERS[i].boss), rotated across the 14 scales.
 //   SPAWNER  births brood you must eat before it outgrows you; its vents open after each birth.
 //   CHASER   winds up, lunges along a lane you can see; its weak points are on its back.
 //   TURRET   stands still and sweeps rotating beams with gaps; break the emitters to kill the beams.
@@ -13,12 +17,13 @@ import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
 export const HINT = {
-  spawner: 'EAT ITS BROOD  ·  HIT THE VENTS AFTER EACH BIRTH',
-  chaser: 'DODGE THE LUNGE  ·  HIT ITS BACK',
-  turret: 'SLIP THROUGH THE GAPS  ·  BREAK THE EMITTERS',
-  devourer: 'RACE IT FOR FOOD  ·  IT GROWS WHEN IT FEEDS',
+  spawner: 'EAT ITS BROOD  ·  SHOOT THE VENTS  ·  OUTGROW IT',
+  chaser: 'DODGE THE LUNGE  ·  SHOOT ITS BACK  ·  OUTGROW IT',
+  turret: 'SLIP THE BEAMS  ·  BREAK THE EMITTERS  ·  OUTGROW IT',
+  devourer: 'RACE IT FOR FOOD  ·  SHOOT IT  ·  OUTGROW IT',
 };
-const SIZE = { spawner: 2.4, chaser: 2.0, turret: 2.2, devourer: 2.5 };   // × player radius
+const MASSK = { spawner: 2.6, chaser: 2.1, turret: 2.3, devourer: 2.6 };   // its mass when it arrives, × yours
+export const MIN_K = .8, FLOOR_K = .6;   // fully broken it weighs MIN_K × your arrival mass; hits can't shrink you below FLOOR_K × it
 const HPK = { spawner: 1.6, chaser: 2.2, turret: 2.3, devourer: 1.8 };     // × the old per-point hp
 const hyp = Math.hypot;
 const LUNGE_T = .5;
@@ -28,9 +33,9 @@ export const bossKind = ti => TIERS[ti].boss || 'chaser';
 // ------------------------------------------------------------------ spawn
 export function makeBoss(G, land) {
   const P = G.P, ti = G.tier, kind = bossKind(ti), L = TIERS[ti].gen ? 0 : Math.min(3, G.loop - 1), S = P.r / R0;   // generated scales fight like loop 1: fun, not a slog
-  const r = SIZE[kind] * P.r;
-  // place it along the screen's long axis (above/below in portrait, beside in landscape), towards the arena centre
-  const d = r + P.r * (kind === 'turret' ? 2.8 : 3.2), lim = ARENA - r * (kind === 'turret' ? 1.25 : .7);
+  const mMax = P.mass * MASSK[kind], r = R0 * Math.sqrt(mMax);
+  // it comes in from just off screen along the screen's long axis (beside you in landscape), towards the arena centre
+  const d = r + P.r * (kind === 'turret' ? 5 : 6.5), lim = ARENA - r * (kind === 'turret' ? 1.25 : .7);
   let best = null;
   for (const base of land ? [P.x > 0 ? PI : 0, P.x > 0 ? 0 : PI] : [P.y > 0 ? -PI / 2 : PI / 2, P.y > 0 ? PI / 2 : -PI / 2]) {
     const a = base + rnd(-.3, .3);
@@ -49,6 +54,7 @@ export function makeBoss(G, land) {
   const pts = Array.from({ length: n }, (_, i) => ({ a: kind === 'chaser' ? (n > 1 ? (i / (n - 1) - .5) * 1.25 : 0) : i * TAU / n, hp, max: hp, hitT: 0 }));
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
+    mass: mMax, mMax, mMin: P.mass * MIN_K, extra: 0, floor: P.mass * FLOOR_K, prey: false,
     pts, S, L, ph: 'intro', pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
   };
 }
@@ -90,8 +96,15 @@ export function updateBoss(G, b, dt) {
   b.t += dt; b.pt += dt; b.born = Math.min(1, b.born + dt);
   b.gulp = Math.max(0, b.gulp - dt); b.flinch = Math.max(0, b.flinch - dt);
   for (const p of b.pts) p.hitT = Math.max(0, p.hitT - dt);
+  // size follows health (plus whatever it has eaten)
+  let tot = 0, mx = 0; for (const p of b.pts) { tot += Math.max(0, p.hp); mx += p.max; }
+  b.mass = b.mMin + (b.mMax - b.mMin) * tot / mx + b.extra;
+  b.r += (R0 * Math.sqrt(b.mass) - b.r) * (1 - Math.exp(-dt * 3));
   const dx = P.x - b.x, dy = P.y - b.y, d = hyp(dx, dy) || 1;
-  UPDATE[b.kind](G, b, dt, dx, dy, d);
+  // outgrown: it stops attacking and runs; if it grows back past you, it starts over
+  const prey = P.r > b.r * 1.08;
+  if (prey !== b.prey) { b.prey = prey; b.ph = prey ? 'flee' : 'intro'; b.pt = 0; b.fired = 0; }
+  if (prey) flee(G, b, dt, dx, dy); else UPDATE[b.kind](G, b, dt, dx, dy, d);
   const lim = ARENA - b.r * (b.kind === 'turret' ? 1.1 : .5), rr = hyp(b.x, b.y);
   if (rr > lim) {
     b.x *= lim / rr; b.y *= lim / rr;
@@ -103,6 +116,16 @@ export function updateBoss(G, b, dt) {
   }
 }
 
+function flee(G, b, dt, dx, dy) {
+  const P = G.P, k = 1 - Math.exp(-dt * 2.5);
+  let a = Math.atan2(-dy, -dx) + .5 * Math.sin(b.t * .7 + b.seed);
+  if (hyp(b.x, b.y) > ARENA * .7) { const out = Math.atan2(b.y, b.x); a = out + PI / 2 * (angDiff(a, out) > 0 ? 1 : -1) + PI * .15 * (angDiff(a, out) > 0 ? 1 : -1); }   // slides along the edge instead of pinning itself
+  b.h += clamp(angDiff(a, b.h), -dt * 2.5, dt * 2.5);
+  const sp = 340 * (P.r / R0) ** .08 * .72;   // a little slower than you
+  b.vx += (Math.cos(b.h) * sp - b.vx) * k; b.vy += (Math.sin(b.h) * sp - b.vy) * k;
+  b.x += b.vx * dt; b.y += b.vy * dt; b.rot += dt * .3;
+  if (b.trail.length) b.trail.length -= 2;
+}
 const UPDATE = {
   spawner(G, b, dt, dx, dy, d) {
     const P = G.P, want = b.r + P.r * 3.4, ux = dx / d, uy = dy / d;
@@ -203,9 +226,6 @@ const UPDATE = {
 
   devourer(G, b, dt, dx, dy, d) {
     const P = G.P, foods = G.foods;
-    let tot = 0, mx = 0; for (const p of b.pts) { tot += Math.max(0, p.hp); mx += p.max; }
-    const tr = b.r0 * (.56 + .44 * tot / mx);
-    b.r += (tr - b.r) * (1 - Math.exp(-dt * 3));
     if (b.ph === 'intro') { b.ph = 'roam'; b.pt = 0; }
     const inhale = b.ph === 'inhale', reach = b.r * 3.6;
     // head for the nearest food; with none left, for you
@@ -284,9 +304,16 @@ export function bossBox(b) {
 export function drawBoss(G, b) {
   const ctx = G.ctx, T = G.T, A = G.A, ti = G.tier, ba = A * ease(b.born), tcol = TIERS[ti].col, LW = R.LW;
   const P = G.P, form = enemyForm(ti);
-  // danger halo
-  const g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(COL.danger, .12 * ba)); g.addColorStop(1, rgba(COL.danger, 0));
+  // danger halo (in your colour once you can eat it)
+  const hc = b.prey ? tcol : COL.danger, g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();
+  if (b.prey) {   // outgrown: the edible ring, pulsing, and it shows its belly
+    ctx.setLineDash([6 * LW, 7 * LW]); ctx.lineDashOffset = T * 40 * LW; ctx.strokeStyle = rgba(tcol, (.55 + .35 * Math.sin(T * 7)) * ba); ctx.lineWidth = 2 * LW;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 1.3, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    drawForm(form, b.x, b.y, b.r, T * 1.4, b.h, b.seed, ba, null, 0);
+    for (const p of b.pts) if (p.hp > 0) drawWeak(G, b, p, false, ba * .6);
+    return;
+  }
   const tk = .25 + .1 * Math.sin(T * 3) + b.flinch * 2;
   let bx = b.x, by = b.y, scale = 1 + b.gulp * .35 - b.flinch * .25;
 
