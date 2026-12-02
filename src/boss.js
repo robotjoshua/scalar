@@ -33,7 +33,8 @@ export const HINT = {
 };
 // sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
 // a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
-export const ARRIVE_K = 2, CHUNK_K = .5, CHUNK_FOOD = .3, FLOOR_K = .6, NPTS = 3;   // fully broken: .5, edible even from your floor
+// (2026-12-02, Bob: "make the apex bigger on screen": ARRIVE_K 2 -> 3, so it comes in 1.7x your width, not 1.4x)
+export const ARRIVE_K = 3, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .35, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
 export const FED_K = .15;   // what it can put back on by eating hunters
 const HPK = { spawner: 1.4, chaser: 1.7, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
 const HP_K = .5;
@@ -144,13 +145,16 @@ export function updateBoss(G, b, dt) {
   const lim = ARENA - b.r * (b.kind === 'turret' ? 1.1 : .5), rr = hyp(b.x, b.y);
   if (rr > lim) {
     b.x *= lim / rr; b.y *= lim / rr;
-    if (b.kind === 'chaser' && b.ph === 'lunge') {   // slammed into the arena wall: stunned, back wide open
-      b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.hit();
-      G.burst(b.x + Math.cos(b.dir) * b.r, b.y + Math.sin(b.dir) * b.r, COL.wht, 24, 300, .6);
-      G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .8, col: COL.wht, blast: b.r * .8 });
-      const q = weakest(b); if (q) G.hitWeak(q, q.max * CRACK_K);   // the twist: the wall cracks it
-    }
+    slam(G, b);
   }
+}
+// a chaser lunging into a wall (the arena's edge, or a membrane wall: game.js calls this too): stunned, back wide open
+export function slam(G, b) {
+  if (b.kind !== 'chaser' || b.ph !== 'lunge') return;
+  b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.hit();
+  G.burst(b.x + Math.cos(b.dir) * b.r, b.y + Math.sin(b.dir) * b.r, COL.wht, 24, 300, .6);
+  G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .8, col: COL.wht, blast: b.r * .8 });
+  const q = weakest(b); if (q) G.hitWeak(q, q.max * CRACK_K);   // the twist: the wall cracks it
 }
 
 function flee(G, b, dt, dx, dy) {
@@ -158,7 +162,7 @@ function flee(G, b, dt, dx, dy) {
   let a = Math.atan2(-dy, -dx) + .5 * Math.sin(b.t * .7 + b.seed);
   if (hyp(b.x, b.y) > ARENA * .7) { const out = Math.atan2(b.y, b.x); a = out + PI / 2 * (angDiff(a, out) > 0 ? 1 : -1) + PI * .15 * (angDiff(a, out) > 0 ? 1 : -1); }   // slides along the edge instead of pinning itself
   b.h += clamp(angDiff(a, b.h), -dt * 2.5, dt * 2.5);
-  const sp = 340 * (P.r / R0) ** .08 * .72 * clamp((b.pt - .6) * 1.5, .15, 1);   // a beat of shock, then a little slower than you
+  const sp = 340 * (P.r / R0) ** .08 * .72 * clamp((b.pt - .6) * 1.5, .15, 1) * clamp(1.25 - b.pt / 8, .3, 1);   // a beat of shock, a little slower than you, then it tires (after ~8 s it crawls)
   b.vx += (Math.cos(b.h) * sp - b.vx) * k; b.vy += (Math.sin(b.h) * sp - b.vy) * k;
   b.x += b.vx * dt; b.y += b.vy * dt; b.rot += dt * .3;
   if (b.trail.length) b.trail.length -= 2;

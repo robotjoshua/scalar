@@ -414,7 +414,7 @@ function update(rdt) {
   { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf);
     // boss fights frame the boss and you (not the whole arena)
     const near = boss ? clamp(1.6 - Math.hypot(boss.x - P.x, boss.y - P.y) * VS / Math.max(W, H), 0, 1) : 0;   // the apex close by: the camera leans out to show it (it never locks)
-    bossCam += (near * .5 - bossCam) * (1 - Math.exp(-dt * 2.2));
+    bossCam += (near * .8 - bossCam) * (1 - Math.exp(-dt * 2.2));   // leans most of the way to the pair (it was .5; with APEX_ZOOM the apex would hang off the edge)
     if (boss) bossFrame();
     const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, bossView.x, k), ty = lerp(P.y + cam.ly, bossView.y, k);
     const cf = 1 - Math.exp(-dt * 7); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
@@ -661,13 +661,15 @@ function tutDraw() {
 // the box around the boss (and its telegraphs) and you, with padding, fitted to the screen below the HUD strip.
 // Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
 let bossView = { x: 0, y: 0, vs: 1 };
+const APEX_ZOOM = .8;
 function bossFrame() {
   const [x0, y0, x1, y1] = BS.bossBox(boss), pad = P.r * 1.7 + 24;
   const minx = Math.min(x0, P.x - pad), miny = Math.min(y0, P.y - pad), maxx = Math.max(x1, P.x + pad), maxy = Math.max(y1, P.y + pad);
   const top = 62, bot = LAND ? 14 : 24, side = 12;
-  // no zoom floor: boss bullets draw at least ~6 px across at any zoom (see drawWorld), so the fit always wins
+  // it leans out to fit you both, but never past APEX_ZOOM of the normal zoom, so the apex stays big on screen
+  // (2026-12-02, Bob: "make the apex bigger on screen"); the edge arrow covers whatever falls outside
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
-  const vs = clamp(Math.min((W - side * 2) / (maxx - minx), (H - top - bot) / (maxy - miny)), .05, followVS * 1.15);
+  const vs = clamp(Math.min((W - side * 2) / (maxx - minx), (H - top - bot) / (maxy - miny)), followVS * APEX_ZOOM, followVS * 1.15);
   bossView.vs = vs; bossView.x = (minx + maxx) / 2; bossView.y = (miny + maxy) / 2 - (top - bot) / 2 / vs;
 }
 function boostPool() { return Object.keys(BOOSTS).filter(k => BOOSTS[k].from <= tier || loop > 1); }
@@ -870,6 +872,12 @@ function updateAllies(dt) {
 function updateBoss(dt) {
   BS.updateBoss(G, boss, dt);
   if (!boss) return;   // a hit can reset the level
+  // walls block it as they block you (so a fleeing apex can't shelter behind one); a chaser lunging into one slams
+  for (const h of hazards) {
+    if (h.kind !== 'wall') continue;
+    const [d, qx, qy] = segDist(boss.x, boss.y, h), w = boss.r * .85;
+    if (d < w) { const nx = (boss.x - qx) / (d || 1), ny = (boss.y - qy) / (d || 1); boss.x += nx * (w - d); boss.y += ny * (w - d); const vn = boss.vx * nx + boss.vy * ny; if (vn < 0) { boss.vx -= vn * nx; boss.vy -= vn * ny; } BS.slam(G, boss); }
+  }
   for (const q of bBullets) {
     q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
     if (Math.hypot(q.x - P.x, q.y - P.y) < P.r * .75 + q.r && P.inv <= 0) { q.life = 0; hit(q); if (!boss) return; }
