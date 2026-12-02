@@ -13,7 +13,7 @@
 export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
-  let noiseBuf = null, windBuf = null, kickBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
+  let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
   let sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
@@ -140,7 +140,7 @@ export const Mus = (() => {
   // the bass bus's overtones (see build). A phone or tablet speaker plays almost nothing under ~300 Hz, so there
   // the bass is driven hard into overtones and its sub is turned down; a laptop or headphones get a milder version
   const ON_PHONE = (() => { try { return /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); } catch (e) { return false; } })();
-  const PH = ON_PHONE ? { dry: .22, drive: 12, body: .8, bite: .3, out: .5 } : { dry: .5, drive: 8, body: .25, bite: .1, out: .7 };   // out: final level, so both land at the same loudness
+  const PH = ON_PHONE ? { dry: .25, drive: 9, body: 2.5, bite: .4, out: .44, dbl: 1 } : { dry: .5, drive: 5, body: .25, bite: .08, out: .7, dbl: 0 };   // dbl: a clean copy of each bass note two octaves up, where a phone speaker plays   // out: final level, so both land at the same loudness
   const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
   // Generated scales past GALAXY play as a triumph (2026-12-02, Bob: "speed up and make the generated scales more
   // triumphant"): a march tempo, the copied mode turned bright, a heroic chord walk, a brass-like lead carrying the
@@ -264,7 +264,7 @@ export const Mus = (() => {
     master = ac.createGain(); master.gain.value = .9;
     musG = ac.createGain(); sfxG = ac.createGain(); mix = ac.createGain(); mix.gain.value = trim(); musG.connect(mix); mix.connect(master); sfxL = ac.createGain(); sfxG.connect(sfxL); sfxL.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .7;
-    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .004; comp.release.value = .22;
+    const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .01; comp.release.value = .25;
     const out = ac.createGain(); out.gain.value = PH.out;   // music around -21 dBFS: comfortable on headphones at half volume
     const lim = ac.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = .001; lim.release.value = .1;   // a fast safety catch so nothing clips
     master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(lim); lim.connect(ac.destination);
@@ -279,20 +279,21 @@ export const Mus = (() => {
     // bass bus: dry, plus a saturated copy band-passed to 250-1600 Hz so a phone speaker
     // plays the bass's overtones and the ear fills in the fundamental
     // driven hard first: the bass and kicks are quiet, and a gentle curve at their level makes almost no overtones.
-    // Two bands of overtones: a body around 250-700 Hz and a bite around 700-2600 Hz (2026-12-02, after Bob's mixes
+    // Two bands of overtones: a body around 350-900 Hz and a bite around 900-2000 Hz (2026-12-02, after Bob's mixes
     // took the pad and arp out, the bass bus is what carries each scale on a phone)
     bassBus = ac.createGain(); const bd = ac.createGain(); bd.gain.value = PH.dry; bassBus.connect(bd); bd.connect(musG);
     const pre = ac.createGain(), ws = ac.createWaveShaper(), curve = new Float32Array(2048);
     pre.gain.value = PH.drive;
     for (let i = 0; i < curve.length; i++) { const x = i / 1023.5 - 1; curve[i] = Math.tanh(x * 2.5) / Math.tanh(2.5); }
-    ws.curve = curve; ws.oversample = '2x';
+    ws.curve = curve; ws.oversample = '4x';
     const band = (lo, hi, g) => { const h = ac.createBiquadFilter(), l = ac.createBiquadFilter(), o = ac.createGain(); h.type = 'highpass'; h.frequency.value = lo; l.type = 'lowpass'; l.frequency.value = hi; o.gain.value = g; ws.connect(h); h.connect(l); l.connect(o); o.connect(musG); };
     bassBus.connect(pre); pre.connect(ws);
-    band(220, 700, PH.body); band(700, 2600, PH.bite);
+    band(350, 900, PH.body); band(900, 2000, PH.bite);   // both above ~350 Hz, where a phone speaker starts
     // one bus per layer, so a mix can set each one (Mus.mix, and a row's own `mix`). Wet layers feed the
     // echo after their fader, so a muted layer leaves no echo behind
     const bus = (to, wet = 0) => { const g = ac.createGain(); g.connect(to); if (wet) { const w = ac.createGain(); w.gain.value = wet; g.connect(w); w.connect(mSend); } return g; };
-    LB = { pad: bus(musG, .25), lead: bus(musG, 1), arp: bus(musG, 1), tex: bus(musG, 1), beatH: bus(musG), beatK: bus(bassBus), bass: bus(bassBus), apexK: bus(bassBus), apexH: bus(musG, .5), sfx: sfxL };
+    LB = { pad: bus(musG, .25), lead: bus(musG, 1), arp: bus(musG, 1), tex: bus(musG, 1), beatH: bus(musG), beatK: bus(musG), bass: bus(bassBus), bassHi: bus(musG), apexK: bus(bassBus), apexKick: bus(musG), apexH: bus(musG, .5), sfx: sfxL };
+    // (kicks, beatK and apexKick, go straight to the music bus: through the bass drive their click clipped into a crackle)
     // apex layer: kick + filtered saw ostinato, faded in and out as one, through the bass bus
     bossG = ac.createGain(); bossG.gain.value = 0; bossG.connect(LB.apexK);
     bossF = ac.createBiquadFilter(); bossF.type = 'lowpass'; bossF.frequency.value = 600; bossF.Q.value = 5; bossF.connect(bossG);
@@ -303,13 +304,40 @@ export const Mus = (() => {
     kickBuf = ac.createBuffer(1, sr * .4, sr); d = kickBuf.getChannelData(0);
     for (let i = 0, ph = 0; i < d.length; i++) {
       const t = i / sr; ph += 2 * Math.PI * (50 + 130 * Math.exp(-t * 30)) / sr;
-      d[i] = Math.sin(ph) * Math.exp(-t * 8) * .85 + Math.sin(ph * 2.02) * Math.exp(-t * 18) * .3 + (Math.random() * 2 - 1) * Math.exp(-t * 300) * .3;
+      d[i] = Math.sin(ph) * Math.exp(-t * 8) * .8 + Math.sin(ph * 2.02) * Math.exp(-t * 18) * .25
+        + Math.sin(2 * Math.PI * 230 * t) * Math.exp(-t * 30) * .3                              // the knock, ~230 Hz
+        + Math.sin(2 * Math.PI * 1150 * t) * Math.exp(-t * 110) * .22 * Math.min(1, t / .0003)   // a clean tonal beater a phone speaker plays
+        + (Math.random() * 2 - 1) * Math.exp(-t * 400) * .08 * Math.min(1, t / .0005);         // a soft click, faded in
     }
+    { let pk = 0; for (const v of d) pk = Math.max(pk, Math.abs(v)); for (let i = 0; i < d.length; i++) d[i] *= .95 / pk; }
+    for (let i = 0, m = 64; i < m; i++) d[d.length - 1 - i] *= i / m;   // no step at the tail
+    // the rest of the kit, rendered once like the kick (2026-12-02, Bob: the crackle was the snare and cymbals, which
+    // were bare white-noise bursts). Cymbals: six detuned square tones, the classic drum-machine metal, filtered high
+    // when played. Snare: a tuned body plus softened noise. Every hit fades in and out, so nothing ticks.
+    const fin = (d, a = .0006) => { const n = a * sr | 0; for (let i = 0; i < n && i < d.length; i++) d[i] *= i / n; for (let i = 0, m = 96; i < m; i++) d[d.length - 1 - i] *= i / m; };
+    const norm = d => { let pk = 0; for (const v of d) pk = Math.max(pk, Math.abs(v)); for (let i = 0; i < d.length; i++) d[i] *= .95 / (pk || 1); };
+    const metal = (len, decay, wash) => {
+      const b = ac.createBuffer(1, sr * len | 0, sr), d = b.getChannelData(0), F = [205.3, 304.4, 369.6, 522.7, 540, 800].map(f => f * 1.6), P = F.map(() => Math.random());
+      for (let i = 0, lp = 0; i < d.length; i++) {
+        const t = i / sr; let v = 0;
+        for (let k = 0; k < 6; k++) { const w = 2 * Math.PI * (t * F[k] + P[k]); v += Math.sin(w) + Math.sin(3 * w) / 3 + Math.sin(5 * w) / 5 + Math.sin(7 * w) / 7; }   // squares built from 4 harmonics: no aliasing grit
+        lp += .5 * ((Math.random() * 2 - 1) - lp);
+        d[i] = (v / 6 * (1 - wash) + lp * wash) * Math.exp(-t * decay);
+      }
+      fin(d); norm(d); return b;
+    };
+    hatBuf = metal(.09, 55, .25); crashBuf = metal(1.6, 2.6, .5);
+    snareBuf = ac.createBuffer(1, sr * .25 | 0, sr); d = snareBuf.getChannelData(0);
+    for (let i = 0, lp = 0; i < d.length; i++) {
+      const t = i / sr; lp += .3 * ((Math.random() * 2 - 1) - lp);   // noise softened (a one-pole lowpass takes the fizz off)
+      d[i] = (Math.sin(2 * Math.PI * 190 * t) * .55 + Math.sin(2 * Math.PI * 330 * t) * .25) * Math.exp(-t * 28) + lp * 1.6 * Math.exp(-t * 17);
+    }
+    fin(d, .0004); norm(d);
     setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; bossT0 = -1; prey = false;
     applyMix(.001);
   }
   // the mix: a level per layer (1 = as written), the page's or test's levels x the scale row's own `mix`
-  const LAYER = { pad: ['pad'], lead: ['lead'], arp: ['arp'], bass: ['bass'], beat: ['beatH', 'beatK'], tex: ['tex'], apex: ['apexK', 'apexH'], sfx: ['sfx'] };
+  const LAYER = { pad: ['pad'], lead: ['lead'], arp: ['arp'], bass: ['bass', 'bassHi'], beat: ['beatH', 'beatK'], tex: ['tex'], apex: ['apexK', 'apexKick', 'apexH'], sfx: ['sfx'] };
   const level = k => Math.max(0, (userMix[k] ?? 1) * (((SCALES[tier] || {}).mix || {})[k] ?? 1));
   function applyMix(tc = .05) {
     if (!LB) return; const t = ac.currentTime;
@@ -365,9 +393,9 @@ export const Mus = (() => {
   }
   function noise(t, dur, g, freq = 7000, buf = noiseBuf, q = 1.2, out = cur) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
-    s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
-    e.gain.setValueAtTime(g, t); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
-    s.connect(f); f.connect(e); e.connect(out); s.start(t); s.stop(t + dur + .02);
+    s.buffer = buf; s.loop = true; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;   // loops: long hits used to run off the 0.5 s buffer and stop dead
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + Math.min(.0015, dur / 4)); e.gain.exponentialRampToValueAtTime(.0001, t + dur);   // fade in: a hard start ticks
+    s.connect(f); f.connect(e); e.connect(out); s.start(t, Math.random() * .4); s.stop(t + dur + .02);
   }
   // a pop (2026-12-02, Bob: "snappy crisp sounds of pops"): a sine that snaps down from 2.4x its pitch in ~20 ms
   // and is gone in ~60 ms, with a short bright click on top. One oscillator; pitched where a phone speaker is loud
@@ -378,7 +406,15 @@ export const Mus = (() => {
     o.connect(e); e.connect(cur); o.start(t); o.stop(t + dur + .02);
     if (click) noise(t, .012, g * click, 6000, noiseBuf, .7);
   }
-  function kick(t, g = 1, out = bossG, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = rate; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
+  function drum(buf, t, g, hp, out, rate = 1) {
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
+    s.buffer = buf; s.playbackRate.value = rate; f.type = 'highpass'; f.frequency.value = hp; e.gain.value = g;
+    s.connect(f); f.connect(e); e.connect(out); s.start(t);
+  }
+  const hat = (t, g, out, open = 1) => drum(hatBuf, t, g, 6500, out, open > 1 ? .9 : 1.05);
+  const snare = (t, g, out) => drum(snareBuf, t, g, 140, out);
+  const crash = (t, g, out) => drum(crashBuf, t, g, 3500, out);
+  function kick(t, g = 1, out = LB.apexKick, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = rate; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
   // a noise band that swells up and back down over dur, filter sweeping with it (wind, risers)
   function swell(t, dur, g, f0, f1, peak = .5, out = cur) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -418,7 +454,7 @@ export const Mus = (() => {
     }
     if (intro > 0) {   // the bar after a scale change: pad and riser only
       intro--;
-      if (intro === 0) { noise(t + d, 1.2, .05, 6000, noiseBuf, 1.2, LB.beatH); kick(t + d, .5, LB.beatK); }
+      if (intro === 0) { crash(t + d, .09, LB.beatH); kick(t + d, .5, LB.beatK); }
       return;
     }
     // apex layer timing: how long it has been here
@@ -444,7 +480,11 @@ export const Mus = (() => {
     }
     // bass (the apex ostinato takes its place once it has built up)
     const B = sp.bass, bn = B.shape[q];
-    if (stage < 1 && bn !== null && on('bass')) pluck(mtof(root + 12 * (B.oct || 0) + bn), t, B.dur * d, B.g * (sec ? .6 + inten * .4 : .6), B.w, false, B.slide || 0, B.att, LB.bass);
+    if (stage < 1 && bn !== null && on('bass')) {
+      const bf = mtof(root + 12 * (B.oct || 0) + bn), bg = B.g * (sec ? .6 + inten * .4 : .6);
+      pluck(bf, t, B.dur * d, bg, B.w, false, B.slide || 0, B.att, LB.bass);
+      if (PH.dbl) pluck(bf * 4, t, Math.min(B.dur, 3) * d, bg * PH.dbl, 'triangle', false, B.slide || 0, Math.max(.004, B.att || 0), LB.bassHi);
+    }
     else if (stage < 1 && sec && p === 7 && q === 14 && on('bass')) pluck(mtof(base() + sp.prog[0] - 1), t, 1.5 * d, B.g * .7, B.w, false, 0, B.att, LB.bass);   // walk into the next phrase
     // arpeggio, quiet while a stinger plays, thinner under the theme and the apex layer
     const A = sp.arp, ev = A.every || 1, thin = (v ? Math.max(.25, .7 - 1.2 * T.notes.length / 32) : 1) * (sec === 0 ? .6 : 1) * (stage === 0 ? 0 : stage > 0 && stage < 3 ? .4 : 1);
@@ -463,15 +503,15 @@ export const Mus = (() => {
     else if (beat && on('beat')) {
       // the beat grows with the section: a kick a bar → two with a push → four on the floor
       if (sec >= 1 && (q === 0 || (sec >= 2 && q === 8) || (sec >= 2 && q === 10 && p % 2) || (sec === 3 && q % 4 === 0))) kick(t, sec === 1 ? .35 : .45, LB.beatK);
-      if (sec >= 1 && q % 4 === 2) noise(t, .05, .02 + .018 * inten, 7000, noiseBuf, 1.2, LB.beatH);
-      if (sec >= 2 && q % 2 === 1 && pat[(s + 5) % 16] < (sec === 3 ? .8 : .45)) noise(t, .03, .012, 9000, noiseBuf, 1.2, LB.beatH);
-      if (sec >= 2 && (sp.bpm >= 100 ? q % 8 === 4 : q === 8)) noise(t, .13, .045, 1800, noiseBuf, .8, LB.beatH);   // a snap on the backbeat
-      if (sec >= 1 && p === 7 && q >= 12) noise(t, .05, .015 + (q - 12) * .008, 3000 + (q - 12) * 1500, noiseBuf, 1.2, LB.beatH);   // fill into the next phrase
+      if (sec >= 1 && q % 4 === 2) hat(t, .04 + .03 * inten, LB.beatH);
+      if (sec >= 2 && q % 2 === 1 && pat[(s + 5) % 16] < (sec === 3 ? .8 : .45)) hat(t, .02, LB.beatH);
+      if (sec >= 2 && (sp.bpm >= 100 ? q % 8 === 4 : q === 8)) snare(t, .09, LB.beatH);   // the snare on the backbeat
+      if (sec >= 1 && p === 7 && q >= 12) snare(t, .025 + (q - 12) * .015, LB.beatH);   // a snare roll into the next phrase
     } else if (sec >= 2 && on('beat')) {
       if (q % 8 === 6 && pat[(q + 2) % 16] < .7) noise(t, .04, .014, 1400, noiseBuf, 6, LB.beatH);   // a soft wooden tick
       if (p === 7 && q === 0) swell(t, 16 * d, .035, 500, 3000, .95, LB.tex);                       // breathe into the next phrase
     }
-    if (sec >= 2 && p === 0 && q === 0 && !bossLive) noise(t, 1.4, .03, 6500, noiseBuf, 1.2, LB.beatH);   // a wash on the phrase's downbeat
+    if (sec >= 2 && p === 0 && q === 0 && !bossLive && on('beat')) crash(t, .045, LB.beatH);   // a crash on the phrase's downbeat
     // danger: a heartbeat through the bass bus, so it's felt on a phone too
     if (danger > .12 && !bossLive && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), LB.beatK, .85);
   }
@@ -485,9 +525,9 @@ export const Mus = (() => {
     }
     const hard = stage >= 2;
     if (q % 4 === 0) kick(t, hard ? .7 : .55);
-    if (q % 4 === 2) noise(t, .05, hard ? .07 : .045, 8000, noiseBuf, 1.2, LB.apexH);
-    if (hard && q % 2 === 1 && patB[q] < .8) noise(t, .03, .04, 10000, noiseBuf, 1.2, LB.apexH);
-    if (hard && q % 8 === 4) noise(t, .14, .11, 1800, noiseBuf, .8, LB.apexH);                              // a snap on the backbeat
+    if (q % 4 === 2) hat(t, hard ? .1 : .07, LB.apexH);
+    if (hard && q % 2 === 1 && patB[q] < .8) hat(t, .04, LB.apexH);
+    if (hard && q % 8 === 4) snare(t, .15, LB.apexH);                                                         // the snare on the backbeat
     if (stage === 2 && q === 0 && p % 4 === 0) swell(t, 64 * d, .05, 400, 5000, .98, LB.apexH);            // a riser into each ratchet
     const rat = stage === 2 ? Math.min(3, 1 + ((bt - 20) / (64 * d) | 0)) : 0;   // a semitone up every 4 bars, up to +3
     const oe = S().bpm < 95 ? 1 : 2;
@@ -526,12 +566,12 @@ export const Mus = (() => {
     [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t0 + i * d, d * 2.5, .05, w, true));
     swell(t0, d * 7.5, .045, 700, 3200, .93);
     const tc = t0 + d * 7; [12, 16, 19].forEach(n => pluck(mtof(r + n), tc, 1.6, .035, 'triangle', true, 0, .01));
-    noise(tc, .7, .07, 5000); kick(tc, .7, cur);
+    crash(tc, .2, cur); kick(tc, .7, cur);
     stingUntil = tc + .6;
   }
   function killSting() {
     const t0 = now(), d = Math.min(spb() * 2, .2), r = base();
-    kick(t0, 1, cur); noise(t0, .9, .1, 2500);
+    kick(t0, 1, cur); crash(t0, .26, cur);
     [0, 7, 12, 16].forEach(n => pluck(mtof(r + 12 + n), t0, .5, .04, 'sawtooth', true));
     [12, 19, 24].forEach(n => pluck(mtof(r + 12 + n), t0 + d, 1.2, .04, 'triangle', true, 0, .01));
     stingUntil = t0 + d + .8;
