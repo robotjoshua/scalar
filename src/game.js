@@ -146,7 +146,7 @@ function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
 }
 function topUp(initial = false) {
   const TI = TIERS[tier];
-  const wantFood = Math.max(45, 90 - (loop - 1) * 10);
+  const wantFood = Math.max(45, 90 - (loop - 1) * 10) >> (boss && boss.kind !== 'devourer' ? 1 : 0);   // a boss fight thins the field
   while (foods.length < wantFood) { const [x, y] = farPoint(initial ? 120 : 380); foods.push({ x, y, vx: rnd(-10, 10), vy: rnd(-10, 10), r: rnd(6, 10), seed: rnd(0, 9), born: initial ? 1 : 0 }); }
   const need = {}; for (const ty of recipe) need[ty] = (need[ty] || 0) + 1;
   for (const ty in need) { let have = pieces.filter(p => p.type === ty).length; while (have++ < 2) addPiece(ty, initial); }
@@ -177,7 +177,9 @@ function isNeeded(type) {
 function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass); }
 const comboMult = () => 1 + .25 * Math.min(combo - 1, 12);
 function bumpCombo() { combo = comboT > 0 ? combo + 1 : 1; comboT = 1.4; return comboMult(); }
-function burst(x, y, col, n, sp, life = .6) { for (let i = 0; i < n; i++) { const a = rnd(0, TAU), s = rnd(.3, 1) * sp; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life, max: life, col }); } }
+function burst(x, y, col, n, sp, life = .6) {
+  if (!gfx.gl) { n = Math.ceil(n * .45); if (parts.length > 160) return; }   // phones: fewer sparks
+  for (let i = 0; i < n; i++) { const a = rnd(0, TAU), s = rnd(.3, 1) * sp; parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life, max: life, col }); } }
 
 // ------------------------------------------------------------------ input
 const ptr = { x: 0, y: 0, on: false }, keys = {};
@@ -345,7 +347,7 @@ function update(rdt) {
       }
       if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }
     }
-    for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
+    if (!boss) for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
     hazards = hazards.filter(h => !h.dead);
     for (const e of enemies) {
       if (b.life <= 0 || e.dead || b.hit.has(e)) continue;
@@ -449,7 +451,7 @@ function update(rdt) {
   // --- food
   const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw'));
   for (const f of foods) {
-    f.born = Math.min(1, f.born + dt * 2);
+    if (f.out) { if ((f.born -= dt * 1.2) <= 0) { f.dead = true; continue; } } else f.born = Math.min(1, f.born + dt * 2);
     const [fx, fy] = flow(f.x, f.y);
     f.vx += (rnd(-1, 1) * 20 + fx) * dt; f.vy += (rnd(-1, 1) * 20 + fy) * dt; f.vx *= .985; f.vy *= .985;
     f.x += f.vx * dt; f.y += f.vy * dt;
@@ -713,6 +715,8 @@ function spawnBoss() {
   for (const e of enemies) { burst(e.x, e.y, COL.danger, 14, 200, .5); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .7, col: COL.danger }); }
   enemies = [];
   boss = BS.makeBoss(G, LAND);
+  // clear the stage: half the food drifts away (not when the boss races you for it); hazards fade and go quiet
+  if (boss.kind !== 'devourer') foods.forEach((f, i) => { if (i & 1) f.out = true; });
   banner = 'b:' + tier; bannerT = 2.6; shake = 1; Mus.rise(); Mus.boss(true);
 }
 const wpPos = p => BS.wpPos(boss, p);
@@ -755,6 +759,7 @@ function hazardHit(fx, fy, frac) {
   if (P.mass > 1.2) grow(-Math.max(.3, P.mass * frac * (.7 ** mu('skin'))));
 }
 function updateHazards(dt) {
+  if (boss) return;   // the stage is cleared for the fight
   for (const h of hazards) {
     if (h.kind === 'zap' || h.kind === 'wall') {
       const [d, qx, qy] = segDist(P.x, P.y, h);
@@ -953,7 +958,7 @@ function setComplete() {
 
 // ------------------------------------------------------------------ render
 function drawBackground(ti) {
-  const c = TIERS[ti].col;
+  const c = TIERS[ti].col, calm = ease(clamp(bossCam, 0, 1));
   for (const d of dust) {
     const pf = .25 + d.z * .75, x = d.x + cam.x * (1 - pf), y = d.y + cam.y * (1 - pf);
     ctx.fillStyle = rgba(mix(c, COL.wht, .3), (.12 + d.z * .35) * A);
@@ -961,14 +966,14 @@ function drawBackground(ti) {
   }
   // (gradient fills are the costly part of a frame on the canvas 2D fallback: skip what isn't on screen)
   const vx = W / 2 / VS, vy = H / 2 / VS;
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < (calm > .95 ? 0 : 9); i++) {
     const bx = Math.sin(i * 12.9) * ARENA * .7 + cam.x * .55, by = Math.cos(i * 7.3) * ARENA * .7 + cam.y * .55, br = 180 + i * 40;
     if (Math.abs(bx - cam.x) > vx + br || Math.abs(by - cam.y) > vy + br) continue;
-    const g = ctx.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, rgba(c, .05 * A)); g.addColorStop(1, rgba(c, 0));
+    const g = ctx.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, rgba(c, .05 * A * (1 - calm))); g.addColorStop(1, rgba(c, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
   }
   // currents
-  ctx.strokeStyle = rgba(c, .22 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+  ctx.strokeStyle = rgba(c, .22 * A * (1 - .7 * calm)); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
   for (const s of streaks) { if (s.px === undefined) continue; const dx = s.x - s.px, dy = s.y - s.py; ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - dx * 6, s.y - dy * 6); }
   ctx.stroke();
   // the arena's edge glow: only the band itself (filling the whole disc shaded every pixel on screen), and only when in view
@@ -1109,6 +1114,13 @@ function tentacle(bx, by, px, py, pr, att, wrapS, ext, wrap, w0, col, a, ph, u) 
     if (w * .3 > R.LW * .5) { ctx.beginPath(); ctx.arc(qx, qy, w * .3, 0, TAU); ctx.fill(); }
   }
 }
+let bSpr = null;
+function bulletSprite() {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback)
+  if (bSpr) return bSpr;
+  bSpr = document.createElement('canvas'); bSpr.width = bSpr.height = 64; const c = bSpr.getContext('2d');
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, rgba([255, 255, 230], 1)); g.addColorStop(.35, rgba([255, 80, 60], .85)); g.addColorStop(1, rgba([255, 40, 40], 0));
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64); return bSpr;
+}
 function drawWorld(ti, playerA = 1) {
   drawBackground(ti);
   const TI = TIERS[ti];
@@ -1120,8 +1132,13 @@ function drawWorld(ti, playerA = 1) {
       else drawFood(g.ti, g.x, g.y, g.r, T, g.seed, TIERS[g.ti].food, ga);
     }
   }
-  for (const h of hazards) {
+  // a boss fight clears the stage: terrain and spare pieces fade back so the fight reads (and phones keep up)
+  const calm = ease(clamp(bossCam, 0, 1)), A0 = A, cvx = W / 2 / VS, cvy = H / 2 / VS;
+  A = A0 * (1 - calm);
+  for (const h of A > .02 ? hazards : []) {
     const c = h.col;
+    if (h.kind === 'zap' || h.kind === 'wall') { if (Math.max(Math.abs(h.x1 - cam.x), Math.abs(h.x2 - cam.x)) > cvx + Math.abs(h.x2 - h.x1) || Math.max(Math.abs(h.y1 - cam.y), Math.abs(h.y2 - cam.y)) > cvy + Math.abs(h.y2 - h.y1)) continue; }
+    else if (Math.abs(h.x - cam.x) > cvx + h.r || Math.abs(h.y - cam.y) > cvy + h.r) continue;
     if (h.kind === 'zap' || h.kind === 'wall') {
       const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L = Math.hypot(dx, dy), nx = -dy / L, ny = dx / L;
       if (h.kind === 'zap') {
@@ -1144,6 +1161,7 @@ function drawWorld(ti, playerA = 1) {
       if (h.kind === 'slow') { ctx.strokeStyle = rgba(c, .35 * A); ctx.lineWidth = R.LW; ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = i * 1.7 + T * .3, rr = h.r * (.3 + (i % 3) * .2); ctx.moveTo(h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr); ctx.lineTo(h.x + Math.cos(a + .4) * rr * 1.1, h.y + Math.sin(a + .4) * rr * 1.1); } ctx.stroke(); }
     }
   }
+  A = A0;
   // only what is on screen (most of the arena isn't): the camera sees W/VS by H/VS around cam
   const vx = W / 2 / VS + 30, vy = H / 2 / VS + 30;
   for (const f of foods) if (Math.abs(f.x - cam.x) < vx && Math.abs(f.y - cam.y) < vy) drawFood(ti, f.x, f.y, f.r, T, f.seed, TI.food, A * f.born);
@@ -1161,9 +1179,10 @@ function drawWorld(ti, playerA = 1) {
     if (armed_) { ctx.strokeStyle = rgba(BOOSTS.mines.col, .25 * A); ctx.lineWidth = R.LW; ctx.beginPath(); ctx.arc(mn.x, mn.y, 30, 0, TAU); ctx.stroke(); }
   }
   for (const p of pieces) {
-    const need = isNeeded(p.type);
-    drawPiece(p.type, p.x, p.y, p.r, T, p.seed, A * p.born * (need ? 1 : .32));
-    if (need) { ctx.strokeStyle = rgba(COL.wht, .22 * A * (.6 + .4 * Math.sin(T * 4 + p.seed))); ctx.lineWidth = R.LW; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.7, 0, TAU); ctx.stroke(); }
+    const need = isNeeded(p.type), pa = A * p.born * (need ? 1 : .32) * (1 - calm * (need ? .6 : 1));
+    if (pa < .02 || Math.abs(p.x - cam.x) > vx || Math.abs(p.y - cam.y) > vy) continue;
+    drawPiece(p.type, p.x, p.y, p.r, T, p.seed, pa);
+    if (need && calm < .5) { ctx.strokeStyle = rgba(COL.wht, .22 * A * (.6 + .4 * Math.sin(T * 4 + p.seed))); ctx.lineWidth = R.LW; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.7, 0, TAU); ctx.stroke(); }
   }
   for (const e of enemies) {
     const edible = P.r > e.r * 1.08;
@@ -1204,6 +1223,7 @@ function drawWorld(ti, playerA = 1) {
   if (boss) BS.drawBoss(G, boss);
   for (const q of bBullets) {
     const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
+    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
     const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
     ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
   }
@@ -1976,5 +1996,5 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0 }),
+  dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0 }),
   get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
