@@ -13,13 +13,14 @@
 </style></head>
 <body>
 <h1>SCALAR · SCORE PER SCALE</h1>
-<p>Each button renders 20 s of that scale's music offline (intensity rising from low to high) and plays it. Tap again to stop.</p>
+<p>Each button renders that scale's music offline and plays it. A scale runs 32 s with intensity rising from sparse to full (the four sections: sparse, groove, full, climax). Tap again to stop.</p>
 <div class="grid" id="g"></div>
 <script type="module">
 // Renders Mus on an OfflineAudioContext by ticking its scheduler by hand, so clips are exact and
 // don't depend on the page being focused. window.renderClip(spec) is also used by the WAV export script.
 import { Mus } from '../src/audio/music.js';
-Mus._attach(new OfflineAudioContext(1, 128, 44100));   // offline from the start, so taps here never start the live score
+Mus._attach(new OfflineAudioContext(1, 128, 44100));
+window.Mus = Mus;   // offline from the start, so taps here never start the live score
 let oscCount = 0;
 const BAC = window.BaseAudioContext || window.AudioContext, co = BAC.prototype.createOscillator;
 BAC.prototype.createOscillator = function () { oscCount++; return co.call(this); };
@@ -62,13 +63,57 @@ window.renderClip = async spec => {
   return { b64: btoa(s), osc, peak, rms: Math.sqrt(sq / d.length) };
 };
 window.countOsc = async spec => (await render(spec)).osc;
+// levels for a clip: oscillators per second, peak, RMS (dBFS), energy per band (<150, 150-350, 350-1k, 1-4k, >4k Hz),
+// phone = share above 350 Hz (what an iPhone speaker can actually play), RMS per second, brightness (% of energy above 700 Hz) and level above 700 Hz (dB, relative) per second
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+  for (let len = 2; len <= n; len <<= 1) {
+    const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a), h = len / 2;
+    for (let i = 0; i < n; i += len) for (let k = 0, cr = 1, ci = 0; k < h; k++) {
+      const ur = re[i + k], ui = im[i + k], vr = re[i + k + h] * cr - im[i + k + h] * ci, vi = re[i + k + h] * ci + im[i + k + h] * cr;
+      re[i + k] = ur + vr; im[i + k] = ui + vi; re[i + k + h] = ur - vr; im[i + k + h] = ui - vi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+    }
+  }
+}
+window.analyzeClip = async spec => {
+  const { buf, osc } = await render(spec), d = buf.getChannelData(0), n = d.length, sr = buf.sampleRate, N = 4096;
+  const bands = [150, 350, 1000, 4000, 1e9], E = bands.map(() => 0);
+  for (let s = 0; s + N < n; s += N) {
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let i = 0; i < N; i++) re[i] = d[s + i] * (.5 - .5 * Math.cos(2 * Math.PI * i / N));
+    fft(re, im);
+    for (let k = 1; k < N / 2; k++) E[bands.findIndex(b => k * sr / N < b)] += re[k] * re[k] + im[k] * im[k];
+  }
+  const tot = E.reduce((a, b) => a + b, 0), db = x => +(20 * Math.log10(x + 1e-9)).toFixed(1);
+  const bright = [], hiDb = [];
+  for (let s0 = 0; s0 + sr <= n; s0 += sr) {
+    let w = 0, fw = 0;
+    for (let s = s0; s + N <= s0 + sr; s += N / 2) {
+      const re = new Float64Array(N), im = new Float64Array(N);
+      for (let i = 0; i < N; i++) re[i] = d[s + i] * (.5 - .5 * Math.cos(2 * Math.PI * i / N));
+      fft(re, im); for (let k = 1; k < N / 2; k++) { const p = re[k] * re[k] + im[k] * im[k]; w += p; if (k * sr / N > 700) fw += p; }
+    }
+    bright.push(Math.round(100 * fw / (w || 1))); hiDb.push(+(10 * Math.log10(fw / (sr / (N / 2)) / N + 1e-12)).toFixed(1));
+  }
+  let peak = 0, sq = 0; const perSec = [];
+  for (let s = 0; s + sr <= n; s += sr) { let q = 0; for (let i = s; i < s + sr; i++) { q += d[i] * d[i]; peak = Math.max(peak, Math.abs(d[i])); } sq += q; perSec.push(db(Math.sqrt(q / sr))); }
+  return { oscPerS: +(osc / (spec.secs || 20)).toFixed(1), peak: +peak.toFixed(2), rms: db(Math.sqrt(sq / (perSec.length * sr))), bands: E.map(e => Math.round(100 * e / tot)), phone: Math.round(100 * (E[2] + E[3] + E[4]) / tot), perSec, bright, hiDb };
+};
 
 // play buttons
 let live = null, playing = null;
 const grid = document.getElementById('g');
-const clips = Mus.scales.map((n, i) => ({ label: n, sub: 'scale ' + (i + 1), spec: { tier: i } }));
-clips.push({ label: 'Boss', sub: 'SERPENT + boss layer', spec: { tier: 9, from: .8, to: .9, ev: [[3, 'boss']] } });
-clips.push({ label: 'Stingers', sub: 'flip at 4 s, boss 9–15 s', spec: { tier: 7, from: .4, to: .8, ev: [[4, 'flip'], [9, 'boss'], [15, 'unboss']] } });
+// a generated scale, made the way src/gen/scales.js makes one: a shallow copy of a hand-made row, retuned
+const HAND = 14;
+if (Mus.scales.length === HAND) Mus.scales.push({ ...Mus.scales[7], name: 'NULL REEF', root: 44, bpm: 104, mode: Mus.modes.dorian, prog: [0, -3, 2, -5] });
+window.genTier = HAND;
+const clips = Mus.scales.slice(0, HAND).map((s, i) => ({ label: s.name, sub: 'scale ' + (i + 1), spec: { tier: i, secs: 32, from: 0, to: 1 } }));
+clips.push({ label: 'Generated', sub: 'NULL REEF: ORGANISM row, retuned, mutated theme', spec: { tier: HAND, loop: 2, secs: 32, from: 0, to: 1 } });
+clips.push({ label: 'Apex', sub: 'SERPENT: arrives at 2 s, builds, outgrown at 34 s, eaten at 42 s', spec: { tier: 9, secs: 46, from: .6, to: .7, ev: [[2, 'boss'], [34, 'flip'], [42, 'unboss']] } });
+clips.push({ label: 'Apex fast', sub: 'QUARK: the same at 140 bpm', spec: { tier: 0, secs: 46, from: .6, to: .7, ev: [[2, 'boss'], [34, 'flip'], [42, 'unboss']] } });
+clips.push({ label: 'Scale change', sub: 'PROTEIN → CELL at 8 s', spec: { tier: 3, secs: 18, from: .55, to: .55, ev: [[8, 'tier', 4], [8.05, 'inten', .1]] } });
+clips.push({ label: 'Stingers', sub: 'flip at 4 s, apex 9–15 s', spec: { tier: 7, from: .4, to: .8, ev: [[4, 'flip'], [9, 'boss'], [15, 'unboss']] } });
 clips.push({ label: 'Loop 2', sub: 'QUARK, a step higher', spec: { tier: 0, loop: 2, secs: 12 } });
 for (const c of clips) {
   const b = document.createElement('button'); b.innerHTML = `${c.label}<small>${c.sub}</small>`; grid.appendChild(b);
