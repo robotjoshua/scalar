@@ -14,7 +14,7 @@ export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
-  let sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
+  let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const MODE = {
@@ -28,7 +28,8 @@ export const Mus = (() => {
   // arp: w type, oct register, dens/up (chance per step, base and with intensity), dur (in 16th steps), g level,
   //      style (how notes are picked), every (only every n steps), len (polymeter), slide (pitch ratio), att, cut.
   // bass: shape (16 steps, semitones or _ for rest), dur in steps. tex: extra texture. hat: this scale has a beat.
-  // vol: level trim in dB so every scale sits at about the same loudness (re-levelled after Bob's mixes, capped at +6 dB of lift).
+  // vol: level trim in dB so every scale sits at about -21 dBFS on desktop; volPhone: the extra correction on phones and
+  // tablets, whose bass is processed differently (both measured 2026-12-02 with test/audio.html).
   // mix: level per layer (pad, lead, arp, bass, beat, tex, apex, room = echo, sfx, master; 1 = as written, 0 = off),
   //      Bob's mixes from the SCORE listening page (2026-12-02). A layer at 0 isn't played at all (no oscillators).
   // theme: 2 bars of 16th steps, one token per step: a mode degree (0 = tonic, mode length = octave up,
@@ -38,98 +39,98 @@ export const Mus = (() => {
   // Oscillators per step stay around the old budget: every voice here is one oscillator per note,
   // and the arp thins out while the theme plays.
   const SCALES = [
-    { name: 'QUARK', vol: 2.2, root: 45, bpm: 140, mode: MODE.minPent, prog: [0, 0, 5, -2], tex: 'click', hat: true,      // fast, clicky triangles
+    { name: 'QUARK', vol: 0.9, volPhone: 4.6, root: 45, bpm: 140, mode: MODE.minPent, prog: [0, 0, 5, -2], tex: 'click', hat: true,      // fast, clicky triangles
       pad: { w: ['triangle', 'triangle', 'square'], iv: [0, 12, 19], det: [-6, 6, 0], cut: 700, open: 2600, q: 2, g: .55 },
       arp: { w: 'triangle', oct: 2, dens: .3, up: .45, dur: .9, g: .05, style: 'pp' },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, 12, _, 0, _, _, _, 7, _, _, _], dur: 1.5, g: .13 },
       theme: '5 . . 4 . 3 . . 4 - - . 2 - - .   5 . . 4 . 3 . . 7 - - . 5 - - -',
       lead: { w: 'square', g: .042, rel: .8, cut: 3200 },
       mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'NUCLEUS', vol: 2.5, root: 47, bpm: 128, mode: MODE.aeol, prog: [0, -4, 3, -2], tex: _, hat: true,             // pulsing, bound
+    { name: 'NUCLEUS', vol: 1.3, volPhone: 3.6, root: 47, bpm: 128, mode: MODE.aeol, prog: [0, -4, 3, -2], tex: _, hat: true,             // pulsing, bound
       pad: { w: ['square', 'square', 'sawtooth'], iv: [0, 7, 12], det: [-10, 10, 0], cut: 420, open: 1800, q: 6, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .4, dur: 1.2, g: .035, style: 'oct', every: 2, cut: 2600 },
       bass: { w: 'sine', shape: [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 12, _], dur: 1.1, g: .13 },
       theme: '0 . 0 . 2 . 0 . 4 - 3 - 2 - - .   0 . 0 . 2 . 0 . -1 - 0 - - - - .',
       lead: { w: 'square', g: .04, rel: .9, cut: 2400 },
       mix: { pad: 0, lead: .59, arp: .96, tex: .66, apex: .93, room: 0, sfx: .96 } },
-    { name: 'ATOM', vol: 5, root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
+    { name: 'ATOM', vol: 13.4, volPhone: -5.2, root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 16], det: [0, 4, -4], cut: 1200, open: 2400, q: 1, g: .8 },
       arp: { w: 'sine', oct: 2, dens: .45, up: .4, dur: 3, g: .05, style: 'pp' },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 7, _, _, _, _, _, _, _], dur: 6, g: .15 },
       theme: '4 - - - 3 - 4 - 6 - - - - - - .   7 - - - 6 - 4 - 3 - - - - - - .',
       lead: { w: 'triangle', g: .07, att: .004, rel: 2.2, cut: 4000 },
       mix: { pad: 0, lead: .3, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'PROTEIN', vol: 5.1, root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
+    { name: 'PROTEIN', vol: 7.5, volPhone: 1.7, root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
       pad: { w: ['sawtooth', 'sawtooth', 'triangle'], iv: [0, 10, 15], det: [-8, 8, 0], cut: 500, open: 2000, q: 4, g: .55 },
       arp: { w: 'triangle', oct: 1, dens: .5, up: .4, dur: 1.5, g: .05, style: 'fold', len: 12 },
       bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 7, _, _, 0, _, _, 10, _, _, _], dur: 1.6, g: .13 },
       theme: '0 . 2 3 . 4 3 . 2 0 . 2 - - . .   0 . 2 3 . 4 5 . 6 4 - - - - . .',
       lead: { w: 'triangle', g: .065, rel: 1, cut: 2800 },
       mix: { pad: 0, lead: .44, arp: 0, bass: .73, beat: .63, tex: .66, apex: .84, room: .77, sfx: .77, master: .83 } },
-    { name: 'CELL', vol: 4.5, root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
+    { name: 'CELL', vol: 12.2, volPhone: -5.1, root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 14], det: [-5, 5, 12], cut: 600, open: 1600, q: 8, g: .75, lfo: [.35, 300] },
       arp: { w: 'sine', oct: 2, dens: .32, up: .35, dur: 2, g: .05, style: 'rand', slide: 1.5 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 0, _, _, 7, _, _, _, _], dur: 3, g: .16, slide: .8 },
       theme: '2 - . 3 . 4 - - . 3 . 2 - - - .   0 - . 2 . 3 - - . 4 . 6 - - - -',
       lead: { w: 'sine', g: .075, att: .01, rel: 1.3, slide: 1.02, cut: 3000 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'XENOBOT', vol: 3.7, root: 46, bpm: 108, mode: MODE.whole, prog: [0, 0, -2, 2], tex: 'click', hat: true,        // mechanical, 7-step motor
+    { name: 'XENOBOT', vol: 3.5, volPhone: 2.5, root: 46, bpm: 108, mode: MODE.whole, prog: [0, 0, -2, 2], tex: 'click', hat: true,        // mechanical, 7-step motor
       pad: { w: ['square', 'sawtooth', 'square'], iv: [0, 6, 12], det: [-3, 3, 0], cut: 350, open: 1400, q: 10, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .35, dur: .8, g: .035, style: 'up', len: 7, cut: 2200 },
       bass: { w: 'sawtooth', shape: [0, _, 0, _, _, _, _, 0, _, _, 0, _, 6, _, _, _], dur: .8, g: .08 },
       theme: '0 . 0 . 3 . . 0 . 0 . 4 . . 2 .   0 . 0 . 3 . . 5 . 4 . 3 . . 1 .',
       lead: { w: 'square', g: .04, rel: .7, cut: 1800 },
       mix: { pad: 0, lead: .68, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'SWARM', vol: 3.3, root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
+    { name: 'SWARM', vol: 1.8, volPhone: 4.5, root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 0, 12], det: [-22, 22, 7], cut: 900, open: 2200, q: 3, g: .65, lfo: [6, 120] },
       arp: { w: 'sawtooth', oct: 2, dens: .38, up: .35, dur: .5, g: .032, style: 'rand', cut: 3500 },
       bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 0, _, 0, _, _, 0, _, _, 7, _], dur: 1, g: .12 },
       theme: '0 1 2 3 4 - - . 3 - 2 - 0 - - .   . . 2 3 5 - - . 4 - 6 - 5 - - -',
       lead: { w: 'sawtooth', g: .034, rel: .9, cut: 3000 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'ORGANISM', vol: 3.8, root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
+    { name: 'ORGANISM', vol: 4.6, volPhone: 1.2, root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
       pad: { w: ['triangle', 'triangle', 'sine'], iv: [0, 7, 16], det: [-6, 6, 0], cut: 800, open: 1800, q: 2, g: .8 },
       arp: { w: 'triangle', oct: 1, dens: .4, up: .4, dur: 2, g: .05, style: 'walk' },
       bass: { w: 'triangle', shape: [0, _, _, _, 4, _, _, _, 7, _, _, _, 9, _, 7, _], dur: 3, g: .15 },
       theme: '2 - 3 - 4 - - . 3 . 2 . 0 - - .   2 - 3 - 4 - 6 - 5 - - - . . . .',
       lead: { w: 'triangle', g: .07, rel: 1.2, cut: 3000 },
       mix: { pad: 0, lead: .63, arp: 0, bass: .86, beat: .85, tex: .88, apex: .93, room: .86, sfx: .86 } },
-    { name: 'LATTICE', vol: 8, root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
+    { name: 'LATTICE', vol: 13.7, volPhone: -0.8, root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
       pad: { w: ['sine', 'sine', 'triangle'], iv: [12, 19, 26], det: [0, 3, -3], cut: 2400, open: 3000, q: 1, g: .5 },
       arp: { w: 'sine', oct: 3, dens: .6, up: .35, dur: 4, g: .035, style: 'up', every: 3 },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, _, _, _, _, _, _, -5, _, _, _], dur: 6, g: .13 },
       theme: '7 . . 4 . . 6 . . 3 . . 4 - - .   7 . . 4 . . 8 . . 9 . . 7 - - .',
       lead: { w: 'sine', g: .065, att: .003, rel: 3, cut: 5000, reg: 76 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'SERPENT', vol: 5.1, root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
+    { name: 'SERPENT', vol: 4.3, volPhone: 3.6, root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
       pad: { w: ['sawtooth', 'sawtooth', 'sine'], iv: [0, 3, 7], det: [-12, 12, 0], cut: 380, open: 1500, q: 7, g: .6, lfo: [.15, 200] },
       arp: { w: 'sawtooth', oct: 1, dens: .38, up: .35, dur: 3, g: .032, style: 'snake', slide: .94, cut: 1800 },
       bass: { w: 'triangle', shape: [0, _, _, 1, _, _, 0, _, _, _, -2, _, _, _, _, _], dur: 3, g: .15, slide: .94 },
       theme: '0 - - 1 - - 0 - . . -2 - - . . .   0 - - 1 - - 3 - - 2 - 1 - 0 - .',
       lead: { w: 'sawtooth', g: .04, att: .02, rel: 1, slide: .97, cut: 1500, reg: 68 },
       mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'VORTEX', vol: 7, root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
+    { name: 'VORTEX', vol: 11.5, volPhone: 1.1, root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 12], det: [0, 5, -5], cut: 500, open: 1400, q: 3, g: .55, wind: [900, 2.5, .5, .07, 700] },
       arp: { w: 'triangle', oct: 2, dens: .22, up: .35, dur: 2, g: .045, style: 'rand', every: 2, slide: 1.12 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 12, g: .17 },
       theme: '4 - - - - - 3 - 2 - - - - - . .   4 - - - - - 5 - 6 - - - 4 - - -',
       lead: { w: 'triangle', g: .065, att: .08, rel: 1.3, cut: 2600 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'PLANET', vol: 4.2, root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
+    { name: 'PLANET', vol: 4.4, volPhone: 4.4, root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
       pad: { w: ['sawtooth', 'triangle', 'triangle'], iv: [0, 7, 12], det: [-6, 0, 6], cut: 300, open: 1200, q: 4, g: .75 },
       arp: { w: 'sine', oct: 1, dens: .3, up: .4, dur: 3, g: .065, style: 'walk', every: 2 },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, 0, _, _, _, _, _, -5, _, _, _], dur: 4, g: .18 },
       theme: '0 - - - . . 0 - 2 - - - 1 - - .   0 - - - . . -1 - -3 - - - - - - .',
       lead: { w: 'square', g: .04, att: .02, rel: 1, cut: 1300, reg: 64 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'STAR', vol: 7, root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
+    { name: 'STAR', vol: 14.8, volPhone: -9.7, root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 7, 12], det: [-20, 0, 20], cut: 600, open: 3000, q: 1.5, g: .85, glide: .8 },
       arp: { w: 'sawtooth', oct: 1, dens: .3, up: .35, dur: 6, g: .036, style: 'up', every: 2, att: .15, cut: 2400 },
       bass: { w: 'sawtooth', shape: [0, _, _, _, _, _, _, _, 0, _, _, _, _, _, _, _], dur: 7, g: .07, att: .08 },
       theme: '4 - - - - - - - 3 - - - 2 - 4 -   6 - - - - - - - 5 - - - 4 - - -',
       lead: { w: 'sawtooth', g: .04, att: .12, rel: 1.1, cut: 2200 },
       mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
-    { name: 'GALAXY', vol: 6, root: 44, bpm: 62, mode: MODE.lyd, prog: [0, 4, -3, 2], tex: 'sparkle', hat: false,          // very slow, glassy
+    { name: 'GALAXY', vol: 8.9, volPhone: -4.8, root: 44, bpm: 62, mode: MODE.lyd, prog: [0, 4, -3, 2], tex: 'sparkle', hat: false,          // very slow, glassy
       pad: { w: ['sine', 'triangle', 'sine'], iv: [12, 19, 28], det: [0, 4, -4], cut: 2000, open: 1500, q: .7, g: .7, lfo: [.1, 600], glide: 1.5, fade: 1.5 },
       arp: { w: 'sine', oct: 3, dens: .25, up: .3, dur: 8, g: .035, style: 'rand', every: 2, att: .02 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 14, g: .15, att: .3 },
@@ -140,7 +141,7 @@ export const Mus = (() => {
   // the bass bus's overtones (see build). A phone or tablet speaker plays almost nothing under ~300 Hz, so there
   // the bass is driven hard into overtones and its sub is turned down; a laptop or headphones get a milder version
   const ON_PHONE = (() => { try { return /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); } catch (e) { return false; } })();
-  const PH = ON_PHONE ? { dry: .25, drive: 9, body: 2.5, bite: .4, out: .44, dbl: 1 } : { dry: .5, drive: 5, body: .25, bite: .08, out: .7, dbl: 0 };   // dbl: a clean copy of each bass note two octaves up, where a phone speaker plays   // out: final level, so both land at the same loudness
+  const PH = ON_PHONE ? { phone: true, dry: .25, drive: 9, body: 2.5, bite: .4, out: .44, dbl: 1 } : { phone: false, dry: .5, drive: 5, body: .25, bite: .08, out: .7, dbl: 0 };   // dbl: a clean copy of each bass note two octaves up, where a phone speaker plays   // out: final level, so both land at the same loudness
   const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
   // Generated scales past GALAXY play as a triumph (2026-12-02, Bob: "speed up and make the generated scales more
   // triumphant"): a march tempo, the copied mode turned bright, a heroic chord walk, a brass-like lead carrying the
@@ -155,14 +156,14 @@ export const Mus = (() => {
     sp.bpm = Math.max(120, Math.min(148, Math.round(sp.bpm * 1.3)));
     sp.mode = BRIGHT.get(sp.mode) || sp.mode;
     sp.prog = MARCH[h % MARCH.length];
-    sp.hat = true; sp.swing = 0;
+    sp.hat = true; sp.swing = 0; sp.vol = 0; sp.volPhone = 2.2;   // a level of its own (measured), not its template's
     sp.lead = { w: 'sawtooth', g: .05, att: .025, rel: 1.15, slide: 0, cut: 2800, reg: 76 };
     sp.mix = { ...(sp.mix || {}), lead: Math.max(.85, (sp.mix || {}).lead ?? 1), beat: Math.max(1, (sp.mix || {}).beat ?? 1), bass: Math.max(.9, (sp.mix || {}).bass ?? 1) };
   }
   const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
   const DEF_THEME = '0 - . 2 . 4 - - 3 . 2 . 0 - - .   2 - . 4 . 5 - - 4 . 2 . 3 - - .';
   const S = () => SCALES[tier];
-  const trim = () => 10 ** ((S().vol || 0) / 20);   // per-scale level (dB), so scales sit at about the same loudness
+  const trim = () => 10 ** (((S().vol || 0) + (PH.phone ? S().volPhone || 0 : 0)) / 20);   // volPhone: the phone setting's own correction   // per-scale level (dB), so scales sit at about the same loudness
   const shift = () => ((loopN - 1) * 2) % 12;                                    // one whole step up per loop
   const base = () => S().root + shift() + key;                                   // the tonic right now
   const spb = () => 60 / (S().bpm * (1 + .04 * Math.min(loopN - 1, 5))) / 4;     // one 16th; loops run a bit faster
@@ -248,6 +249,18 @@ export const Mus = (() => {
   // oscillators a second, which crackles and clips on a phone
   const lastHit = {};
   function gate(name, gap) { if (!ac || (!offline && ac.state !== 'running')) return false; const t = ac.currentTime; if (t - (lastHit[name] || -9) < gap) return false; lastHit[name] = t; return true; }
+  // Sound-effect levels (dB), so every effect sits at a deliberate level against the music (2026-12-02, Bob: "make sure
+  // all levels are fine tuned"). Frequent small sounds (shots, pickups) sit lowest, events above them, stingers on top.
+  // Measured alone (loudness over the sound's own length, music at about -21 dBFS): shots, zap, dash, bump about -32,
+  // pickup -30, weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
+  // the flip and kill stingers -22. test/audio.html re-measures with Mus._sfx / Mus._weapon.
+  const SFX_DB = { pickup: .5, eat: -.5, build: 6, hit: 6.5, dash: 21.5, shot: 19, zap: 26.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1 };
+  const WEAPON_DB = [13.5, 21.5, 18.5, 12.5, 17, 11, 19.5, 1.5, 12, 13, 9, -4, 15.5, 14];
+  function via(name, db, f) {
+    const k = name + ':' + db; let n = trimNodes[k];
+    if (!n) { n = trimNodes[k] = ac.createGain(); n.gain.value = 10 ** (db / 20); n.connect(sfxG); }
+    const prev = cur; cur = n; try { f(); } finally { cur = prev; }
+  }
   const now = () => ac.currentTime + .01;   // a hair ahead, so envelopes never start in the past (clicks)
   function init() {
     if (ac) return;
@@ -334,7 +347,7 @@ export const Mus = (() => {
     }
     fin(d, .0004); norm(d);
     setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; bossT0 = -1; prey = false;
-    applyMix(.001);
+    trimNodes = {}; applyMix(.001);
   }
   // the mix: a level per layer (1 = as written), the page's or test's levels x the scale row's own `mix`
   const LAYER = { pad: ['pad'], lead: ['lead'], arp: ['arp'], bass: ['bass', 'bassHi'], beat: ['beatH', 'beatK'], tex: ['tex'], apex: ['apexK', 'apexKick', 'apexH'], sfx: ['sfx'] };
@@ -389,7 +402,7 @@ export const Mus = (() => {
     const o = ac.createOscillator(), e = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), t + dur * .9);
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + att); e.gain.exponentialRampToValueAtTime(.0001, t + Math.max(dur, att + .03));
-    o.connect(e); e.connect(out); if (wet && cur === sfxG && sOn) e.connect(send); o.start(t); o.stop(t + Math.max(dur, att + .03) + .05);
+    o.connect(e); e.connect(out); if (wet && cur !== musG && sOn) e.connect(send); o.start(t); o.stop(t + Math.max(dur, att + .03) + .05);
   }
   function noise(t, dur, g, freq = 7000, buf = noiseBuf, q = 1.2, out = cur) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -399,10 +412,10 @@ export const Mus = (() => {
   }
   // a pop (2026-12-02, Bob: "snappy crisp sounds of pops"): a sine that snaps down from 2.4x its pitch in ~20 ms
   // and is gone in ~60 ms, with a short bright click on top. One oscillator; pitched where a phone speaker is loud
-  function pop(t, f, g, dur = .06, click = .5) {
+  function pop(t, f, g, dur = .06, click = .5, snap = 2.4, att = .0015) {
     const o = ac.createOscillator(), e = ac.createGain();
-    o.type = 'sine'; o.frequency.setValueAtTime(f * 2.4, t); o.frequency.exponentialRampToValueAtTime(f, t + .02);
-    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + .0015); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.type = 'sine'; o.frequency.setValueAtTime(f * snap, t); o.frequency.exponentialRampToValueAtTime(f, t + .02);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + att); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
     o.connect(e); e.connect(cur); o.start(t); o.stop(t + dur + .02);
     if (click) noise(t, .012, g * click, 6000, noiseBuf, .7);
   }
@@ -592,24 +605,33 @@ export const Mus = (() => {
     // scale row's own `mix` (same keys), which is where a mix gets baked in for the game
     mix(m) { userMix = { ...(m || {}) }; if (ac) applyMix(); },
     // a flip while the apex is here means you outgrew it (game.js calls flip for its EAT IT banner): the hunt begins
-    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) flipSting(); },
-    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the apex left without dying (you lost a life)
+    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) via('flip', SFX_DB.flip, flipSting); },
+    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
     _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(),
+    _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
     _triumph: triumph,   // test hook: dress a generated row now (setTier does it on arrival)
     _state: () => ({ tier, sec, step, intro, bossLive, prey, theme: voice && voice.T.notes.map(x => x.d).join(' ') }),
-    pickup(n) { if (!gate('pickup', 0.04)) return; pop(now(), mtof(base() + 24 + SCALE[n % SCALE.length]), .7); },
-    eat() { if (!gate('eat', 0.06)) return; const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); },   // pop-pop
-    build() { if (!gate('build', 0.15)) return; const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); },
-    hit() { if (!gate('hit', 0.12)) return; const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); },
-    dash() { if (!gate('dash', 0.08)) return; noise(now(), .18, .06, 3000); },
-    shot() { if (!gate('shot', 0.05)) return; const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); },
+    // food (2026-12-02, Bob: eating food sounded annoying; it climbed nearly two octaves to a ~3 kHz ping with a click,
+    // dozens at a time in a bloom): a soft round blip in the scale's own key. The combo walks up the mode and wraps within
+    // one octave, there is no click, and a run of pickups gets quieter instead of piling up
+    pickup(n) {
+      if (!gate('pickup', 0.06)) return;
+      const t = now(), m = S().mode, k = n % (m.length + 1);
+      pickRun = t - pickLast < .4 ? Math.min(pickRun + 1, 8) : 0; pickLast = t;
+      via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + (k === m.length ? 12 : m[k])), .38 / (1 + pickRun * .3), .08, 0, 1.3, .004));
+    },
+    eat() { if (!gate('eat', 0.06)) return; via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); }); },   // pop-pop
+    build() { if (!gate('build', 0.15)) return; via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
+    hit() { if (!gate('hit', 0.12)) return; via('hit', SFX_DB.hit, () => { const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); }); },
+    dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .18, .06, 3000); }); },
+    shot() { if (!gate('shot', 0.05)) return; via('shot', SFX_DB.shot, () => { const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); }); },
     // weapon shots: short and dry. Long pitch sweeps through the echo stacked into a siren under rapid fire
     weapon(i, strong) {
       if (!gate('weapon', 0.05)) return; const t = now(), r = base(), g = strong ? 1.2 : 1;
-      switch (i) {
+      via('weapon', WEAPON_DB[i % 14] || 0, () => { switch (i) {
         case 0: [0, 4, 7].forEach((n, j) => pluck(mtof(r + 36 + n), t + j * .012, .09, .02 * g, 'triangle', false)); break;     // color triplet
         case 1: pluck(1500, t, .06, .022 * g, 'triangle', false, .8); break;                                                      // beta stream
         case 2: pluck(900, t, .14, .028 * g, 'sawtooth', false, .55); noise(t, .08, .03, 6000); break;                          // bond lance
@@ -624,15 +646,15 @@ export const Mus = (() => {
         case 11: pluck(75, t, .35, .16 * g, 'sine', false, .6); noise(t, .3, .08, 300); break;                                 // meteor
         case 12: pluck(380, t, .16, .03 * g, 'triangle', false, 1.5); noise(t, .2, .03, 4000); break;                            // flare
         case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
-      }
+      } });
     },
-    zap() { if (!gate('zap', 0.04)) return; noise(now(), .06, .04, 5000); },
-    power() { if (!gate('power', 0.2)) return; const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); },
+    zap() { if (!gate('zap', 0.04)) return; via('zap', SFX_DB.zap, () => { noise(now(), .06, .04, 5000); }); },
+    power() { if (!gate('power', 0.2)) return; via('power', SFX_DB.power, () => { const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); }); },
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
-    catch(rare) { if (!gate('catch', 0.3)) return; const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); },
-    bump() { if (!gate('bump', 0.08)) return; pop(now(), mtof(base() + 7), .3, .04, .4); },
+    catch(rare) { if (!gate('catch', 0.3)) return; via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
+    bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 7), .3, .04, .4); }); },
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
-    rise() { if (!gate('rise', 0.5)) return; const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); },
-    warp() { if (!gate('warp', 0.8)) return; const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); },
+    rise() { if (!gate('rise', 0.5)) return; via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
+    warp() { if (!gate('warp', 0.8)) return; via('warp', SFX_DB.warp, () => { const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); }); },
   };
 })();
