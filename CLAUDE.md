@@ -4,9 +4,9 @@ Bob's vector-glow arcade game: eat what's smaller, outgrow what hunts you, quark
 Bob is a designer more than a coder: show visual results (screenshots/PNGs), keep explanations short, avoid realistic imagery (abstract wireframe style). He plays on an iPhone, mostly from the home screen.
 
 ## Branches
-- `main`: v1, single `index.html` (canvas 2D). It's what Bob's home-screen icon points at. Leave it alone until v2 is approved, then merge.
-- `v2` (active): Vite project, WebGL2 renderer, modules. Build output `docs/index.html` is committed so it can be played via
-  `https://raw.githack.com/robotjoshua/scalar/<commit>/docs/index.html` (pin the commit to dodge CDN caching).
+- `main`: what Bob's home-screen icon plays, via GitHub Pages at https://robotjoshua.github.io/scalar/. v2 was merged into it on 2026-12-01 (v1, the single canvas-2D `index.html`, is in its history). Pages must serve `main` from `/docs` (the built single file), not the root: the root `index.html` is only the Vite dev entry.
+- `v2`: where work happens. Build output `docs/index.html` is committed, so any commit can be played via
+  `https://raw.githack.com/robotjoshua/scalar/<commit>/docs/index.html` (pin the commit to dodge CDN caching). Merge into `main` to ship to the home-screen app.
 
 ## Layout
 - `src/engine/gl.js`: GPU renderer. `VCtx` imitates the canvas API (paths, arcs, dashes, radial gradients) and batches strokes into line quads (per-path depth so joints don't double-brighten) and fills into gradient triangles. 4× MSAA, 2-level bloom, vignette/tints in the composite pass. `createGfx()` runs a startup self-test and falls back to canvas 2D on any failure, including a context lost at start or mid-game, and swaps back when it's restored. `?canvas2d` forces the fallback; `?debug` shows renderer status, GPU and user agent on screen.
@@ -30,12 +30,10 @@ Headless check (Playwright Chromium with `--use-angle=swiftshader --enable-unsaf
 
 ## Open issues
 1. **On Bob's iPhone the GPU path fails at start**: "shaderSource must be an instance of WebGLShader", i.e. createShader returned null because the context was lost at birth. The game now falls back to 2D and retries. 2026-12-01: fixed a likely trigger (every iOS resize event rebuilt ~70 MB of GPU buffers even at the same size, which can get Safari's GPU process killed); retries now also run on each tap and on returning to the foreground (max 8); `?debug` shows Safari's own `webglcontextcreationerror` message plus loss/retry counts. Not yet confirmed on the device. Theory: Safari blocked WebGL for raw.githack.com after an earlier GPU reset. To test, compare `?debug` on raw.githack.com vs rawcdn.githack.com (full SHA) vs GitHub Pages. If the GPU fails on every host, look for an iOS-Metal issue in the GL code (MSAA depth renderbuffer, flat varyings, `discard` + depth).
-2. GitHub Pages isn't enabled (Bob must do it in repo Settings → Pages: branch v2 or main, folder /docs or root).
-3. Merge v2 → main once Bob approves, so the home-screen app updates (it works offline after one online launch).
-4. Old Continue saves may resume one level off (the level list changed). On Quark, the red danger tint clashes with the tier colour.
-5. Audio (2026-12-01): `Mus` now resumes the AudioContext on every pointerup/touchend/click (iOS ignores pointerdown as a gesture), recovers after calls or backgrounding, sets `navigator.audioSession.type = 'playback'` (plays with the silent switch on and pauses other apps' music), skips missed beats instead of bursting them, and rate-limits each SFX. Not yet confirmed on the device.
-6. Balance hasn't been tested on a device. Start speed was just lowered (340 → ~400 as you grow).
-7. Touch sticks (2026-12-01): Bob saw the move stick stay held. If iOS loses a pointerup, a stick kept its pointer id and new touches on that side were ignored. Now a new touch always takes the stick over, and touchend/touchcancel with no fingers left, lostpointercapture, blur and hiding the page all release both sticks. `__scalar.info().stick` shows the move stick. Not yet confirmed on the device.
+2. Old Continue saves may resume one level off (the level list changed). On Quark, the red danger tint clashes with the tier colour.
+3. Audio (2026-12-01): `Mus` now resumes the AudioContext on every pointerup/touchend/click (iOS ignores pointerdown as a gesture), recovers after calls or backgrounding, sets `navigator.audioSession.type = 'playback'` (plays with the silent switch on and pauses other apps' music), skips missed beats instead of bursting them, and rate-limits each SFX. Not yet confirmed on the device.
+4. Balance hasn't been tested on a device. Start speed was just lowered (340 → ~400 as you grow).
+5. Touch sticks (2026-12-01): Bob saw the move stick stay held. If iOS loses a pointerup, a stick kept its pointer id and new touches on that side were ignored. Now a new touch always takes the stick over, and touchend/touchcancel with no fingers left, lostpointercapture, blur and hiding the page all release both sticks. `__scalar.info().stick` shows the move stick. Not yet confirmed on the device.
 
 ## Roadmap Bob agreed to
 1. ✅ WebGL renderer + modules. 2. Playtesting & balance. 3. Style guide + real audio. 4. Content depth. 5. Native app shipping.

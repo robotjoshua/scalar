@@ -43,4 +43,4 @@ npm install
 npm run dev      # live reload at http://localhost:5173
 npm run build    # writes the playable single file to docs/
 ```
-Bump `VERSION` in `public/sw.js` so installed copies pick up the update, then commit `docs/` and push.
+Bump `VERSION` in `public/sw.js` so installed copies pick up the update, then commit `docs/` and push. GitHub Pages serves the `main` branch, folder `/docs`.
