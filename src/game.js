@@ -17,9 +17,19 @@ let ctx = gfx.V; R.ctx = ctx;
 // ------------------------------------------------------------------ layout
 let LAND = false, UIS = 1;
 let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, FX, FY, VS = 1, A = 1, ms = null, as = null;
+// iPhone always plays sideways. iOS ignores orientation locks from web pages, so when the phone
+// is held upright the game turns itself a quarter-turn (CSS on both canvases) and plays landscape,
+// even with Portrait Orientation Lock on. Touches are turned back with X()/Y().
+const PHONE = /iPhone|iPod/.test(navigator.userAgent) || /[?&]forceland/.test(location.search);
+let ROT = false;
+const X = e => ROT ? e.clientY : e.clientX, Y = e => ROT ? H - e.clientX : e.clientY;
 function resize() {
   DPR = Math.min(2, devicePixelRatio || 1);
-  W = innerWidth; H = (window.visualViewport && visualViewport.height) || innerHeight;
+  const vw = innerWidth, vh = (window.visualViewport && visualViewport.height) || innerHeight;
+  ROT = PHONE && vh > vw;
+  W = ROT ? vh : vw; H = ROT ? vw : vh;
+  const root = document.documentElement; root.classList.toggle('rot', ROT);
+  root.style.setProperty('--gw', W + 'px'); root.style.setProperty('--gh', H + 'px'); root.style.setProperty('--vw', vw + 'px');
   gfx.resize(W, H, DPR);
   LAND = W > H * 1.15;
   UIS = LAND && H < 560 ? .74 : 1;
@@ -37,6 +47,7 @@ function resize() {
   }
   if (ms) { ms.cx = SET.swap ? RX : LX; ms.cy = JY; } if (as) { as.cx = SET.swap ? LX : RX; as.cy = JY; }
 }
+try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch (e) {}
 addEventListener('resize', resize); if (window.visualViewport) visualViewport.addEventListener('resize', resize); resize();
 
 // ------------------------------------------------------------------ state
@@ -163,30 +174,30 @@ let wantDash = false, dbgB = -1, mouseFire = false;
 const pad = createPad();
 let padToast = 0, padWas = false, navDir = 0, navT = 0;
 const pauseHit = (x, y) => x > W - 56 && y > 26 && y < 66;
-function setStick(st, e) { let dx = e.clientX - st.cx, dy = e.clientY - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = e.clientX - st.cx; dy = e.clientY - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
+function setStick(st, e) { let dx = X(e) - st.cx, dy = Y(e) - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = X(e) - st.cx; dy = Y(e) - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
 function grab(st, hx, e) {
   st.id = e.pointerId;
-  const near = Math.hypot(e.clientX - hx, e.clientY - JY) < JR * 1.6;
-  st.cx = near ? hx : e.clientX; st.cy = near ? JY : e.clientY;   // floating stick: appears under your thumb
+  const near = Math.hypot(X(e) - hx, Y(e) - JY) < JR * 1.6;
+  st.cx = near ? hx : X(e); st.cy = near ? JY : Y(e);   // floating stick: appears under your thumb
   setStick(st, e);
   try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
 }
 uiCv.addEventListener('pointerdown', e => {
   pad.touched();
-  if (state !== 'play') { uiTap(e.clientX, e.clientY); return; }
-  if (pauseHit(e.clientX, e.clientY)) { pause(); return; }
-  if (Math.hypot(e.clientX - DX, e.clientY - DY) < DR * 1.5) { wantDash = true; return; }
-  const inL = Math.hypot(e.clientX - LX, e.clientY - JY) < JR * 1.6, inR = Math.hypot(e.clientX - RX, e.clientY - JY) < JR * 1.6;
-  const moveSide = SET.swap ? e.clientX >= W / 2 : e.clientX < W / 2;
-  if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = e.clientX; ptr.y = e.clientY; return; }
-  if (e.clientY < H * (LAND ? .16 : .3) && !inL && !inR) return;
+  if (state !== 'play') { uiTap(X(e), Y(e)); return; }
+  if (pauseHit(X(e), Y(e))) { pause(); return; }
+  if (Math.hypot(X(e) - DX, Y(e) - DY) < DR * 1.5) { wantDash = true; return; }
+  const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.6, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.6;
+  const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
+  if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
+  if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
   if (moveSide) grab(ms, mH(), e);   // always: if iOS lost the last release, the new touch takes the stick over
   else grab(as, aH(), e);
 });
 uiCv.addEventListener('pointermove', e => {
   if (e.pointerId === ms.id) setStick(ms, e);
   else if (e.pointerId === as.id) setStick(as, e);
-  ptr.x = e.clientX; ptr.y = e.clientY;
+  ptr.x = X(e); ptr.y = Y(e);
 });
 const up = e => {
   if (e.pointerId === ms.id) { ms.id = null; ms.dx = ms.dy = 0; ms.cx = mH(); ms.cy = JY; }
@@ -1253,7 +1264,7 @@ function overlay() {
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
   const dbg = /[?&]debug/.test(location.search);
-  if ((gfx.note && state === 'title') || dbg) {
+  if (dbg) {   // renderer status is for debugging (?debug); players just get the 2D fallback quietly
     const lines = [gfx.note || (gfx.gl ? 'GPU on' : 'canvas 2D')].concat(dbg ? [gfx.diag, navigator.userAgent] : []);
     ctx.fillStyle = 'rgba(255,120,100,.85)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let y = 10; const per = Math.max(20, Math.floor((W - 20) / 6.2));
