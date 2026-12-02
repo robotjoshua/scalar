@@ -180,8 +180,8 @@ uiCv.addEventListener('pointerdown', e => {
   const moveSide = SET.swap ? e.clientX >= W / 2 : e.clientX < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = e.clientX; ptr.y = e.clientY; return; }
   if (e.clientY < H * (LAND ? .16 : .3) && !inL && !inR) return;
-  if (moveSide) { if (ms.id === null) grab(ms, mH(), e); }
-  else if (as.id === null) grab(as, aH(), e);
+  if (moveSide) grab(ms, mH(), e);   // always: if iOS lost the last release, the new touch takes the stick over
+  else grab(as, aH(), e);
 });
 uiCv.addEventListener('pointermove', e => {
   if (e.pointerId === ms.id) setStick(ms, e);
@@ -193,7 +193,12 @@ const up = e => {
   else if (e.pointerId === as.id) { as.id = null; as.dx = as.dy = 0; as.cx = aH(); as.cy = JY; }
   if (e.pointerType === 'mouse') mouseFire = false;
 };
-addEventListener('pointerup', up); addEventListener('pointercancel', up);
+addEventListener('pointerup', up); addEventListener('pointercancel', up); uiCv.addEventListener('lostpointercapture', up);
+// belt and braces for iOS: when no finger is left on the screen, nothing can still be holding a stick
+addEventListener('touchend', e => { if (!e.touches.length) js_release(); }, { passive: true });
+addEventListener('touchcancel', e => { if (!e.touches.length) js_release(); }, { passive: true });
+addEventListener('blur', () => js_release());
+document.addEventListener('visibilitychange', () => { if (document.hidden) js_release(); });
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase(); keys[k] = 1;
   if (state !== 'play') { menuKey(k); return; }
@@ -234,7 +239,7 @@ function buzz(strong, weak, ms) { if (SET.shake && pad.active) pad.rumble(strong
 function padGlyph(x, y, label) {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7, 0, TAU); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `800 8px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, y + .5);
+  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `500 8px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(label, x, y + .5);
   ctx.restore();
 }
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if ((k === 'f' || k === 'j') && fireId === null) firing = false; });
@@ -563,7 +568,7 @@ function tutDraw() {
   if (a <= 0) return;
   const [sx, sy] = toScr(o.x, o.y), sr = Math.max(9, o.r * VS * (L.k === 'AVOID' ? 1.35 : 1.7));
   ctx.save(); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'source-over';
-  ctx.font = `800 12px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+  ctx.font = `500 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
   const tw = ctx.measureText(L.k).width, bw = tw + 18, bh = 24, gap = sr + 40;
   const top = LAND ? 56 : 74, bottom = H - (LAND ? 30 : JR * 2 + 44);
   // place the chip above, below, right or left of the object: the first spot that fits on screen and keeps clear of you
@@ -1256,7 +1261,7 @@ function overlay() {
     if (dbg && pad.connected) ctx.fillText('pad: ' + pad.name.slice(0, per - 5), 10, y);
   }
   if (padToast > 0) {
-    ctx.globalAlpha = Math.min(1, padToast * 2); ctx.fillStyle = '#fff'; ctx.font = `800 11px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.globalAlpha = Math.min(1, padToast * 2); ctx.fillStyle = '#fff'; ctx.font = `500 11px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
     ctx.fillText('CONTROLLER CONNECTED', W / 2, 68);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
@@ -1285,15 +1290,16 @@ function renderHUD() {
   for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (GOAL() - 1); if (fm > 0 && fm < 1) { ctx.fillStyle = P.r > e.r * 1.08 ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)'; ctx.fillRect(W * fm - 1, 0, 2, 7); } }
   // name + score
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
-  ctx.fillStyle = rgba(TI.col, .9); ctx.font = `800 12px ${SANS}`;
-  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+  ctx.fillStyle = '#fff'; ctx.font = `500 11px ${SANS}`; ctx.shadowColor = rgba(TI.col, .9); ctx.shadowBlur = 8;
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3.5px';
   ctx.fillText(TI.name, m, 14);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
-  ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `600 12px ${MONO}`;
-  ctx.fillText(String(score), W - m, 14);
+  ctx.shadowBlur = 0;
+  ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = `300 17px ${SANS}`;
+  numText(fmtN(score), W - m, 11, 'right');
   // music glyph
   ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(W - m - 9, 34, 3, 11); ctx.fillRect(W - m - 3, 34, 3, 11);
-  if (combo > 1 && comboT > 0) { ctx.fillStyle = rgba(TI.col, Math.min(1, comboT)); ctx.font = `800 13px ${SANS}`; ctx.fillText(`×${comboMult().toFixed(2)}`, W - m - 22, 36); }
+  if (combo > 1 && comboT > 0) { ctx.fillStyle = rgba(mix(TI.col, [255, 255, 255], .3), Math.min(1, comboT)); ctx.font = `500 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1px'; ctx.fillText(`×${comboMult().toFixed(2)}`, W - m - 22, 37); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
   // lives: small copies of your current form under the level name (lost ones go dim); practice says so instead
   ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   if (practice) caption('PRACTICE', m, 38, .45, 9, 'left');
@@ -1321,33 +1327,37 @@ function renderHUD() {
     const btxt = isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
     const goalLine = banner === 'w:0';   // QUARK opens with the goal, not the weapon's name
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
-    ctx.textAlign = 'center'; ctx.fillStyle = goalLine ? '#fff' : rgba(bcol, 1); ctx.font = `800 13px ${SANS}`;
-    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
-    ctx.fillText(goalLine ? 'EAT · FIGHT · GROW · HUNT' : btxt, W / 2, 44);
-    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    ctx.textAlign = 'center';
+    if (goalLine) tagline(48);
+    else {
+      ctx.fillStyle = '#fff'; ctx.font = `300 16px ${SANS}`; ctx.shadowColor = rgba(bcol, 1); ctx.shadowBlur = 12;
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
+      ctx.fillText(btxt, W / 2 + 2.5, 44);
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
+    }
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
   if (spCard && !boss) {   // a new species has appeared
     ctx.globalAlpha = clamp(Math.min(spCard.t * 2, (spCard.dur - spCard.t) * 5), 0, 1); ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `700 9px ${SANS}`;
+    ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `500 9px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
     if (spCard.rare) ctx.fillStyle = 'rgba(255,222,140,1)';
     ctx.fillText(spCard.caught ? (spCard.rare ? 'RARE  ·  CAUGHT' : 'CAUGHT') : spCard.rare ? 'RARE SPECIES' : 'NEW SPECIES', W / 2, 64);
-    ctx.fillStyle = rgba(spCard.col, 1); ctx.font = `800 12px ${SANS}`;
-    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
-    ctx.fillText(spCard.name, W / 2, 80);
-    if (spCard.bonus) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `700 10px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('+' + fmtN(spCard.bonus), W / 2, 95); }
+    ctx.fillStyle = rgba(mix(spCard.col, [255, 255, 255], .45), 1); ctx.font = `300 15px ${SANS}`; ctx.shadowColor = rgba(spCard.col, 1); ctx.shadowBlur = 10;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+    ctx.fillText(spCard.name, W / 2 + 2, 81); ctx.shadowBlur = 0;
+    if (spCard.bonus) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 10px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('+' + fmtN(spCard.bonus), W / 2, 98); }
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
   if (boss && boss.t < 6) {   // what kind of boss this is, and how to beat it
     const k = BS.bossKind(tier), a = clamp(Math.min((boss.t - .5) * 2, (6 - boss.t) * 1.5), 0, 1);
     ctx.globalAlpha = a; ctx.textAlign = 'center';
-    ctx.fillStyle = 'rgba(255,90,70,1)'; ctx.font = `800 10px ${SANS}`;
+    ctx.fillStyle = 'rgba(255,120,100,1)'; ctx.font = `500 10px ${SANS}`;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
     ctx.fillText(BS.KIND_NAME[k], W / 2, 62);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1px';
-    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `600 10px ${SANS}`; ctx.fillText(BS.HINT[k], W / 2, 77);
+    ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `400 10px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1.5px'; ctx.fillText(BS.HINT[k], W / 2, 78);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1376,7 +1386,7 @@ function numText(s, x, y, align = 'center') {
   ctx.textAlign = ta; return w;
 }
 function caption(text, x, y, a = .5, size = 10, align = 'center') {
-  ctx.font = `700 ${size}px ${SANS}`; ctx.textAlign = align; ctx.fillStyle = rgba(COL.wht, a);
+  ctx.font = `500 ${size}px ${SANS}`; ctx.textAlign = align; ctx.fillStyle = rgba(COL.wht, a);
   const sp = Math.round(size * .32);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
   ctx.fillText(text, x + (align === 'center' ? sp / 2 : 0), y);
@@ -1384,7 +1394,7 @@ function caption(text, x, y, a = .5, size = 10, align = 'center') {
 }
 // inverted label: black text on a white block
 function tag(text, x, y, size = 9) {
-  ctx.font = `800 ${size}px ${SANS}`; const sp = Math.round(size * .35);
+  ctx.font = `500 ${size}px ${SANS}`; const sp = Math.round(size * .35);
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
   const w = ctx.measureText(text).width + 14, h = size + 9;
   ctx.fillStyle = '#fff'; ctx.fillRect(x - w / 2, y - h / 2, w, h);
@@ -1400,7 +1410,7 @@ function renderClearCard() {
   ctx.fillStyle = rgba(COL.wht, .3); ctx.fillRect(W / 2 - W * .5 * k, cy - bh / 2, W * k, 1); ctx.fillRect(W / 2 - W * .5 * k, cy + bh / 2 - 1, W * k, 1);
   ctx.textBaseline = 'middle';
   caption(`${TI.name}  CLEAR`, W / 2, cy - bh / 2 + 22, .75, 11);
-  ctx.fillStyle = '#fff'; ctx.font = `800 ${LAND ? 38 : 46}px ${SANS}`;
+  ctx.fillStyle = '#fff'; ctx.font = `300 ${LAND ? 40 : 48}px ${SANS}`;
   numText('+' + fmtN(c.gain * Math.min(1, u / .5)), W / 2, cy + 2);
   caption(`SCALE TIME ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, cy + bh / 2 - 20, .5, 9);
   ctx.restore();
@@ -1520,11 +1530,11 @@ function renderBook() {
     if (e.caught && e.g.rare) { ctx.strokeStyle = rgba(GOLD, .7); ctx.lineWidth = 1; ctx.strokeRect(x1 + .5, y1 + .5, w - 1, h - 1); }
     ctx.fillStyle = rgba(TIERS[e.g.ti].col, e.caught ? .9 : .3); ctx.fillRect(x1, y1, 3, 14);
     caption(TIERS[e.g.ti].name + (e.loop > 2 ? ` ${e.loop}×` : ''), x1 + 8, y1 + 9, e.caught ? .45 : .2, 7, 'left');
-    if (e.caught && e.g.rare) { ctx.fillStyle = rgba(GOLD, 1); ctx.font = `800 7px ${SANS}`; ctx.textAlign = 'right'; ctx.fillText('RARE', x1 + w - 6, y1 + 9); }
+    if (e.caught && e.g.rare) { ctx.fillStyle = rgba(GOLD, 1); ctx.font = `500 7px ${SANS}`; ctx.textAlign = 'right'; ctx.fillText('RARE', x1 + w - 6, y1 + 9); }
     const [gen, ep] = e.g.name.split(' '), ny = y1 + h - (LAND ? 24 : 28);
     ctx.textAlign = 'center';
     if (e.caught) {
-      ctx.fillStyle = '#fff'; ctx.font = `800 ${LAND ? 9 : 10}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1.5px';
+      ctx.fillStyle = '#fff'; ctx.font = `500 ${LAND ? 9 : 10}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '1.5px';
       ctx.fillText(gen, x1 + w / 2, ny);
       ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `600 ${LAND ? 8 : 9}px ${SANS}`; ctx.fillText(ep, x1 + w / 2, ny + 13);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
@@ -1545,7 +1555,7 @@ function renderSpecimen() {
   const g = e.g, tx = LAND ? W * .68 : W / 2, ty = LAND ? L.y - 40 : H * .34 + L.r * 1.45 + 24;
   ctx.textBaseline = 'middle';
   if (e.caught && g.rare) tag('RARE', tx, ty - 34, 9);
-  ctx.save(); ctx.textAlign = 'center'; ctx.font = `900 ${Math.min(LAND ? 24 : 26, W * .058)}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
+  ctx.save(); ctx.textAlign = 'center'; ctx.font = `300 ${Math.min(LAND ? 26 : 28, W * .062)}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
   ctx.fillStyle = rgba(e.caught ? g.col : COL.wht, e.caught ? 1 : .4); ctx.fillText(e.caught ? g.name : '? ? ?', tx + 2, ty); ctx.restore();
   const lines = [
     `${TIERS[g.ti].name}  ·  ${TIERS[g.ti].scale}  ·  LOOP ${e.loop}`,
@@ -1703,18 +1713,18 @@ function renderRunCard() {
     // landscape: TIME | SCORE | BEST in one row
     const dx = Math.min(220, W * .26), y = L.statsY;
     caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption('BEST', cx + dx, y - 22, .45, 9);
-    ctx.fillStyle = '#fff'; ctx.font = `800 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
+    ctx.fillStyle = '#fff'; ctx.font = `300 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
     ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `700 22px ${SANS}`;
     numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
     if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 36);
   } else {
     const y = L.statsY;
     caption('SCORE', cx, y - 34, .45, 10);
-    ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
+    ctx.fillStyle = '#fff'; ctx.font = `300 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
     if (rc.newBest && count >= 1) tag('NEW BEST', cx, y + 46, 10);
     const dx = Math.min(100, W * .24), y2 = y + 86;
     caption('TIME', cx - dx, y2, .45, 9); caption('BEST', cx + dx, y2, .45, 9);
-    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `700 24px ${SANS}`;
+    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `300 24px ${SANS}`;
     numText(fmtT(rc.time), cx - dx, y2 + 26); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y2 + 26);
   }
   const mo = { w: 190, size: 13, gap: 4, col: COL.wht };
@@ -1761,7 +1771,7 @@ function renderMenus(overGame = false) {
       const x = across ? W / 2 - (cw * 3 + 24) / 2 + i * (cw + 12) : W / 2 - cw / 2, y = across ? tY + 50 * UIS : tY + 52 + i * (ch + 12), sel = focus === ui.length, c = TIERS[tier].col;
       ctx.fillStyle = sel ? rgba(c, .16) : 'rgba(255,255,255,.04)'; ctx.fillRect(x, y, cw, ch);
       ctx.strokeStyle = rgba(c, sel ? 1 : .45); ctx.lineWidth = sel ? 2 : 1; ctx.strokeRect(x + .5, y + .5, cw - 1, ch - 1);
-      ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.font = `800 ${15 * UIS + 2}px ${SANS}`;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.fillStyle = '#fff'; ctx.font = `500 ${15 * UIS + 2}px ${SANS}`;
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(MUTS[k][0], x + 16, y + 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
       ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `${12 * UIS + 1}px ${MONO}`; ctx.fillText(MUTS[k][1], x + 16, y + 42 * UIS + 4, cw - 28);
       if (mu(k)) { ctx.fillStyle = rgba(c, 1); ctx.textAlign = 'right'; ctx.font = `700 11px ${MONO}`; ctx.fillText(`LV ${mu(k) + 1}`, x + cw - 12, y + 18); }
@@ -1798,7 +1808,7 @@ function renderMenus(overGame = false) {
       ctx.fillStyle = sel ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.025)'; ctx.fillRect(x + 4, y, cw - 8, ch);
       ctx.fillStyle = open ? rgba(TIERS[i].col, 1) : 'rgba(255,255,255,.12)'; ctx.fillRect(x + 4, y, 3, ch);
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = open ? '#fff' : 'rgba(255,255,255,.25)'; ctx.font = `800 13px ${SANS}`;
+      ctx.fillStyle = open ? '#fff' : 'rgba(255,255,255,.25)'; ctx.font = `500 13px ${SANS}`;
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
       ctx.fillText(open ? TIERS[i].name : '— — —', x + 16, y + ch / 2 - 6);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
@@ -1816,7 +1826,7 @@ function renderMenus(overGame = false) {
     const step = LAND ? 31 : 40;
     ctx.textBaseline = 'middle';
     for (const [k, v] of lines) {
-      ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = `800 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(k, lx, y);
+      ctx.textAlign = 'left'; ctx.fillStyle = '#fff'; ctx.font = `500 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(k, lx, y);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `12px ${MONO}`; ctx.fillText(v, lx, y + 16);
       y += step;
     }
@@ -1847,4 +1857,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
