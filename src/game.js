@@ -181,6 +181,8 @@ function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
+const GROW = .85;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush"); feed() applies it
+function feed(dm) { grow(dm * GROW); }
 function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass); }
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
 function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
@@ -475,7 +477,7 @@ function update(rdt) {
     const d = Math.hypot(f.x - P.x, f.y - P.y);
     if (d < magR && d > 1) { const pull = (magnet > 0 ? 900 : 260) * dt / d; f.x -= (f.x - P.x) * pull * .5; f.y -= (f.y - P.y) * pull * .5; }
     if (d < P.r + f.r) {
-      f.dead = true; const mlt = bumpCombo(); grow(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop);
+      f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop);
       burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo);
     }
   }
@@ -490,7 +492,7 @@ function update(rdt) {
     if (d < P.r + p.r) {
       if (isNeeded(p.type)) {
         held.push({ type: p.type, a: Math.atan2(dy, dx) }); p.dead = true; bumpCombo();
-        grow(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
+        feed(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
       }   // pieces you don't need drift through you
     }
   }
@@ -499,7 +501,7 @@ function update(rdt) {
   // --- build
   if (held.length >= recipe.length) {
     const mlt = bumpCombo();
-    score += Math.round(150 * (tier + 1) * loop * mlt); grow(1.5);
+    score += Math.round(150 * (tier + 1) * loop * mlt); feed(1.5);
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
     burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
     held = []; recipe = TIERS[tier].recipe(loop);
@@ -807,7 +809,7 @@ function updateAllies(dt) {
     al.vx += ((tx - al.x) * 6 - al.vx) * k; al.vy += ((ty - al.y) * 6 - al.vy) * k; al.x += al.vx * dt; al.y += al.vy * dt;
     if (Math.hypot(al.vx, al.vy) > 20) al.h = Math.atan2(al.vy, al.vx);
     const ar = P.r * .38;
-    for (const f of foods) if (!f.dead && Math.abs(f.x - al.x) < ar + f.r && Math.hypot(f.x - al.x, f.y - al.y) < ar + f.r) { f.dead = true; grow(.05 * (1 + .2 * mu('forage'))); score += 5 * loop; burst(f.x, f.y, TIERS[tier].food, 3, 80, .3); }
+    for (const f of foods) if (!f.dead && Math.abs(f.x - al.x) < ar + f.r && Math.hypot(f.x - al.x, f.y - al.y) < ar + f.r) { f.dead = true; feed(.05 * (1 + .2 * mu('forage'))); score += 5 * loop; burst(f.x, f.y, TIERS[tier].food, 3, 80, .3); }
     al.cd -= dt;
     if (al.cd <= 0) {
       let tx2 = null, ty2 = null, bd = 520 * (P.r / R0) ** .5;
@@ -958,7 +960,7 @@ function gameOver() {
 }
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
-  const mlt = bumpCombo(); grow(e.mass * .45);
+  const mlt = bumpCombo(); feed(e.mass * .45);
   if (e.sp) catchSpecies(e.sp, e);
   score += Math.round(250 * (tier + 1) * loop * mlt);
   burst(e.x, e.y, COL.wht, 8, 140, .35);   // a small flash where the bite lands; the big burst comes when it is swallowed
