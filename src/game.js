@@ -56,7 +56,8 @@ let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, un
 // gulps: eaten enemies being drawn into you (absorb animation)
 let gulps = [];
 let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
-const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8;
+// loop 1: one species per scale, mixed in with the scale's own creature; loop 2 on: three, and most enemies are them
+const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8, FIRST_LOOP_SHARE = .4;
 const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
@@ -91,7 +92,7 @@ function setupTier(fade = false) {
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
-  species = loop > 1 ? speciesFor(runSeed, tier, loop, SPECIES_PER_SCALE) : [];
+  species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
   for (let i = 0; i < ne; i++) spawnEnemy(lerp(C.lo, C.hi, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
   for (let i = 0; i < C.prey; i++) spawnPrey(i * PI + rnd(-.6, .6));
@@ -125,7 +126,7 @@ function farPoint(min) {
 }
 function spawnEnemy(mass, at) {
   const [x, y] = at || farPoint(520);
-  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < MUTANT_SHARE ? species[Math.random() * species.length | 0] : null });
+  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < (loop > 1 ? MUTANT_SHARE : FIRST_LOOP_SHARE) ? species[Math.random() * species.length | 0] : null });
 }
 // a small edible enemy close by, so the first kill comes early
 function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
@@ -928,7 +929,7 @@ function catchSpecies(g, e) {
   rings.push({ x: P.x, y: P.y, r: P.r * 1.1, t: -.35, dur: 1.1, col: c }); rings.push({ x: P.x, y: P.y, r: P.r * .6, t: -.5, dur: 1, col: g.col });   // after the swallow
   if (g.rare) burst(P.x, P.y, c, 30, 260, .9);
   Mus.catch(g.rare); buzz(.4, .3, 120);
-  if (species.length && species.every(s => isCaught(book, s))) setComplete();
+  if (species.length >= SPECIES_PER_SCALE && species.every(s => isCaught(book, s))) setComplete();   // a set needs all three (loop 2 on)
 }
 function setComplete() {
   let prize;
@@ -1936,4 +1937,4 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
