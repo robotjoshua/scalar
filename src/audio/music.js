@@ -137,6 +137,10 @@ export const Mus = (() => {
       lead: { w: 'sine', g: .065, att: .2, rel: 1.4, cut: 3000, reg: 76 },
       mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },   // Bob's default mix
   ];
+  // the bass bus's overtones (see build). A phone or tablet speaker plays almost nothing under ~300 Hz, so there
+  // the bass is driven hard into overtones and its sub is turned down; a laptop or headphones get a milder version
+  const ON_PHONE = (() => { try { return /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); } catch (e) { return false; } })();
+  const PH = ON_PHONE ? { dry: .22, drive: 12, body: .8, bite: .3 } : { dry: .5, drive: 8, body: .25, bite: .1 };
   const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
   const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
   const DEF_THEME = '0 - . 2 . 4 - - 3 . 2 . 0 - - .   2 - . 4 . 5 - - 4 . 2 . 3 - - .';
@@ -245,7 +249,8 @@ export const Mus = (() => {
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .7;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .004; comp.release.value = .22;
     const out = ac.createGain(); out.gain.value = 1.08;
-    master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(ac.destination);
+    const lim = ac.createDynamicsCompressor(); lim.threshold.value = -2; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = .001; lim.release.value = .1;   // a fast safety catch so nothing clips
+    master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(lim); lim.connect(ac.destination);
     // echo + a short room. Both are nodes, not oscillators: no cost per note
     const dly = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
     dly.delayTime.value = .43; fb.gain.value = .32; lp.type = 'lowpass'; lp.frequency.value = 2200;
@@ -256,12 +261,17 @@ export const Mus = (() => {
     rev.normalize = true; rev.buffer = ir; const rg = ac.createGain(); rg.gain.value = .55; send.connect(rev); rev.connect(rg); rg.connect(master);
     // bass bus: dry, plus a saturated copy band-passed to 250-1600 Hz so a phone speaker
     // plays the bass's overtones and the ear fills in the fundamental
-    bassBus = ac.createGain(); const bd = ac.createGain(); bd.gain.value = .75; bassBus.connect(bd); bd.connect(musG);
-    const ws = ac.createWaveShaper(), curve = new Float32Array(1024);
-    for (let i = 0; i < curve.length; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(x * 5) * .9; }
-    ws.curve = curve; const bh = ac.createBiquadFilter(), bl = ac.createBiquadFilter(), bg = ac.createGain();
-    bh.type = 'highpass'; bh.frequency.value = 240; bl.type = 'lowpass'; bl.frequency.value = 1600; bg.gain.value = .6;
-    bassBus.connect(ws); ws.connect(bh); bh.connect(bl); bl.connect(bg); bg.connect(musG);
+    // driven hard first: the bass and kicks are quiet, and a gentle curve at their level makes almost no overtones.
+    // Two bands of overtones: a body around 250-700 Hz and a bite around 700-2600 Hz (2026-12-02, after Bob's mixes
+    // took the pad and arp out, the bass bus is what carries each scale on a phone)
+    bassBus = ac.createGain(); const bd = ac.createGain(); bd.gain.value = PH.dry; bassBus.connect(bd); bd.connect(musG);
+    const pre = ac.createGain(), ws = ac.createWaveShaper(), curve = new Float32Array(2048);
+    pre.gain.value = PH.drive;
+    for (let i = 0; i < curve.length; i++) { const x = i / 1023.5 - 1; curve[i] = Math.tanh(x * 2.5) / Math.tanh(2.5); }
+    ws.curve = curve; ws.oversample = '2x';
+    const band = (lo, hi, g) => { const h = ac.createBiquadFilter(), l = ac.createBiquadFilter(), o = ac.createGain(); h.type = 'highpass'; h.frequency.value = lo; l.type = 'lowpass'; l.frequency.value = hi; o.gain.value = g; ws.connect(h); h.connect(l); l.connect(o); o.connect(musG); };
+    bassBus.connect(pre); pre.connect(ws);
+    band(220, 700, PH.body); band(700, 2600, PH.bite);
     // one bus per layer, so a mix can set each one (Mus.mix, and a row's own `mix`). Wet layers feed the
     // echo after their fader, so a muted layer leaves no echo behind
     const bus = (to, wet = 0) => { const g = ac.createGain(); g.connect(to); if (wet) { const w = ac.createGain(); w.gain.value = wet; g.connect(w); w.connect(mSend); } return g; };
@@ -521,6 +531,7 @@ export const Mus = (() => {
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
     _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(),
+    _ph: PH,   // test hook: the bass bus's phone settings, read at build
     _state: () => ({ tier, sec, step, intro, bossLive, prey, theme: voice && voice.T.notes.map(x => x.d).join(' ') }),
     pickup(n) { if (!gate('pickup', 0.04)) return; pluck(mtof(base() + 24 + SCALE[n % SCALE.length]), now(), .3, .07); },
     eat() { if (!gate('eat', 0.06)) return; const t = now(); pluck(mtof(base() + 12), t, .5, .12, 'square'); pluck(mtof(base() + 19), t + .06, .5, .08); noise(t, .2, .05, 1200); },
