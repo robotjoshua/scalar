@@ -14,7 +14,7 @@ export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
   let noiseBuf = null, windBuf = null, kickBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
-  let sec = 0, intro = 0, bossT0 = -1, prey = false;
+  let sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true;
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const MODE = {
@@ -379,7 +379,7 @@ export const Mus = (() => {
     else if (stage < 1 && sec && p === 7 && q === 14) pluck(mtof(base() + sp.prog[0] - 1), t, 1.5 * d, B.g * .7, B.w, false, 0, B.att, bassBus);   // walk into the next phrase
     // arpeggio, quiet while a stinger plays, thinner under the theme and the apex layer
     const A = sp.arp, ev = A.every || 1, thin = (v ? Math.max(.25, .7 - 1.2 * T.notes.length / 32) : 1) * (sec === 0 ? .6 : 1) * (stage === 0 ? 0 : stage > 0 && stage < 3 ? .4 : 1);
-    if (t >= stingUntil && s % ev === 0 && pat[q] < (A.dens + inten * A.up) * thin) {
+    if (arpOn && t >= stingUntil && s % ev === 0 && pat[q] < (A.dens + inten * A.up) * thin) {
       const idx = pick(A.style, A.len ? s % A.len : s / ev | 0, n, s, p, pat);
       pluck(mtof(root + 12 * A.oct + m[idx % n] + 12 * Math.floor(idx / n)), t, A.dur * d, A.g, A.w, true, A.slide || 0, A.att, voice.arp);
     }
@@ -477,6 +477,7 @@ export const Mus = (() => {
     setTier(i, lp = loopN) { const nt = i < SCALES.length ? i : i % HAND, change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; prey = false; if (change) swapVoice(); },
     setLoop(n) { if (n !== loopN) { loopN = Math.max(1, n); swapVoice(); } },
     set(i, d) { inten = i; danger = d; if (ac) lastSet = ac.currentTime; },
+    arp(v) { arpOn = !!v; },   // the arpeggio layer on or off (test/listening pages; the game leaves it on)
     // a flip while the apex is here means you outgrew it (game.js calls flip for its EAT IT banner): the hunt begins
     flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) flipSting(); },
     boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) killSting(); },   // quiet: the apex left without dying (you lost a life)
