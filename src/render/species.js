@@ -66,10 +66,13 @@ export function makeSpecies(seed, ti, avoid = []) {
 // archetype (chaser: a long swimmer; turret: a sphere of spines; spawner: a jelly bell; devourer: a bloom
 // round a ring maw), in the scale's own colour pulled toward red, with a crown of limbs (the rare ones'
 // crown, without their gold) and white tips.
-const APEX_PLAN = { chaser: ['swimmer', 'manta', 'chain'], turret: ['sphere', 'cage'], spawner: ['jelly', 'stalk'], devourer: ['radial', 'shell'] };
+// each archetype walks through its list scale by scale (the k-th spawner gets plan k), so two apexes of the same
+// kind never share a body plan back to back (2026-12-02, Bob: three spawners came out as jellies, "too similar")
+const APEX_PLAN = { chaser: ['swimmer', 'manta', 'chain'], turret: ['sphere', 'cage'], spawner: ['stalk', 'jelly', 'branch'], devourer: ['radial', 'shell'] };
 export function apexBody(ti, kind) {
   const T = TIERS[ti], seed = hash(ti, ...[...T.name].map(c => c.charCodeAt(0)), 0xa9e7), r = rng(seed ^ 0x5bd1), pick = a => a[r() * a.length | 0], rr = (a, b) => a + r() * (b - a);
-  const g = makeSpecies(seed, ti), plan = pick(APEX_PLAN[kind] || ['radial']);
+  const list = APEX_PLAN[kind] || ['radial']; let k = 0; for (let i = 0; i < ti; i++) if ((TIERS[i].boss || 'chaser') === kind) k++;
+  const g = makeSpecies(seed, ti), plan = list[k % list.length];
   Object.assign(g, { plan, apex: true, rare: false, sats: 0, col: bright(mix(T.col, COL.danger, .38)), tipc: [255, 255, 255], beat: rr(1.4, 2.2) });
   if (plan === 'swimmer') Object.assign(g, { n: 2 + (r() * 2 | 0), tail: 3 + (r() * 2 | 0), body: rr(.3, .36), amp: rr(.12, .2), wave: rr(1.8, 2.6), limb: pick(['paddle', 'frond', 'plume']), len: rr(.75, .95), wid: rr(.22, .32) });
   if (plan === 'sphere') Object.assign(g, { n: 14 + (r() * 5 | 0), len: rr(.62, .78), wid: rr(.1, .18), limb: pick(['tendril', 'leaf', 'plume']), core: pick(['eye', 'crystal']), core0: rr(.26, .32), spin: rr(.2, .4) });
@@ -79,6 +82,7 @@ export function apexBody(ti, kind) {
   if (plan === 'cage') Object.assign(g, { n: 12 + (r() * 4 | 0), lat: 4, len: rr(.7, .9), limb: pick(['spine', 'leaf', 'claw']), core: pick(['eye', 'crystal']), core0: rr(.24, .3), wid: rr(.16, .24) });
   if (plan === 'stalk') Object.assign(g, { n: 8 + (r() * 3 | 0), stem: rr(.9, 1.05), limb: pick(['frond', 'plume', 'leaf']), len: rr(.85, 1), wid: rr(.2, .3), core0: rr(.26, .32) });
   if (plan === 'shell') Object.assign(g, { n: 7 + (r() * 3 | 0), coil: rr(2, 2.6), limb: pick(['tendril', 'claw', 'frond']), len: rr(.8, 1), wid: rr(.2, .28) });
+  if (plan === 'branch') { Object.assign(g, { n: 5 + (r() * 2 | 0), depth: 3, fork: rr(.45, .6), limb: pick(['leaf', 'frond', 'paddle']), tip: 'bud', len: rr(.8, 1), wid: rr(.22, .3), core0: rr(.26, .32), core: pick(['dome', 'eye']) }); while (g.n * 2 ** (g.depth - 1) > 20) g.depth--; }   // a coral colony that buds its brood
   if (plan === 'radial') Object.assign(g, { n: 9 + (r() * 4 | 0), core: 'ring', core0: rr(.28, .34), open: rr(.5, .65), whorl: true, limb: pick(['leaf', 'frond', 'paddle']), len: rr(.8, 1), wid: rr(.2, .3) });
   return g;
 }
