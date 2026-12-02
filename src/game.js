@@ -79,7 +79,7 @@ let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0,
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
 let EV = newEvents();   // level events (src/events.js): bloom, migration, shadow
-let boss = null, wasPrey = false, bossDead = 0, bBullets = [], hazards = [], allies = [], muts = {}, mutChoices = [];
+let boss = null, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
 // first-run tutorial: three in-world labels (EAT, AVOID, COLLECT), each shown once ever
@@ -116,7 +116,7 @@ function setupTier(fade = false) {
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   if (boss) Mus.boss(false, true);   // restarting mid-fight: drop the boss layer without the kill sting
-  shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = [];
+  shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = []; chunks = []; apexStat = null;
   makeHazards(); makeAllies();
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
@@ -360,7 +360,7 @@ function update(rdt) {
           b.hit.add(p); hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0;   // a piercing shot hits each weak point once
         }
       }
-      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten
+      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; if (!BS.choke(G, boss, b.dmg)) boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten (a devourer that is inhaling chokes on them)
     }
     for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
     hazards = hazards.filter(h => !h.dead);
@@ -575,6 +575,7 @@ function update(rdt) {
 
   if (!boss && !bossDead && P.mass >= APEX()) spawnBoss();
   if (boss) updateBoss(dt);
+  if (chunks.length) updateChunks(dt);
   if (bossDead > 0 && (bossDead -= dt) <= 0) levelClear();
   if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt); updateEvents(G, EV, dt);
@@ -722,14 +723,15 @@ function offerMutations() {
 }
 // a short card with what this scale earned, before EVOLVE
 const CLEAR_T = 1.6;
-function levelClear() { clearT = CLEAR_T; clearCard = { tier, loop, gain: score - levelScore, time: runT - scaleT0 }; }
+function levelClear() { clearT = CLEAR_T; clearCard = { tier, loop, gain: score - levelScore, time: runT - scaleT0, apex: apexStat }; }
 function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; levelUp(); }
 const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort'));
 
 // ---- bosses: four archetypes (src/boss.js), one per scale; break every weak point to grow up
 const G = {
   get P() { return P; }, get tier() { return tier; }, get loop() { return loop; }, get foods() { return foods; }, get enemies() { return enemies; },
-  get bBullets() { return bBullets; }, get boss() { return boss; }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
+  get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c),
+  hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
   hit: e => hit(e), burst, ring: r => rings.push(r), eR,
   get species() { return species; }, get busy() { return !!trans || bossDead > 0 || clearT > 0 || overT > 0; },
@@ -747,20 +749,61 @@ const wpR = () => BS.wpR(boss);
 const wpOpen = (p, sx, sy) => BS.wpOpen(boss, p, sx, sy);
 function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
+  dmg *= BS.weakK(boss);
   p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
-  if (Math.random() < .3) spawnFood(x, y, 1, 180);   // every bite off it is food for you
-  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); spawnFood(px, py, 10, 260); shake = .6; Mus.eat(); score += 400 * loop; }
+  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.eat(); buzz(.5, .6, 120); score += 400 * loop; BS.shed(G, boss, p); }
   BS.onWeakHit(G, boss, p);
 }
 // you outgrew it and ate it: the scale is yours
 function eatApex() {
-  const b = boss; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
+  const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
   Mus.boss(false); Mus.eat(); Mus.build(); buzz(.8, .8, 300);
   grow(b.mass * .3);
-  gulps.push({ form: null, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
+  gulps.push({ form: null, body: b.body, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
   for (let i = 0; i < 4; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .3), t: -.6 - i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, COL.wht, 20, 200, .4);
   score += 3000 * (tier + 1) * loop;
+}
+
+// ---- chunks (direction A, "shed"): a broken weak point tears a chunk off the apex, and a hit tears one off you.
+// Big food: whoever eats it grows (m is mass for you, before GROW). The apex wins back its own as a notch.
+function addChunk({ x, y, a, sp, m, own }) {
+  chunks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, m, own, r: rOf(m) * .9, h: a, seed: rnd(0, 9), t: 0, form: own === 'you' ? FORMS[tier] : boss ? boss.body : enemyForm(tier) });
+  burst(x, y, COL.wht, 10, sp * .5, .4);
+}
+function updateChunks(dt) {
+  const k = Math.exp(-dt * 1.6);
+  for (const c of chunks) {
+    c.t += dt; c.vx *= k; c.vy *= k; c.x += c.vx * dt; c.y += c.vy * dt; c.h += dt * .6;
+    const rr = Math.hypot(c.x, c.y); if (rr > ARENA - c.r) { c.x *= (ARENA - c.r) / rr; c.y *= (ARENA - c.r) / rr; }
+    if (c.t < .35) continue;   // out of reach while it tears off
+    const d = Math.hypot(c.x - P.x, c.y - P.y);
+    if (d < P.r * 2.2 && d > 1) { const s = 300 * dt / d; c.x -= (c.x - P.x) * s; c.y -= (c.y - P.y) * s; }   // a little pull when you're close
+    if (d < P.r + c.r * .4) {
+      c.dead = true; feed(c.m); Mus.eat(); shake = Math.max(shake, .35); buzz(.3, .4, 90);
+      gulps.push({ form: null, body: c.form, ti: tier, dx: c.x - P.x, dy: c.y - P.y, r: c.r, h: c.h, seed: c.seed, t: 0, dur: .5 });
+      rings.push({ x: P.x, y: P.y, r: P.r, t: -.4, dur: .8, col: COL.wht });
+      score += Math.round(300 * (tier + 1) * loop);
+      continue;
+    }
+    if (boss && !boss.prey && Math.hypot(c.x - boss.x, c.y - boss.y) < boss.r * .85 + c.r * .3) {   // it wins it back
+      c.dead = true; boss.extra += c.own === 'it' ? boss.a0 * BS.CHUNK_K * .8 : c.m * GROW; boss.gulp = .3; boss.regain = 1;
+      burst(c.x, c.y, COL.danger, 16, 220, .5); rings.push({ x: boss.x, y: boss.y, r: boss.r, t: 0, dur: .7, col: COL.danger }); Mus.hit();
+    }
+  }
+  chunks = chunks.filter(c => !c.dead);
+}
+function drawChunks() {
+  const LW = R.LW, fc = TIERS[tier].food;
+  for (const c of chunks) {
+    const a = A * Math.min(1, c.t * 4), pr = c.r * 1.3;
+    if (!onScreen(c.x, c.y) && Math.hypot(c.x - cam.x, c.y - cam.y) * VS > Math.max(W, H)) continue;
+    const g = ctx.createRadialGradient(c.x, c.y, c.r * .3, c.x, c.y, c.r * 2); g.addColorStop(0, rgba(fc, .22 * a)); g.addColorStop(1, rgba(fc, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 2, 0, TAU); ctx.fill();
+    drawForm(c.form, c.x, c.y, c.r, T * .6, c.h, c.seed, a);
+    ctx.setLineDash([5 * LW, 5 * LW]); ctx.lineDashOffset = -T * 30 * LW; ctx.strokeStyle = rgba(COL.wht, .85 * a); ctx.lineWidth = 2 * LW;
+    ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  }
 }
 
 // ---- hazards: each scale has its own terrain
@@ -839,7 +882,7 @@ function updateBoss(dt) {
   if (d < b.r * (b.kind === 'chaser' && b.ph === 'lunge' ? .7 : .8) + P.r * .5 && P.inv <= 0) { hit(b); return; }
   // it hunts too: smaller things it touches are eaten (and it grows a little)
   for (const e of enemies) if (!e.dead && !e.brood && e.r < b.r * .8 && Math.hypot(e.x - b.x, e.y - b.y) < b.r * .8) {
-    e.dead = true; b.extra = Math.min(b.extra + e.mass * .35, b.mMax * .15); b.gulp = .25;
+    e.dead = true; { const add = Math.max(0, Math.min(e.mass * .35, b.a0 * BS.FED_K - b.fedM)); b.fedM += add; b.extra += add; } b.gulp = .25;
     burst(e.x, e.y, COL.danger, 14, 200, .5); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .7, col: COL.danger });
   }
 }
@@ -890,6 +933,7 @@ function fire(a, strong) {
         if (t < ht) { ht = t; hp_ = p; }
       }
       if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
+      else if (bodyT < L) BS.choke(G, boss, Wp.dmg * dmgK);
     }
     shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
     return;
@@ -929,7 +973,10 @@ function hit(e) {
   if (TIERS[tier].ordered) recipe = TIERS[tier].recipe(loop);
   if (boss && P.mass <= boss.floor + .05) rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht });   // at the floor: knocked back, nothing lost
   else if (P.mass <= 1.15) loseLife();
-  else {
+  else if (boss) {   // apex fight: a chunk of you tears off; get it back before it does
+    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin')))); boss.hits++;
+    if (m0 - P.mass > .05) addChunk({ x: P.x, y: P.y, a: a + rnd(-.5, .5), sp: 460 * (P.r / R0) ** .35, m: (m0 - P.mass) * .7 / GROW, own: 'you' });
+  } else {
     shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))));
     for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
@@ -962,6 +1009,10 @@ function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); feed(e.mass * .45);
   if (e.sp) catchSpecies(e.sp, e);
+  if (e.brood && boss && !boss.prey) {   // spawner twist: its brood are its chunks; the vent it came from takes the hit
+    const v = boss.pts[e.vent], q = v && v.hp > 0 ? v : boss.pts.find(p => p.hp > 0);
+    if (q) { const [x, y] = wpPos(q); hitWeak(q, q.max * BS.BROOD_K, x, y); rings.push({ x, y, r: wpR(), t: 0, dur: .6, col: COL.wht }); }
+  }
   score += Math.round(250 * (tier + 1) * loop * mlt);
   burst(e.x, e.y, COL.wht, 8, 140, .35);   // a small flash where the bite lands; the big burst comes when it is swallowed
   gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.42 + e.r / P.r * .2, .45, .66) });
@@ -1241,7 +1292,7 @@ function drawWorld(ti, playerA = 1) {
     const c = Math.cos(tw), s = Math.sin(tw), dx = (g.dx * c - g.dy * s) * (1 - k), dy = (g.dx * s + g.dy * c) * (1 - k);
     const x = P.x + dx, y = P.y + dy, r = g.r * (1 - .82 * k), a = A * (1 - u ** 4), hd = Math.atan2(-dy, -dx);
     if (g.form) drawSpecies(g.form, x, y, r, T * (1 + 3 * u), hd, g.seed, a, COL.wht, .45 * u);
-    else drawForm(enemyForm(g.ti), x, y, r, T * (1 + 3 * u), hd, g.seed, a);   // (no tint: the hand-drawn forms read a tint as the hunt flash)
+    else drawForm(g.body || enemyForm(g.ti), x, y, r, T * (1 + 3 * u), hd, g.seed, a);   // (no tint: the hand-drawn forms read a tint as the hunt flash)
     // three tentacles shoot out of you, wrap round it and reel it in
     const ext = ease(clamp(u / .22, 0, 1)), wrap = ease(clamp((u - .16) / .2, 0, 1)), aim = Math.atan2(dy, dx), back = aim + PI;
     const tcol = mix(TIERS[tier].col, [255, 255, 255], .2), w0 = clamp(r * .26, P.r * .06, P.r * .13), ta = a * (u > .8 ? (1 - u) / .2 : 1);
@@ -1252,6 +1303,7 @@ function drawWorld(ti, playerA = 1) {
   }
   allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
   // boss
+  if (chunks.length) drawChunks();
   if (boss) BS.drawBoss(G, boss);
   for (const q of bBullets) {
     const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
@@ -1469,6 +1521,15 @@ function renderHUD() {
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
+  if (boss && state === 'play') {   // labels on the size ring: what it is at first, then PREY once it fits inside
+    const [sx, sy] = toScr(boss.x, boss.y), rr = P.r / 1.08 * VS, br = boss.r * VS;
+    if (sx > -br && sx < W + br && sy > -br && sy < H + br) {
+      if (boss.prey) { ctx.globalAlpha = .8 + .2 * Math.sin(T * 9); tag('PREY', sx, sy - Math.max(rr, br) - 16, 10); ctx.globalAlpha = 1; }
+      else if (boss.t > 1 && boss.t < 7) { ctx.globalAlpha = clamp(Math.min((boss.t - 1) * 3, (7 - boss.t) * 2), 0, 1); tag('YOUR SIZE', sx, sy - rr - 16, 8); ctx.globalAlpha = 1; }
+      if (!boss.prey && boss.regain > 0) { ctx.globalAlpha = boss.regain; caption('IT ATE A CHUNK', sx, sy + br + 22, .85, 9); ctx.globalAlpha = 1; }
+    }
+    ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'right';
+  }
   if (boss && boss.t < 6) {   // what kind of boss this is, and how to beat it
     const k = BS.bossKind(tier), a = clamp(Math.min((boss.t - .5) * 2, (6 - boss.t) * 1.5), 0, 1);
     ctx.globalAlpha = a; ctx.textAlign = 'center';
@@ -1528,10 +1589,10 @@ function renderClearCard() {
   ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(0, cy - bh / 2, W, bh);
   ctx.fillStyle = rgba(COL.wht, .3); ctx.fillRect(W / 2 - W * .5 * k, cy - bh / 2, W * k, 1); ctx.fillRect(W / 2 - W * .5 * k, cy + bh / 2 - 1, W * k, 1);
   ctx.textBaseline = 'middle';
-  caption(`${TI.name}  CLEAR`, W / 2, cy - bh / 2 + 22, .75, 11);
+  caption(c.apex ? `${c.apex.name}  EATEN` : `${TI.name}  CLEAR`, W / 2, cy - bh / 2 + 22, .75, 11);
   ctx.fillStyle = '#fff'; ctx.font = `300 ${LAND ? 40 : 48}px ${SANS}`;
   numText('+' + fmtN(c.gain * Math.min(1, u / .5)), W / 2, cy + 2);
-  caption(`SCALE TIME ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, cy + bh / 2 - 20, .5, 9);
+  caption(c.apex ? `FIGHT ${fmtT(c.apex.t)}   ·   SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}` : `SCALE TIME ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, cy + bh / 2 - 20, .5, 9);
   ctx.restore();
 }
 // On-screen sticks, drawn like instruments: a fine ring, a glowing knob in the scale's colour, and
