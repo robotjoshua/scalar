@@ -2,7 +2,7 @@
 // creatures (strings, amoeba, polyp, serpent, star corona). Works on either drawing surface:
 // the GPU context (VCtx) or a plain 2D canvas, whichever R.ctx points at.
 import { TAU, PI, clamp, lerp, ease, angDiff, rgba, mix } from '../util.js';
-import { COL, PIECE } from '../data.js';
+import { COL, PIECE, TIERS } from '../data.js';
 import { MESH, mat } from '../geom/meshes.js';
 
 // shared draw state: the active context and the line-width compensation for the camera zoom
@@ -369,11 +369,13 @@ export const CUSTOM = {
   },
 };
 export const mul3 = (A, B) => [0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => { const r = i / 3 | 0, c = i % 3; return A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c]; });
+export const HOOK = { species: null };   // species.js plugs drawSpecies in here (it imports this file, so not the other way round)
 export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   for (const L of layers) {
     const rr = r * (L.k || 1);
     let m;
     if (L.custom) { CUSTOM[L.custom](x, y, r, t, h, a, tint ? tk : 0); continue; }
+    if (L.gen) { HOOK.species(L.gen, x, y, rr, t, h, seed, a, tint, tk); continue; }   // a generated organism (src/gen/scales.js)
     if (L.mode === 'upright') m = mat(.15, t * .5, 0);
     else if (L.mode === 'rock') m = mat(.22 * Math.sin(t * .5 + seed), .6 * Math.sin(t * .27 + seed), .08 * Math.sin(t * .4));
     else if (L.mode === 'head') m = mul3(mat(.45 + .12 * Math.sin(t * 1.3 + seed), .2 * Math.sin(t * .9 + seed), h), mat(t * 1.1 + seed, 0, 0));   // faces its heading and rolls around it
@@ -422,7 +424,7 @@ const EXTRA = {
 // painter falls back to its wireframe mesh.
 // spin: 1 = turns fully in 3D (in the world), less = only rocks (HUD icons stay readable)
 export function drawPiece(type, x, y, r, t, seed, a = 1, spin = 1) {
-  const P = PIECE[type], paint = PIECE_PAINT[type];
+  const P = PIECE[type], paint = PIECE_PAINT[type] || PIECE_PAINT[P.paint];   // generated pieces borrow a hand-made shape
   if (!paint) {
     const m = P.head ? mat(.5, .2 * Math.sin(t), t * .6 + seed) : mat(t * .7 + seed, t * .5 + seed * 3, t * .2);
     drawMesh(MESH[P.mesh], x, y, r * (P.k || 1), m, P.col, a, 1.15, .2); return;
@@ -621,7 +623,7 @@ export function drawFood(ti, x, y, r, t, seed, col, a = 1) {
   const ctx = R.ctx, LW = R.LW, px = r / LW, O = newPath(), D = newPath();
   fdots.length = 0;
   const m = mat(.55 * Math.sin(t * .5 + seed * 1.7), t * .9 + seed * 2, 0);   // a slow turn in depth, like the old motes
-  FOOD[ti % FOOD.length](TO.use(O, x, y, r, m), TD.use(D, x, y, r, m), fdots, x, y, r, t, seed); TO.dots(fdots);
+  FOOD[(TIERS[ti] && TIERS[ti].foodK != null ? TIERS[ti].foodK : ti) % FOOD.length](TO.use(O, x, y, r, m), TD.use(D, x, y, r, m), fdots, x, y, r, t, seed); TO.dots(fdots);
   const pale = mix(col, [255, 255, 255], .5);
   ctx.fillStyle = rgba(col, .13 * a); ctx.fill(O);   // no glow stroke: there can be ~90 of these, and the bloom pass glows them anyway
   ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(O);

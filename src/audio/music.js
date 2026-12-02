@@ -272,6 +272,7 @@ export const Mus = (() => {
   }
   return {
     init, unlock, get on() { return mOn; },
+    scales: SCALES, modes: MODE,   // the scale generator (src/gen/scales.js) appends a score per generated scale
     toggle() { this.setMusic(!mOn); },
     setMusic(v) { mOn = v; if (musG) musG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
     setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },

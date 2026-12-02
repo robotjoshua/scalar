@@ -27,7 +27,7 @@ export const bossKind = ti => TIERS[ti].boss || 'chaser';
 
 // ------------------------------------------------------------------ spawn
 export function makeBoss(G, land) {
-  const P = G.P, ti = G.tier, kind = bossKind(ti), L = Math.min(3, G.loop - 1), S = P.r / R0;
+  const P = G.P, ti = G.tier, kind = bossKind(ti), L = TIERS[ti].gen ? 0 : Math.min(3, G.loop - 1), S = P.r / R0;   // generated scales fight like loop 1: fun, not a slog
   const r = SIZE[kind] * P.r;
   // place it along the screen's long axis (above/below in portrait, beside in landscape), towards the arena centre
   const d = r + P.r * (kind === 'turret' ? 2.8 : 3.2), lim = ARENA - r * (kind === 'turret' ? 1.25 : .7);
@@ -44,7 +44,8 @@ export function makeBoss(G, land) {
     : kind === 'turret' ? clamp(3 + Math.floor(ti / 5) + Math.min(2, L), 3, 6)
     : kind === 'spawner' ? 3 + Math.floor(ti / 6) + Math.min(1, L)
     : 4 + Math.min(2, L);
-  const hp = 10 * (1 + .3 * L) * (1 + ti * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1);
+  // generated scales (past GALAXY) keep their bosses short: GALAXY-level health at most, scaled by bossK
+  const hp = 10 * (1 + .3 * L) * (1 + Math.min(ti, 13) * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1) * (TIERS[ti].bossK || 1);
   const pts = Array.from({ length: n }, (_, i) => ({ a: kind === 'chaser' ? (n > 1 ? (i / (n - 1) - .5) * 1.25 : 0) : i * TAU / n, hp, max: hp, hitT: 0 }));
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),

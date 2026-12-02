@@ -1,6 +1,7 @@
 // SCALAR: game state, rules, input, and the frame. Rendering goes through ./engine/gl.js.
 import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix } from './util.js';
 import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, CURVE, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS } from './data.js';
+import { resetGen, ensureScale, LAWS } from './gen/scales.js';
 import { MESH, mat } from './geom/meshes.js';
 import { R, drawMesh, drawForm, drawPiece, drawFood } from './render/forms.js';
 import { Mus } from './audio/music.js';
@@ -98,6 +99,7 @@ const rOf = m => R0 * Math.sqrt(m);
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
 function setupTier(fade = false) {
+  ensureScale(tier + 2);   // past GALAXY: this scale and the next two (what hunts you here is what you become next)
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
   cam.x = cam.y = 0;
@@ -117,7 +119,8 @@ function setupTier(fade = false) {
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
   // currents: a few slow vortices per tier
   let s = tier * 131 + loop * 17 + 7; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-  vort = Array.from({ length: 4 }, () => ({ x: (r() * 2 - 1) * ARENA * .6, y: (r() * 2 - 1) * ARENA * .6, s: (r() < .5 ? -1 : 1) * (60 + r() * 60), w: 260 + r() * 200 }));
+  const tide = TIERS[tier].law === 'tide' ? 2.6 : 1;   // law TIDES: the currents are much stronger
+  vort = Array.from({ length: 4 }, () => ({ x: (r() * 2 - 1) * ARENA * .6, y: (r() * 2 - 1) * ARENA * .6, s: (r() < .5 ? -1 : 1) * (60 + r() * 60) * tide, w: (260 + r() * 200) * (tide > 1 ? 1.3 : 1) }));
   streaks = Array.from({ length: 140 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), life: rnd(0, 3) }));
   Mus.setTier(tier, loop);
 }
@@ -157,6 +160,7 @@ function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380);
 // run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   muts = Object.assign({}, mm); noSave = !!run.playtest; runSeed = run.seed || (1 + Math.random() * 2e9 | 0); seenSp = new Set(); spCard = null;
+  resetGen(runSeed); ensureScale(from + 2);   // the scales past GALAXY grow from the run's seed
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
@@ -166,7 +170,7 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
 function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {} }
-function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < NT ? r : null; } catch (e) { return null; } }
+function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
 function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed }); else start(0); }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
@@ -297,7 +301,7 @@ function update(rdt) {
     trans.t += rdt;
     const done = trans.t >= trans.dur;
     if (trans.kind === 'ascend' && done) {
-      if (tier === NT - 1) { loop++; tier = 0; setupTier(); trans = { kind: 'warp', t: 0, dur: 2.2 }; Mus.warp(); }
+      if (tier === NT - 1) { loop++; tier++; setupTier(); trans = { kind: 'warp', t: 0, dur: 2.2 }; Mus.warp(); }   // past GALAXY: on into generated scales
       else { tier++; setupTier(); trans = { kind: 'arrive', t: 0, dur: 1.8 }; }
       return;
     }
@@ -332,6 +336,10 @@ function update(rdt) {
     if (b.homing) {
       let best = null, bd = 520 * (P.r / R0) ** .5;
       for (const e of enemies) { if (e.dead) continue; const d = Math.hypot(e.x - b.x, e.y - b.y); if (d < bd) { bd = d; best = e; } }
+      if (boss) for (const p of boss.pts) {   // homing shots also seek a boss's open weak points
+        if (p.hp <= 0 || !wpOpen(p, b.x, b.y)) continue; const [px, py] = wpPos(p), d = Math.hypot(px - b.x, py - b.y);
+        if (d < bd * 1.5) { bd = d; best = { x: px, y: py }; }
+      }
       if (best) { const sp = Math.hypot(b.vx, b.vy), cur = Math.atan2(b.vy, b.vx), want = Math.atan2(best.y - b.y, best.x - b.x), na = cur + clamp(angDiff(want, cur), -b.homing * dt, b.homing * dt); b.vx = Math.cos(na) * sp; b.vy = Math.sin(na) * sp; }
     }
     if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
@@ -381,9 +389,10 @@ function update(rdt) {
   let spd = 340 * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
   for (const h of hazards) if (h.kind === 'slow' && Math.hypot(P.x - h.x, P.y - h.y) < h.r) spd *= .55;
   const pushing = Math.hypot(ix, iy) > .05;
-  const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? 11 : 6));
+  const drift = TIERS[tier].law === 'drift';   // law DRIFT: you glide and are hard to stop
+  const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? (drift ? 2.4 : 11) : (drift ? .45 : 6)));
   P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k;
-  const [fx0, fy0] = flow(P.x, P.y); P.vx += fx0 * dt * 1.2; P.vy += fy0 * dt * 1.2;
+  const [fx0, fy0] = flow(P.x, P.y), fk = 1.2 * (1 - .7 * ease(clamp(bossCam, 0, 1))); P.vx += fx0 * dt * fk; P.vy += fy0 * dt * fk;   // currents ease off in a boss fight (they fade from view too)
   // gravity wells (cosmic tiers)
   let danger = 0;
   if (TIERS[tier].gravity) for (const e of enemies) {
@@ -449,11 +458,12 @@ function update(rdt) {
   blasterT = Math.max(0, blasterT - dt);
 
   // --- food
-  const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw'));
+  const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw')), shy = TIERS[tier].law === 'shy' && magnet <= 0;   // law SHY FOOD: food runs from you (a magnet calms it)
   for (const f of foods) {
     if (f.out) { if ((f.born -= dt * 1.2) <= 0) { f.dead = true; continue; } } else f.born = Math.min(1, f.born + dt * 2);
     const [fx, fy] = flow(f.x, f.y);
     f.vx += (rnd(-1, 1) * 20 + fx) * dt; f.vy += (rnd(-1, 1) * 20 + fy) * dt; f.vx *= .985; f.vy *= .985;
+    if (shy) { const ex = f.x - P.x, ey = f.y - P.y, ed = Math.hypot(ex, ey), er = 190 + P.r * 3; if (ed < er && ed > magR) { const s = 110 * (1 - ed / er) * dt / ed; f.vx += ex * s; f.vy += ey * s; } }
     f.x += f.vx * dt; f.y += f.vy * dt;
     const r = Math.hypot(f.x, f.y); if (r > ARENA - 20) { f.vx -= f.x / r * 30; f.vy -= f.y / r * 30; }
     const d = Math.hypot(f.x - P.x, f.y - P.y);
@@ -820,9 +830,10 @@ function levelUp() {
   for (const p of pieces) ghosts.push({ k: 'p', type: p.type, x: (p.x - ox) * s, y: (p.y - oy) * s, r: p.r * s, seed: p.seed });
   for (const f of foods) ghosts.push({ k: 'f', ti: oldTier, x: (f.x - ox) * s, y: (f.y - oy) * s, r: f.r * s, seed: f.seed });
   ghostT = 1.6; morph = { from: oldTier, t: 1, h: P.h };
-  const wrap = tier === NT - 1;
-  if (wrap) { loop++; tier = 0; } else tier++;
-  levelScore = score; saveRun(); if (tier > unlocked && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
+  const wrap = tier === NT - 1;   // GALAXY is the last hand-made scale: past it the run goes BEYOND, into generated scales (loop 2 on)
+  if (wrap) loop++;
+  tier++;
+  levelScore = score; saveRun(); if (tier > unlocked && tier < NT && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
   setupTier(true);
   P.h = morph.h;
   VS = Math.min(oldVS * oldR / R0, K * 2.2); cam.x = cam.y = 0;
@@ -1252,7 +1263,7 @@ function drawWorld(ti, playerA = 1) {
     const k = r.t / r.dur;
     ctx.strokeStyle = rgba(r.col, (1 - k) * A); ctx.lineWidth = 2.5 * R.LW * (1 - k * .6);
     ctx.beginPath(); ctx.arc(r.x, r.y, r.r + ease(k) * (r.blast || 220), 0, TAU); ctx.stroke();
-    if (r.prod) drawForm(FORMS[Math.min(ti + 1, NT - 1)], r.x, r.y - ease(k) * 120, 26 + k * 16, T, -PI / 2, 0, (1 - k) * A);
+    if (r.prod) drawForm(FORMS[ti + 1] || FORMS[ti], r.x, r.y - ease(k) * 120, 26 + k * 16, T, -PI / 2, 0, (1 - k) * A);
   }
 }
 
@@ -1298,7 +1309,7 @@ function render() {
     const px = W / 2 + (P.x - cam.x) * VS * scale * (1 - v), py = H / 2 + (P.y - cam.y) * VS * scale * (1 - v);
     const endR = R0 * K * .32;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1;
-    const nextForm = tier === NT - 1 ? SPECIAL_ENEMY[13] : FORMS[tier + 1];
+    const nextForm = FORMS[tier + 1] || SPECIAL_ENEMY[13];
     drawForm(nextForm, px, py, lerp(P.r * VS * scale * .6, endR, v), T, -PI / 2 + T * .2, 0, v);
     ctx.restore();
   }
@@ -1354,8 +1365,10 @@ function renderHUD() {
   ctx.fillStyle = '#fff'; ctx.font = `500 11px ${SANS}`; ctx.shadowColor = rgba(TI.col, .9); ctx.shadowBlur = 8;
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3.5px';
   ctx.fillText(TI.name, m, 14);
+  const nameW = ctx.measureText(TI.name).width;
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.shadowBlur = 0;
+  if (TI.law) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('· ' + LAWS[TI.law].name, m + nameW + 6, 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
   ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = `300 17px ${SANS}`;
   numText(fmtN(score), W - m, 11, 'right');
   // music glyph
@@ -1395,6 +1408,8 @@ function renderHUD() {
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
       ctx.fillText(btxt, W / 2 + 2.5, 44);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
+      const lw = isW && TIERS[nL] && TIERS[nL].law;   // a generated scale says its law under the weapon's name
+      if (lw) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(`LAW  ·  ${LAWS[lw].name}  ·  ${LAWS[lw].line}`, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     }
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
@@ -1626,13 +1641,15 @@ function bookNav(y, prev, next, hasPrev, hasNext, back) {
   btn('BACK', W / 2, y, back, { w: 150, size: 12, gap: 0, col: COL.wht });
   btn('›', W / 2 + gap, y - 5, next, { ...o, dim: !hasNext });
 }
+// a species' scale: a generated one may be gone (another run grew other scales), so its genome keeps the name
+const tierOf = g => g.ti < NT || !g.sn ? TIERS[Math.min(g.ti, NT - 1)] : { name: g.sn, col: g.sc, scale: g.sl };
 function renderBook() {
   const L = bookLayout(), st = bookStats(book), tY = LAND ? 26 : 46;
   title('SPECIES', tY, LAND ? 26 : 32, COL.wht);
   ctx.textBaseline = 'middle';
   caption(`${st.caught} CAUGHT  ·  ${st.seen - st.caught} SEEN${st.rare ? `  ·  ${st.rare} RARE` : ''}`, W / 2, tY + (LAND ? 22 : 28), .55, 9);
   // per scale: a tick in the scale's colour, lit by how many are caught there
-  const per = TIERS.map((_, i) => book.list.filter(e => e.caught && e.g.ti === i).length), sw = Math.min(30, (W - 32) / NT), sx = W / 2 - NT * sw / 2, sy = tY + (LAND ? 40 : 54);
+  const per = TIERS.slice(0, NT).map((_, i) => book.list.filter(e => e.caught && e.g.ti === i).length), sw = Math.min(30, (W - 32) / NT), sx = W / 2 - NT * sw / 2, sy = tY + (LAND ? 40 : 54);
   ctx.font = `700 8px ${SANS}`; ctx.textAlign = 'center';
   per.forEach((n, i) => {
     ctx.fillStyle = rgba(TIERS[i].col, n ? 1 : .18); ctx.fillRect(sx + i * sw + 3, sy, sw - 6, n ? 4 : 2);
@@ -1650,8 +1667,8 @@ function renderBook() {
     ctx.fillStyle = sel ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.025)'; ctx.fillRect(x1, y1, w, h);
     if (sel) { ctx.fillStyle = '#fff'; ctx.fillRect(x1, y1 + h - 2, w, 2); }
     if (e.caught && e.g.rare) { ctx.strokeStyle = rgba(GOLD, .7); ctx.lineWidth = 1; ctx.strokeRect(x1 + .5, y1 + .5, w - 1, h - 1); }
-    ctx.fillStyle = rgba(TIERS[e.g.ti].col, e.caught ? .9 : .3); ctx.fillRect(x1, y1, 3, 14);
-    caption(TIERS[e.g.ti].name + (e.loop > 2 ? ` ${e.loop}×` : ''), x1 + 8, y1 + 9, e.caught ? .45 : .2, 7, 'left');
+    ctx.fillStyle = rgba(tierOf(e.g).col, e.caught ? .9 : .3); ctx.fillRect(x1, y1, 3, 14);
+    caption(tierOf(e.g).name + (e.loop > 2 ? ` ${e.loop}×` : ''), x1 + 8, y1 + 9, e.caught ? .45 : .2, 7, 'left');
     if (e.caught && e.g.rare) { ctx.fillStyle = rgba(GOLD, 1); ctx.font = `500 7px ${SANS}`; ctx.textAlign = 'right'; ctx.fillText('RARE', x1 + w - 6, y1 + 9); }
     const [gen, ep] = e.g.name.split(' '), ny = y1 + h - (LAND ? 24 : 28);
     ctx.textAlign = 'center';
@@ -1680,7 +1697,7 @@ function renderSpecimen() {
   ctx.save(); ctx.textAlign = 'center'; ctx.font = `300 ${Math.min(LAND ? 26 : 28, W * .062)}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
   ctx.fillStyle = rgba(e.caught ? g.col : COL.wht, e.caught ? 1 : .4); ctx.fillText(e.caught ? g.name : '? ? ?', tx + 2, ty); ctx.restore();
   const lines = [
-    `${TIERS[g.ti].name}  ·  ${TIERS[g.ti].scale}  ·  LOOP ${e.loop}`,
+    `${tierOf(g).name}  ·  ${tierOf(g).scale}  ·  LOOP ${e.loop}`,
     `${PLAN_WORD[g.plan]}  ·  ${g.limb.toUpperCase()} LIMBS${g.sats ? '  ·  SILICA' : ''}`,
     e.caught ? `CAUGHT  ${new Date(e.caught).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).toUpperCase()}` : 'SEEN  ·  EAT ONE TO CATCH IT',
   ];
@@ -1821,7 +1838,7 @@ function runCardWorld() {
     drawForm(FORMS[i], f.x, f.y, f.r * (on > 0 ? 1 : .8), T * .6, -PI / 2, i, on > 0 ? lerp(.1, 1, on) : .1);
   });
   // where the run ended
-  const e = L.forms[rc.tier], k = clamp((age - .25 - rc.tier * .06 - .3) / .4, 0, 1);
+  const e = L.forms[Math.min(rc.tier, NT - 1)], k = clamp((age - .25 - Math.min(rc.tier, NT - 1) * .06 - .3) / .4, 0, 1);   // past GALAXY: the ring sits on the last one
   if (k > 0) { ctx.strokeStyle = rgba(COL.wht, (.55 + .25 * Math.sin(T * 3)) * k); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * (1.5 + .3 * (1 - k)), 0, TAU); ctx.stroke(); }
   ctx.restore();
 }
@@ -1992,7 +2009,7 @@ addEventListener('pagehide', () => { if (state === 'play' || state === 'paused')
 document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'play' || state === 'paused')) saveBest(); });
 // playtest helper: ?tier=n (0-13) starts a practice run at that scale, ?loop=n optional. It leaves the saved run, best and unlocks alone.
 { const q = new URLSearchParams(location.search), t = q.get('tier');
-  if (t !== null && /^\d+$/.test(t) && +t < NT) start(+t, Math.max(1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true }); }
+  if (t !== null && /^\d+$/.test(t) && +t < 1000) start(+t, Math.max(+t >= NT ? 2 : 1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true, seed: +q.get('seed') || 0 }); }   // past 13: a generated scale (&seed=n picks the run seed)
 // read-only hooks for automated tests
 window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
