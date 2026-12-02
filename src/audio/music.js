@@ -28,7 +28,9 @@ export const Mus = (() => {
   // arp: w type, oct register, dens/up (chance per step, base and with intensity), dur (in 16th steps), g level,
   //      style (how notes are picked), every (only every n steps), len (polymeter), slide (pitch ratio), att, cut.
   // bass: shape (16 steps, semitones or _ for rest), dur in steps. tex: extra texture. hat: this scale has a beat.
-  // vol: level trim in dB so every scale sits at about the same loudness.
+  // vol: level trim in dB so every scale sits at about the same loudness (re-levelled after Bob's mixes, capped at +6 dB of lift).
+  // mix: level per layer (pad, lead, arp, bass, beat, tex, apex, room = echo, sfx, master; 1 = as written, 0 = off),
+  //      Bob's mixes from the SCORE listening page (2026-12-02). A layer at 0 isn't played at all (no oscillators).
   // theme: 2 bars of 16th steps, one token per step: a mode degree (0 = tonic, mode length = octave up,
   //        negatives go below), '-' holds the note, '.' rests. lead: its voice (w, g, att, rel × length,
   //        slide, cut, reg = the MIDI note the theme centres on). Generated scales past GALAXY copy a row and
@@ -36,90 +38,104 @@ export const Mus = (() => {
   // Oscillators per step stay around the old budget: every voice here is one oscillator per note,
   // and the arp thins out while the theme plays.
   const SCALES = [
-    { name: 'QUARK', root: 45, bpm: 140, mode: MODE.minPent, prog: [0, 0, 5, -2], tex: 'click', hat: true,      // fast, clicky triangles
+    { name: 'QUARK', vol: 2.2, root: 45, bpm: 140, mode: MODE.minPent, prog: [0, 0, 5, -2], tex: 'click', hat: true,      // fast, clicky triangles
       pad: { w: ['triangle', 'triangle', 'square'], iv: [0, 12, 19], det: [-6, 6, 0], cut: 700, open: 2600, q: 2, g: .55 },
       arp: { w: 'triangle', oct: 2, dens: .3, up: .45, dur: .9, g: .05, style: 'pp' },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, 12, _, 0, _, _, _, 7, _, _, _], dur: 1.5, g: .13 },
       theme: '5 . . 4 . 3 . . 4 - - . 2 - - .   5 . . 4 . 3 . . 7 - - . 5 - - -',
-      lead: { w: 'square', g: .042, rel: .8, cut: 3200 } },
-    { name: 'NUCLEUS', root: 47, bpm: 128, mode: MODE.aeol, prog: [0, -4, 3, -2], tex: _, hat: true,             // pulsing, bound
+      lead: { w: 'square', g: .042, rel: .8, cut: 3200 },
+      mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'NUCLEUS', vol: 2.5, root: 47, bpm: 128, mode: MODE.aeol, prog: [0, -4, 3, -2], tex: _, hat: true,             // pulsing, bound
       pad: { w: ['square', 'square', 'sawtooth'], iv: [0, 7, 12], det: [-10, 10, 0], cut: 420, open: 1800, q: 6, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .4, dur: 1.2, g: .035, style: 'oct', every: 2, cut: 2600 },
       bass: { w: 'sine', shape: [0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 0, _, 12, _], dur: 1.1, g: .13 },
       theme: '0 . 0 . 2 . 0 . 4 - 3 - 2 - - .   0 . 0 . 2 . 0 . -1 - 0 - - - - .',
-      lead: { w: 'square', g: .04, rel: .9, cut: 2400 } },
-    { name: 'ATOM', vol: -1, root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
+      lead: { w: 'square', g: .04, rel: .9, cut: 2400 },
+      mix: { pad: 0, lead: .59, arp: .96, tex: .66, apex: .93, room: 0, sfx: .96 } },
+    { name: 'ATOM', vol: 5, root: 43, bpm: 118, mode: MODE.lyd, prog: [0, 2, 0, -3], tex: _, hat: false,                 // orbiting sine bells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 16], det: [0, 4, -4], cut: 1200, open: 2400, q: 1, g: .8 },
       arp: { w: 'sine', oct: 2, dens: .45, up: .4, dur: 3, g: .05, style: 'pp' },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 7, _, _, _, _, _, _, _], dur: 6, g: .15 },
       theme: '4 - - - 3 - 4 - 6 - - - - - - .   7 - - - 6 - 4 - 3 - - - - - - .',
-      lead: { w: 'triangle', g: .07, att: .004, rel: 2.2, cut: 4000 } },
-    { name: 'PROTEIN', vol: 1, root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
+      lead: { w: 'triangle', g: .07, att: .004, rel: 2.2, cut: 4000 },
+      mix: { pad: 0, lead: .3, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'PROTEIN', vol: 5.1, root: 48, bpm: 110, mode: MODE.dorian, prog: [0, -2, -4, -2], tex: _, hat: true,           // folding 3-against-4
       pad: { w: ['sawtooth', 'sawtooth', 'triangle'], iv: [0, 10, 15], det: [-8, 8, 0], cut: 500, open: 2000, q: 4, g: .55 },
       arp: { w: 'triangle', oct: 1, dens: .5, up: .4, dur: 1.5, g: .05, style: 'fold', len: 12 },
       bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 7, _, _, 0, _, _, 10, _, _, _], dur: 1.6, g: .13 },
       theme: '0 . 2 3 . 4 3 . 2 0 . 2 - - . .   0 . 2 3 . 4 5 . 6 4 - - - - . .',
-      lead: { w: 'triangle', g: .065, rel: 1, cut: 2800 } },
-    { name: 'CELL', vol: -1.5, root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
+      lead: { w: 'triangle', g: .065, rel: 1, cut: 2800 },
+      mix: { pad: 0, lead: .44, arp: 0, bass: .73, beat: .63, tex: .66, apex: .84, room: .77, sfx: .77, master: .83 } },
+    { name: 'CELL', vol: 4.5, root: 50, bpm: 96, mode: MODE.sus, prog: [0, 5, -3, 2], tex: 'bubble', hat: false, swing: .18, // wet, bubbly
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 14], det: [-5, 5, 12], cut: 600, open: 1600, q: 8, g: .75, lfo: [.35, 300] },
       arp: { w: 'sine', oct: 2, dens: .32, up: .35, dur: 2, g: .05, style: 'rand', slide: 1.5 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, 0, _, _, 7, _, _, _, _], dur: 3, g: .16, slide: .8 },
       theme: '2 - . 3 . 4 - - . 3 . 2 - - - .   0 - . 2 . 3 - - . 4 . 6 - - - -',
-      lead: { w: 'sine', g: .075, att: .01, rel: 1.3, slide: 1.02, cut: 3000 } },
-    { name: 'XENOBOT', root: 46, bpm: 108, mode: MODE.whole, prog: [0, 0, -2, 2], tex: 'click', hat: true,        // mechanical, 7-step motor
+      lead: { w: 'sine', g: .075, att: .01, rel: 1.3, slide: 1.02, cut: 3000 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'XENOBOT', vol: 3.7, root: 46, bpm: 108, mode: MODE.whole, prog: [0, 0, -2, 2], tex: 'click', hat: true,        // mechanical, 7-step motor
       pad: { w: ['square', 'sawtooth', 'square'], iv: [0, 6, 12], det: [-3, 3, 0], cut: 350, open: 1400, q: 10, g: .5 },
       arp: { w: 'square', oct: 1, dens: .45, up: .35, dur: .8, g: .035, style: 'up', len: 7, cut: 2200 },
       bass: { w: 'sawtooth', shape: [0, _, 0, _, _, _, _, 0, _, _, 0, _, 6, _, _, _], dur: .8, g: .08 },
       theme: '0 . 0 . 3 . . 0 . 0 . 4 . . 2 .   0 . 0 . 3 . . 5 . 4 . 3 . . 1 .',
-      lead: { w: 'square', g: .04, rel: .7, cut: 1800 } },
-    { name: 'SWARM', vol: 1, root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
+      lead: { w: 'square', g: .04, rel: .7, cut: 1800 },
+      mix: { pad: 0, lead: .68, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'SWARM', vol: 3.3, root: 52, bpm: 124, mode: MODE.minPent, prog: [0, -5, -2, -7], tex: _, hat: true,          // buzzing saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 0, 12], det: [-22, 22, 7], cut: 900, open: 2200, q: 3, g: .65, lfo: [6, 120] },
       arp: { w: 'sawtooth', oct: 2, dens: .38, up: .35, dur: .5, g: .032, style: 'rand', cut: 3500 },
       bass: { w: 'triangle', shape: [0, _, _, 0, _, _, 0, _, 0, _, _, 0, _, _, 7, _], dur: 1, g: .12 },
       theme: '0 1 2 3 4 - - . 3 - 2 - 0 - - .   . . 2 3 5 - - . 4 - 6 - 5 - - -',
-      lead: { w: 'sawtooth', g: .034, rel: .9, cut: 3000 } },
-    { name: 'ORGANISM', vol: -1, root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
+      lead: { w: 'sawtooth', g: .034, rel: .9, cut: 3000 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'ORGANISM', vol: 3.8, root: 41, bpm: 100, mode: MODE.majPent, prog: [0, 5, -3, -5], tex: _, hat: true, swing: .12, // warm, walking
       pad: { w: ['triangle', 'triangle', 'sine'], iv: [0, 7, 16], det: [-6, 6, 0], cut: 800, open: 1800, q: 2, g: .8 },
       arp: { w: 'triangle', oct: 1, dens: .4, up: .4, dur: 2, g: .05, style: 'walk' },
       bass: { w: 'triangle', shape: [0, _, _, _, 4, _, _, _, 7, _, _, _, 9, _, 7, _], dur: 3, g: .15 },
       theme: '2 - 3 - 4 - - . 3 . 2 . 0 - - .   2 - 3 - 4 - 6 - 5 - - - . . . .',
-      lead: { w: 'triangle', g: .07, rel: 1.2, cut: 3000 } },
-    { name: 'LATTICE', vol: 2, root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
+      lead: { w: 'triangle', g: .07, rel: 1.2, cut: 3000 },
+      mix: { pad: 0, lead: .63, arp: 0, bass: .86, beat: .85, tex: .88, apex: .93, room: .86, sfx: .86 } },
+    { name: 'LATTICE', vol: 8, root: 44, bpm: 114, mode: MODE.lyd, prog: [0, 0, -5, 2], tex: _, hat: false,              // crystalline pings in 3s
       pad: { w: ['sine', 'sine', 'triangle'], iv: [12, 19, 26], det: [0, 3, -3], cut: 2400, open: 3000, q: 1, g: .5 },
       arp: { w: 'sine', oct: 3, dens: .6, up: .35, dur: 4, g: .035, style: 'up', every: 3 },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, _, _, _, _, _, _, -5, _, _, _], dur: 6, g: .13 },
       theme: '7 . . 4 . . 6 . . 3 . . 4 - - .   7 . . 4 . . 8 . . 9 . . 7 - - .',
-      lead: { w: 'sine', g: .065, att: .003, rel: 3, cut: 5000, reg: 76 } },
-    { name: 'SERPENT', vol: 1, root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
+      lead: { w: 'sine', g: .065, att: .003, rel: 3, cut: 5000, reg: 76 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'SERPENT', vol: 5.1, root: 43, bpm: 90, mode: MODE.phryg, prog: [0, 1, 0, -2], tex: _, hat: true,               // slithering minor
       pad: { w: ['sawtooth', 'sawtooth', 'sine'], iv: [0, 3, 7], det: [-12, 12, 0], cut: 380, open: 1500, q: 7, g: .6, lfo: [.15, 200] },
       arp: { w: 'sawtooth', oct: 1, dens: .38, up: .35, dur: 3, g: .032, style: 'snake', slide: .94, cut: 1800 },
       bass: { w: 'triangle', shape: [0, _, _, 1, _, _, 0, _, _, _, -2, _, _, _, _, _], dur: 3, g: .15, slide: .94 },
       theme: '0 - - 1 - - 0 - . . -2 - - . . .   0 - - 1 - - 3 - - 2 - 1 - 0 - .',
-      lead: { w: 'sawtooth', g: .04, att: .02, rel: 1, slide: .97, cut: 1500, reg: 68 } },
-    { name: 'VORTEX', vol: 1, root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
+      lead: { w: 'sawtooth', g: .04, att: .02, rel: 1, slide: .97, cut: 1500, reg: 68 },
+      mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'VORTEX', vol: 7, root: 38, bpm: 98, mode: MODE.aeol, prog: [0, -2, -4, -5], tex: 'gust', hat: false,         // windy noise swells
       pad: { w: ['sine', 'triangle', 'sine'], iv: [0, 7, 12], det: [0, 5, -5], cut: 500, open: 1400, q: 3, g: .55, wind: [900, 2.5, .5, .07, 700] },
       arp: { w: 'triangle', oct: 2, dens: .22, up: .35, dur: 2, g: .045, style: 'rand', every: 2, slide: 1.12 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 12, g: .17 },
       theme: '4 - - - - - 3 - 2 - - - - - . .   4 - - - - - 5 - 6 - - - 4 - - -',
-      lead: { w: 'triangle', g: .065, att: .08, rel: 1.3, cut: 2600 } },
-    { name: 'PLANET', vol: -1, root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
+      lead: { w: 'triangle', g: .065, att: .08, rel: 1.3, cut: 2600 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'PLANET', vol: 4.2, root: 40, bpm: 84, mode: MODE.aeol, prog: [0, 0, -4, -2], tex: _, hat: true,               // heavy, geological
       pad: { w: ['sawtooth', 'triangle', 'triangle'], iv: [0, 7, 12], det: [-6, 0, 6], cut: 300, open: 1200, q: 4, g: .75 },
       arp: { w: 'sine', oct: 1, dens: .3, up: .4, dur: 3, g: .065, style: 'walk', every: 2 },
       bass: { w: 'triangle', shape: [0, _, _, _, _, _, 0, _, _, _, _, _, -5, _, _, _], dur: 4, g: .18 },
       theme: '0 - - - . . 0 - 2 - - - 1 - - .   0 - - - . . -1 - -3 - - - - - - .',
-      lead: { w: 'square', g: .04, att: .02, rel: 1, cut: 1300, reg: 64 } },
-    { name: 'STAR', vol: 1, root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
+      lead: { w: 'square', g: .04, att: .02, rel: 1, cut: 1300, reg: 64 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'STAR', vol: 7, root: 49, bpm: 74, mode: MODE.mixo, prog: [0, -5, -3, 2], tex: _, hat: false,                 // slow, wide saws
       pad: { w: ['sawtooth', 'sawtooth', 'sawtooth'], iv: [0, 7, 12], det: [-20, 0, 20], cut: 600, open: 3000, q: 1.5, g: .85, glide: .8 },
       arp: { w: 'sawtooth', oct: 1, dens: .3, up: .35, dur: 6, g: .036, style: 'up', every: 2, att: .15, cut: 2400 },
       bass: { w: 'sawtooth', shape: [0, _, _, _, _, _, _, _, 0, _, _, _, _, _, _, _], dur: 7, g: .07, att: .08 },
       theme: '4 - - - - - - - 3 - - - 2 - 4 -   6 - - - - - - - 5 - - - 4 - - -',
-      lead: { w: 'sawtooth', g: .04, att: .12, rel: 1.1, cut: 2200 } },
-    { name: 'GALAXY', root: 44, bpm: 62, mode: MODE.lyd, prog: [0, 4, -3, 2], tex: 'sparkle', hat: false,          // very slow, glassy
+      lead: { w: 'sawtooth', g: .04, att: .12, rel: 1.1, cut: 2200 },
+      mix: { pad: 0, lead: .63, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },
+    { name: 'GALAXY', vol: 6, root: 44, bpm: 62, mode: MODE.lyd, prog: [0, 4, -3, 2], tex: 'sparkle', hat: false,          // very slow, glassy
       pad: { w: ['sine', 'triangle', 'sine'], iv: [12, 19, 28], det: [0, 4, -4], cut: 2000, open: 1500, q: .7, g: .7, lfo: [.1, 600], glide: 1.5, fade: 1.5 },
       arp: { w: 'sine', oct: 3, dens: .25, up: .3, dur: 8, g: .035, style: 'rand', every: 2, att: .02 },
       bass: { w: 'sine', shape: [0, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _], dur: 14, g: .15, att: .3 },
       theme: '7 - - - - - - - 6 - - - 3 - - -   4 - - - - - - - - - - - - - - .',
-      lead: { w: 'sine', g: .065, att: .2, rel: 1.4, cut: 3000, reg: 76 } },
+      lead: { w: 'sine', g: .065, att: .2, rel: 1.4, cut: 3000, reg: 76 },
+      mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },   // Bob's default mix
   ];
   const HAND = SCALES.length;   // past this, rows are generated copies (src/gen/scales.js)
   const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
@@ -228,7 +244,7 @@ export const Mus = (() => {
     musG = ac.createGain(); sfxG = ac.createGain(); mix = ac.createGain(); mix.gain.value = trim(); musG.connect(mix); mix.connect(master); sfxL = ac.createGain(); sfxG.connect(sfxL); sfxL.connect(master); musG.gain.value = mOn ? 1 : 0; sfxG.gain.value = sOn ? 1 : 0; cur = sfxG;
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 38; hp.Q.value = .7;
     const comp = ac.createDynamicsCompressor(); comp.threshold.value = -20; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = .004; comp.release.value = .22;
-    const out = ac.createGain(); out.gain.value = 1.12;
+    const out = ac.createGain(); out.gain.value = 1.08;
     master.connect(hp); hp.connect(comp); comp.connect(out); out.connect(ac.destination);
     // echo + a short room. Both are nodes, not oscillators: no cost per note
     const dly = ac.createDelay(1), fb = ac.createGain(), lp = ac.createBiquadFilter();
@@ -285,11 +301,12 @@ export const Mus = (() => {
     const arp = ac.createBiquadFilter(); arp.type = 'lowpass'; arp.frequency.value = sp.arp.cut || 8000; arp.Q.value = .7; arp.connect(vg[1]);
     const L = { ...DEF_LEAD, ...(sp.lead || {}) };
     const lf = ac.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = L.cut; lf.Q.value = 1; lf.connect(vg[2]);
-    const oscs = P.w.map((w, k) => { const o = ac.createOscillator(); o.type = w; o.detune.value = P.det[k]; o.frequency.value = mtof(root + P.iv[k]); o.connect(f); o.start(); return o; });
+    const padOn = ((sp.mix || {}).pad ?? 1) > 0;   // a row mixed to pad 0 starts no pad oscillators at all
+    const oscs = !padOn ? [] : P.w.map((w, k) => { const o = ac.createOscillator(); o.type = w; o.detune.value = P.det[k]; o.frequency.value = mtof(root + P.iv[k]); o.connect(f); o.start(); return o; });
     const srcs = oscs.slice();
     const lfo = (rate, depth, param) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = rate; g.gain.value = depth; o.connect(g); g.connect(param); o.start(); srcs.push(o); };
-    if (P.lfo) lfo(P.lfo[0], P.lfo[1], f.frequency);
-    if (P.wind) {
+    if (padOn && P.lfo) lfo(P.lfo[0], P.lfo[1], f.frequency);
+    if (padOn && P.wind) {
       const [fr, q, gn, rate, depth] = P.wind, n = ac.createBufferSource(), nf = ac.createBiquadFilter(), ng = ac.createGain();
       n.buffer = windBuf; n.loop = true; nf.type = 'bandpass'; nf.frequency.value = fr; nf.Q.value = q; ng.gain.value = gn * .1;
       n.connect(nf); nf.connect(ng); ng.connect(vg[0]); n.start(); srcs.push(n);
@@ -305,7 +322,7 @@ export const Mus = (() => {
     const t = ac.currentTime, had = !!voice;
     if (voice) {
       const v = voice; v.vg.forEach(g => { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.setTargetAtTime(0, t, .7); });
-      v.srcs.forEach(o => { try { o.stop(t + 4); } catch (e) {} }); v.srcs[0].onended = () => v.vg.forEach(g => g.disconnect());
+      v.srcs.forEach(o => { try { o.stop(t + 4); } catch (e) {} }); if (v.srcs[0]) v.srcs[0].onended = () => v.vg.forEach(g => g.disconnect());
     }
     setPattern(); voice = makeVoice(tier); step = 0; sec = 0; bossT0 = -1; prey = false; applyMix(.8);
     if (had) {
@@ -373,7 +390,8 @@ export const Mus = (() => {
     if (!bossLive) bossT0 = -1;
     const bt = bossT0 < 0 ? 0 : t - bossT0, stage = !bossLive ? -1 : prey ? 3 : bt < 6 ? 0 : bt < 20 ? 1 : 2;
     // theme
-    const v = plan(sec, p), T = voice.T;
+    const on = k => level(k) > 0;
+    const v = on('lead') ? plan(sec, p) : null, T = voice.T;
     if (v && t >= stingUntil) {
       const x = T.slots[(p % 2) * 16 + q];
       if (x && (v !== 'head' || T.heads.has(x)) && (v !== 'low' || T.heads.has(x))) {
@@ -390,30 +408,30 @@ export const Mus = (() => {
     }
     // bass (the apex ostinato takes its place once it has built up)
     const B = sp.bass, bn = B.shape[q];
-    if (stage < 1 && bn !== null) pluck(mtof(root + 12 * (B.oct || 0) + bn), t, B.dur * d, B.g * (sec ? .6 + inten * .4 : .6), B.w, false, B.slide || 0, B.att, LB.bass);
-    else if (stage < 1 && sec && p === 7 && q === 14) pluck(mtof(base() + sp.prog[0] - 1), t, 1.5 * d, B.g * .7, B.w, false, 0, B.att, LB.bass);   // walk into the next phrase
+    if (stage < 1 && bn !== null && on('bass')) pluck(mtof(root + 12 * (B.oct || 0) + bn), t, B.dur * d, B.g * (sec ? .6 + inten * .4 : .6), B.w, false, B.slide || 0, B.att, LB.bass);
+    else if (stage < 1 && sec && p === 7 && q === 14 && on('bass')) pluck(mtof(base() + sp.prog[0] - 1), t, 1.5 * d, B.g * .7, B.w, false, 0, B.att, LB.bass);   // walk into the next phrase
     // arpeggio, quiet while a stinger plays, thinner under the theme and the apex layer
     const A = sp.arp, ev = A.every || 1, thin = (v ? Math.max(.25, .7 - 1.2 * T.notes.length / 32) : 1) * (sec === 0 ? .6 : 1) * (stage === 0 ? 0 : stage > 0 && stage < 3 ? .4 : 1);
-    if (arpOn && t >= stingUntil && s % ev === 0 && pat[q] < (A.dens + inten * A.up) * thin) {
+    if (arpOn && on('arp') && t >= stingUntil && s % ev === 0 && pat[q] < (A.dens + inten * A.up) * thin) {
       const idx = pick(A.style, A.len ? s % A.len : s / ev | 0, n, s, p, pat);
       pluck(mtof(root + 12 * A.oct + m[idx % n] + 12 * Math.floor(idx / n)), t, A.dur * d, A.g, A.w, true, A.slide || 0, A.att, voice.arp);
     }
     // texture
-    switch (sp.tex) {
+    if (on('tex')) switch (sp.tex) {
       case 'click': if (pat[(q + 3) % 16] < .55) noise(t, .014, .03 + inten * .025, 7000 + pat[q] * 5000, noiseBuf, 1.2, LB.tex); break;
       case 'bubble': if (q % 2 && pat[(q + 9) % 16] < .16 + inten * .2) pluck(mtof(root + 24 + m[(s * 7) % n]), t, .14, .03, 'sine', true, 2.4, .004, LB.tex); break;
       case 'gust': if (s % 32 === 8) swell(t, 20 * d, .05 + inten * .05, 300, 1800 + inten * 2000, .45, LB.tex); break;
       case 'sparkle': if (q % 4 === 3 && pat[(q + 5) % 16] < .2 + inten * .25 + (sec === 3) * .2) pluck(mtof(root + 48 + m[(s * 3) % n]), t, 1.4, .012, 'sine', true, 0, .004, LB.tex); break;
     }
-    if (bossLive) bossStep(s, t, q, p, root, bt, stage, m, n, d);
-    else if (beat) {
+    if (bossLive) { if (on('apex')) bossStep(s, t, q, p, root, bt, stage, m, n, d); }
+    else if (beat && on('beat')) {
       // the beat grows with the section: a kick a bar → two with a push → four on the floor
       if (sec >= 1 && (q === 0 || (sec >= 2 && q === 8) || (sec >= 2 && q === 10 && p % 2) || (sec === 3 && q % 4 === 0))) kick(t, sec === 1 ? .35 : .45, LB.beatK);
       if (sec >= 1 && q % 4 === 2) noise(t, .05, .02 + .018 * inten, 7000, noiseBuf, 1.2, LB.beatH);
       if (sec >= 2 && q % 2 === 1 && pat[(s + 5) % 16] < (sec === 3 ? .8 : .45)) noise(t, .03, .012, 9000, noiseBuf, 1.2, LB.beatH);
       if (sec >= 2 && (sp.bpm >= 100 ? q % 8 === 4 : q === 8)) noise(t, .13, .045, 1800, noiseBuf, .8, LB.beatH);   // a snap on the backbeat
       if (sec >= 1 && p === 7 && q >= 12) noise(t, .05, .015 + (q - 12) * .008, 3000 + (q - 12) * 1500, noiseBuf, 1.2, LB.beatH);   // fill into the next phrase
-    } else if (sec >= 2) {
+    } else if (sec >= 2 && on('beat')) {
       if (q % 8 === 6 && pat[(q + 2) % 16] < .7) noise(t, .04, .014, 1400, noiseBuf, 6, LB.beatH);   // a soft wooden tick
       if (p === 7 && q === 0) swell(t, 16 * d, .035, 500, 3000, .95, LB.tex);                       // breathe into the next phrase
     }
