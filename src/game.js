@@ -1616,22 +1616,20 @@ function tagline(y, cx = W / 2) {
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.restore();
 }
-// the specimen plate on the title: where the hero sits, its labels, and where the text column goes
-const FIG = ['the strings', 'nucleus', 'atom', 'amoeba', 'cell', 'xenobot', 'swarm', 'polyp', 'basket star', 'feathered serpent', 'cyclone', 'planet', 'star', 'galaxy'];
+// the title as one stack: the hero, the wordmark, the verbs, the list. Phone: centred top to bottom;
+// sideways and desktop: the hero on the left, the text column on the right
+const canContinue = run => run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
 function titleLayout() {
-  if (LAND) { const s = Math.min(H * .33, W * .2); return { px: W * .3, py: H * .5, s, tx: W * .68 }; }
-  const s = Math.min(W * .32, H * .15); return { px: W / 2, py: H * .29, s, tx: W / 2 };
-}
-function plate(L) {
-  const { px, py, s } = L, ci = Math.floor(T / 5) % NT, TI = TIERS[ci], m = 15;
-  ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1; ctx.beginPath();
-  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { const x = px + sx * s, y = py + sy * s; ctx.moveTo(x - sx * m, y); ctx.lineTo(x, y); ctx.lineTo(x, y - sy * m); }
-  ctx.stroke();
-  ctx.font = `400 9px ${MONO}`; ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.textBaseline = 'alphabetic'; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0.5px';
-  ctx.textAlign = 'left'; ctx.fillText(`PL. ${String(ci + 1).padStart(2, '0')}`, px - s + 1, py - s - 8); ctx.fillText(`fig. ${FIG[ci]}`, px - s + 1, py + s + 16);
-  ctx.textAlign = 'right'; ctx.fillText(TI.name, px + s - 1, py - s - 8); ctx.fillText(TI.scale, px + s - 1, py + s + 16);
-  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
-  ctx.restore();
+  const run = loadRun(), n = canContinue(run) ? 6 : 5;
+  if (LAND) {
+    const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), itemH = size + 26;
+    const wordY = H / 2 - (ws + 20 + 34 + n * itemH) / 2 + ws / 2, tagY = wordY + ws * .5 + 22;
+    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, wordY, tagY, menuY: tagY + 30 };
+  }
+  const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, itemH = size + 26;
+  const stack = 2 * s + 26 + ws + 22 + 36 + n * itemH, top = Math.max(36, (H - stack) / 2 + H * .02);
+  const py = top + s, wordY = py + s + 26 + ws / 2, tagY = wordY + ws * .5 + 22;
+  return { run, px: W / 2, py, s, tx: W / 2, ws, size, wordY, tagY, menuY: tagY + 32 };
 }
 const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[Math.floor(T / 5) % NT].col : TIERS[tier].col;
 // the slowly cycling form behind the title menus (GPU surface)
@@ -1741,18 +1739,11 @@ function renderMenus(overGame = false) {
   const cx = W / 2, big = LAND ? Math.min(90, H * .2) : Math.min(110, W * .165);
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
-    // specimen layout: the hero on a plate, a light wide wordmark, the verbs, then a quiet list
-    const TL = titleLayout(), tx = TL.tx;
-    plate(TL);
-    const run = loadRun(), canCont = run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
-    const nItems = canCont ? 6 : 5, ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
-    const mo = { w: LAND ? 280 : 220, size: LAND ? clamp(Math.round(H * .017), 12, 16) : 13, gap: 0 }, itemH = mo.size + 26;
-    let y = LAND ? H / 2 - (ws * 1.9 + 34 + nItems * itemH) / 2 + ws * .5 : TL.py + TL.s + 50;
-    title('SCALAR', y, ws, menuCol(), { x: tx });
-    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `italic 300 ${LAND ? 13 : 15}px ${SANS}`; ctx.fillStyle = 'rgba(255,255,255,.72)';
-    ctx.fillText('from quark to galaxy', tx, y + ws * .78); ctx.restore();
-    tagline(y + ws * .78 + 25, tx);
-    y += ws * .78 + (LAND ? 46 : 54);
+    const TL = titleLayout(), tx = TL.tx, run = TL.run, canCont = canContinue(run);
+    const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0 };
+    title('SCALAR', TL.wordY, TL.ws, menuCol(), { x: tx });
+    tagline(TL.tagY, tx);
+    let y = TL.menuY;
     if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
     y = btn(canCont ? 'NEW GAME' : 'PLAY', tx, y, () => start(0), mo);
     const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
