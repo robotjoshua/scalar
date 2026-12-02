@@ -1,0 +1,281 @@
+// Mutation generator. On every repeat loop each scale grows new species from a random genome:
+// a body plan (radial bloom, swimmer, branching star, jelly), a limb type (leaf, frond, plume,
+// tendril, paddle), a core, tips, orbiting silica, colour and motion. They are drawn in the
+// polyp's petal language (soft leaf outlines, a paler rib, glowing tips) and projected in 3D,
+// so they turn in depth like the hand-made forms. Same seed, same creature.
+import { TAU, PI, clamp, rgba, mix } from '../util.js';
+import { COL, TIERS } from '../data.js';
+import { R, newPath, drawMesh, mul3 } from './forms.js';
+import { MESH, mat } from '../geom/meshes.js';
+
+const rng = s => () => { s = s + 0x6D2B79F5 | 0; let q = Math.imul(s ^ s >>> 15, 1 | s); q = q + Math.imul(q ^ q >>> 7, 61 | q) ^ q; return ((q ^ q >>> 14) >>> 0) / 4294967296; };
+export const hash = (...n) => n.reduce((h, v) => (Math.imul(h ^ (v | 0), 2654435761) ^ (h >>> 13)) >>> 0, 0x9e3779b9);
+
+const PAL = [COL.cyn, COL.mag, COL.gold, COL.grn, COL.coral, COL.vio, COL.ice, COL.yel, COL.algae, COL.lattice, COL.serpent, COL.sun, COL.org, COL.pale];
+const bright = c => { const k = 255 / Math.max(c[0], c[1], c[2], 1); return c.map(v => Math.min(255, v * k * .96)); };
+export const RARE_CHANCE = 1 / 20;
+const PLANS = ['radial', 'radial', 'swimmer', 'swimmer', 'branch', 'branch', 'jelly', 'sphere', 'sphere'];
+const LIMBS = ['leaf', 'frond', 'plume', 'tendril', 'paddle'];
+const CORES = ['dome', 'crystal', 'ring', 'eye'];
+const TIPS = ['bead', 'bud', 'fork', 'none'];
+const SYL = ['ve', 'lo', 'xa', 'qu', 'mi', 'ra', 'sy', 'tho', 'phy', 'ka', 'ne', 'zo', 'ari', 'ul', 'cy', 'pe', 'or', 'ly', 'the', 'gro'];
+const END = ['x', 'ra', 'nax', 'lis', 'don', 'phis', 'mo', 'tes', 'lia', 'rion'];
+const EPI = { sphere: ['globosa', 'echinata'], radial: ['radiata', 'stellata'], swimmer: ['natans', 'velox'], branch: ['ramosa', 'dendrica'], jelly: ['velata', 'pulsans'] };
+const EPL = { leaf: 'foliata', frond: 'frondosa', plume: 'plumosa', tendril: 'filosa', paddle: 'remigera' };
+
+// a genome for scale ti (the colour leans toward that scale's enemy colour)
+// avoid: body plans already used at this scale, so its species differ in shape
+export function makeSpecies(seed, ti, avoid = []) {
+  const r = rng(seed), pick = a => a[r() * a.length | 0], rr = (a, b) => a + r() * (b - a);
+  let plan = pick(PLANS); for (let i = 0; i < 20 && avoid.includes(plan); i++) plan = pick(PLANS);
+  const base = ti >= TIERS.length - 1 ? COL.hole : TIERS[ti + 1].col;
+  const g = {
+    seed, ti, plan, limb: pick(LIMBS), core: pick(CORES), tip: pick(TIPS),
+    col: bright(mix(base, pick(PAL), rr(.25, .6))), tipc: bright(mix(pick(PAL), [255, 255, 255], .25)),
+    n: plan === 'swimmer' ? 1 + (r() * 3 | 0) : plan === 'branch' ? 3 + (r() * 4 | 0) : plan === 'jelly' ? 5 + (r() * 6 | 0) : plan === 'sphere' ? 8 + (r() * 9 | 0) : 3 + (r() * 7 | 0),
+    len: rr(.65, 1), wid: rr(.14, .34), bend: rr(-.3, .3), core0: rr(.16, .3),
+    whorl: r() < .45, open: rr(.25, .65), beat: rr(1.1, 2.8), spin: rr(-.45, .45),
+    fork: rr(.35, .7), depth: r() < .5 ? 3 : 2, arms: r() < .5 ? 2 + (r() * 3 | 0) : 0,
+    body: rr(.2, .32), bellH: rr(.22, .6), lobes: r() < .5 ? 0 : 6 + (r() * 3 | 0) * 2, wave: rr(1.6, 3.4), amp: rr(.1, .24), tail: 2 + (r() * 3 | 0),
+    sats: r() < .4 ? 3 + (r() * 4 | 0) : 0, tilt: rr(.55, 1.05),
+  };
+  if (g.plan === 'branch') while (g.n * 2 ** (g.depth - 1) > 20) g.depth--;
+  if (g.plan === 'branch' && g.limb === 'tendril') g.limb = 'leaf';
+  if (g.plan === 'sphere') g.len = .55 + g.len * .35;
+  const cap = s => s[0].toUpperCase() + s.slice(1);
+  g.name = (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (r() < .5 ? EPL[g.limb] : g.sats ? 'silicea' : pick(EPI[plan]))).toUpperCase();
+  g.rare = r() < RARE_CHANCE;   // a rare one: a golden halo, an extra crown of limbs, worth more
+  if (g.rare) g.tipc = [255, 228, 150];
+  return g;
+}
+
+// a scale's set of species for one loop of one run
+export function speciesFor(run, ti, loop, n = 3) {
+  const out = []; for (let k = 0; k < n; k++) out.push(makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan)));
+  return out;
+}
+
+// ------------------------------------------------------------------ drawing
+// One shared scratch state: the rotation, the screen centre and scale, and the paths being built
+// (outline and strong lines split into back and front halves so the far side draws dimmer).
+const S = { m: null, x: 0, y: 0, k: 1, X: 0, Y: 0, Z: 0, Ob: null, Of: null, Lb: null, Lf: null, D: null, dots: [] };
+function P(u, v, z) {   // unit space -> screen, with a little perspective
+  const m = S.m, Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z, -2, 2) * .16);
+  S.X = S.x + (m[0] * u + m[1] * v + m[2] * z) * S.k * q; S.Y = S.y + (m[3] * u + m[4] * v + m[5] * z) * S.k * q; S.Z = Z;
+}
+const to = (p, first) => first ? p.moveTo(S.X, S.Y) : p.lineTo(S.X, S.Y);
+const LEAFP = u => Math.sin(PI * u) * (1 - .35 * u);
+const PADP = u => Math.sqrt(Math.sin(PI * Math.min(1, u * .95 + .05))) * (.4 + .6 * u);
+
+// one limb from o along forward f, widening along side d, curling out along n by lift(u)
+// (flat limbs pass f, d in the body plane and n = its normal; the sphere plan points them anywhere)
+const FX = [0, 0, 0], DX = [0, 0, 0], NZ = [0, 0, 1];
+function limb(g, ox, oy, oz, ang, L, W, bend, lift, t, ph, small, f, d, n) {
+  if (!f) { const c = Math.cos(ang), s = Math.sin(ang); f = FX; d = DX; n = NZ; f[0] = c; f[1] = s; f[2] = 0; d[0] = -s; d[1] = c; d[2] = 0; }
+  const f0 = f[0], f1 = f[1], f2 = f[2], d0 = d[0], d1 = d[1], d2 = d[2], n0 = n[0], n1 = n[1], n2 = n[2], seg = small ? 4 : 7;
+  const Q = (lx, ly) => { const u = lx / L, v = ly + bend * u * u, z = lift(u); P(ox + f0 * lx + d0 * v + n0 * z, oy + f1 * lx + d1 * v + n1 * z, oz + f2 * lx + d2 * v + n2 * z); };
+  Q(L * .5, 0); const front = S.Z > 0, O = front ? S.Of : S.Ob, Ln = front ? S.Lf : S.Lb, D = S.D;
+  const kind = g.limb;
+  if (kind === 'tendril') {
+    for (let i = 0; i <= seg + 2; i++) { const u = i / (seg + 2); Q(u * L, W * .7 * u * Math.sin(u * 8 - t * 4 + ph)); to(Ln, !i); }
+    if (!small) for (let i = 2; i <= seg; i += 2) { const u = i / (seg + 2); Q(u * L, W * .7 * u * Math.sin(u * 8 - t * 4 + ph)); S.dots.push(S.X, S.Y, S.k * .022); }
+    Q(L, W * .7 * Math.sin(8 - t * 4 + ph));
+  } else if (kind === 'plume') {
+    for (let i = 0; i <= seg; i++) { Q(i / seg * L, 0); to(Ln, !i); }
+    const nl = small ? 2 : 4;
+    for (let j = 1; j <= nl; j++) {
+      const u = j / (nl + 1), ll = L * .34 * (1 - u * .4), ww = ll * .26;
+      for (const sd of [-1, 1]) {   // leaflets swept toward the tip
+        const a = sd * (.75 + .1 * Math.sin(t * 2 + j + ph)), ca = Math.cos(a), sa = Math.sin(a);
+        for (let side = 1; side >= -1; side -= 2) for (let i = 0; i <= 4; i++) {
+          const q = (side > 0 ? i : 4 - i) / 4, w = side * ww * LEAFP(q);
+          Q(u * L + ca * q * ll - sa * w, sa * q * ll + ca * w); to(O, side > 0 && i === 0);
+        }
+        O.closePath();
+      }
+    }
+    Q(L, 0);
+  } else {
+    const prof = kind === 'paddle' ? PADP : LEAFP;
+    for (let side = 1; side >= -1; side -= 2) for (let i = 0; i <= seg; i++) { const u = (side > 0 ? i : seg - i) / seg; Q(u * L, side * W * prof(u)); to(O, side > 0 && i === 0); }
+    O.closePath();
+    for (let i = 0; i <= 4; i++) { Q(i / 4 * L * .92, 0); to(D, !i); }
+    if (kind === 'frond' && !small) for (let k = 1; k <= 3; k++) {
+      const u = k / 4 * .85; for (const w of [-.85, .85]) { Q(u * L, 0); D.moveTo(S.X, S.Y); Q((u + .14) * L, w * W * prof(u + .14)); D.lineTo(S.X, S.Y); }
+    }
+    if (kind === 'paddle' && !small) { for (let i = 0; i <= 6; i++) { const u = .55 + .4 * i / 6; Q(u * L, W * .55 * Math.sin(i / 6 * PI) * (i % 2 ? 1 : -1)); to(D, !i); } }
+    Q(L, 0);
+  }
+  // the tip
+  const tx = S.X, ty = S.Y;
+  if (g.tip === 'bead' || kind === 'tendril') S.dots.push(tx, ty, S.k * .04);
+  else if (g.tip === 'bud' && !small) { D.moveTo(tx + S.k * .05, ty); D.arc(tx, ty, S.k * .05, 0, TAU); S.dots.push(tx, ty, S.k * .02); }
+  else if (g.tip === 'fork') for (const sd of [-1, 1]) { Q(L, 0); D.moveTo(S.X, S.Y); Q(L * 1.16, sd * L * .1); D.lineTo(S.X, S.Y); }
+}
+function circle(p, cx, cy, cz, rad, n = 24) { for (let i = 0; i <= n; i++) { const th = i / n * TAU; P(cx + Math.cos(th) * rad, cy + Math.sin(th) * rad, cz); to(p, !i); } }
+
+function drawCore(g, t, beat, col, a, small) {
+  const c0 = g.core0, D = S.D;
+  if (g.core === 'crystal') { drawMesh(MESH.ico1, S.x, S.y, S.k * c0 * (1 + .1 * beat), S.m, mix(col, [255, 255, 255], .45), a, 1.3, .35); return; }
+  circle(S.Of, 0, 0, 0, c0 * (1 + .08 * beat), small ? 14 : 24);
+  if (g.core === 'dome') { circle(D, 0, 0, c0 * .5, c0 * .75, 18); if (!small) circle(D, 0, 0, c0 * .85, c0 * .4, 14); P(0, 0, c0); S.dots.push(S.X, S.Y, S.k * .035); }
+  else if (g.core === 'ring') { circle(D, 0, 0, 0, c0 * .55, 18); for (let k = 0; k < 6; k++) { const th = k * TAU / 6 + t * .5; P(Math.cos(th) * c0 * .55, Math.sin(th) * c0 * .55, 0); D.moveTo(S.X, S.Y); P(Math.cos(th) * c0, Math.sin(th) * c0, 0); D.lineTo(S.X, S.Y); } }
+  else { circle(D, 0, 0, c0 * .2, c0 * .45, 16); P(0, 0, c0 * .35); S.dots.push(S.X, S.Y, S.k * c0 * .2); }   // eye
+}
+function sats(g, t, small) {   // silica spicules on tipped orbits; the far ones dimmer
+  for (let k = 0; k < g.sats; k++) {
+    const inc = .4 + k * .47, node = k * 2.1, rad = 1.05 + .08 * (k % 3), u0 = t * (.5 + (k % 3) * .15) + k * 1.9;
+    const ox = Math.cos(u0) * rad, oy = Math.sin(u0) * rad * Math.cos(inc), oz = Math.sin(u0) * rad * Math.sin(inc);
+    P(ox * Math.cos(node) - oy * Math.sin(node), ox * Math.sin(node) + oy * Math.cos(node), oz);
+    const cx = S.X, cy = S.Y, O = S.Z > 0 ? S.Of : S.Ob;
+    if (small) { S.dots.push(cx, cy, S.k * .04); continue; }
+    // a glass spicule: a long diamond that spins about its own axis, so its width breathes
+    const sp = t * 2.2 + k * 1.7, ax = Math.cos(sp) * .1, ay = Math.sin(sp * .7 + k) * .1, w = .03 * (.4 + .6 * Math.abs(Math.cos(sp * 1.3)));
+    const bx = ox * Math.cos(node) - oy * Math.sin(node), by = ox * Math.sin(node) + oy * Math.cos(node);
+    P(bx + ax, by + ay, oz); const x1 = S.X, y1 = S.Y; P(bx - ax, by - ay, oz); const x2 = S.X, y2 = S.Y;
+    const l = Math.hypot(x2 - x1, y2 - y1) || 1, nx = -(y2 - y1) / l * w * S.k, ny = (x2 - x1) / l * w * S.k;
+    O.moveTo(x1, y1); O.lineTo(cx + nx, cy + ny); O.lineTo(x2, y2); O.lineTo(cx - nx, cy - ny); O.closePath();
+    S.dots.push(cx, cy, S.k * .018);
+  }
+}
+// the rare ones' extra crown of limbs: a whorl round the core, a crest along a swimmer's back,
+// a circlet on top of a jelly's bell
+function crown(g, t, small) {
+  const f = [0, 0, 0], d = [0, 0, 0], n = [0, 0, 0], L = .3, W = .07;
+  const put = (ox, oy, oz, k) => limb(g, ox, oy, oz, 0, L, W, 0, u => .05 * Math.sin(t * 3 + k + u * 4) * u, t, k, small, f, d, n);
+  if (g.plan === 'swimmer') {
+    const sp = S.spine, N = sp.length - 1;
+    for (let i = 2; i < N - 2; i += small ? 3 : 2) { f[0] = -.35; f[1] = 0; f[2] = .94; d[0] = .94; d[1] = 0; d[2] = .35; n[0] = 0; n[1] = 1; n[2] = 0; put(sp[i][0], sp[i][1], sp[i][2] + S.wid(i / N) * .6, i); }
+  } else if (g.plan === 'jelly') {
+    for (let k = 0; k < 8; k++) { const th = k * TAU / 8 + t * .3, c = Math.cos(th), s = Math.sin(th); f[0] = .55; f[1] = .83 * c; f[2] = .83 * s; d[0] = 0; d[1] = -s; d[2] = c; n[0] = f[1] * d[2] - f[2] * d[1]; n[1] = f[2] * d[0] - f[0] * d[2]; n[2] = f[0] * d[1] - f[1] * d[0]; put(S.apex - .04, c * .08, s * .08, k); }
+  } else {
+    const m = small ? 7 : 12, r0 = g.core0 * 1.05;
+    for (let k = 0; k < m; k++) { const th = k * TAU / m - t * .4, c = Math.cos(th), s = Math.sin(th); f[0] = c * .9; f[1] = s * .9; f[2] = .44; d[0] = -s; d[1] = c; d[2] = 0; n[0] = -c * .44; n[1] = -s * .44; n[2] = .9; put(c * r0, s * r0, .04, k); }
+  }
+}
+const PLAN = {
+  // a bloom of limbs around a core that opens and closes like a heartbeat
+  radial(g, t, h, sd, small) {
+    const beat = .5 + .5 * Math.sin(t * g.beat + sd), open = g.open + (1 - g.open) * beat * beat;
+    S.m = mat(g.tilt + .12 * Math.sin(t * .6 + sd), .25 * Math.sin(t * .45 + sd), h + PI / 2 + t * g.spin);
+    for (let w = 0; w < (g.whorl ? 2 : 1); w++) {
+      const L = g.len * (w ? .55 : 1), W = g.wid * (w ? .8 : 1), z0 = w ? .06 : 0, f = w ? .6 : 1;
+      for (let k = 0; k < g.n; k++) {
+        const ang = k * TAU / g.n + (w ? PI / g.n : 0) + .06 * Math.sin(t * .7 + k), r0 = g.core0 * .8;
+        limb(g, Math.cos(ang) * r0, Math.sin(ang) * r0, z0, ang, L, W, g.bend * L, u => f * (1.1 - 1.5 * open) * u * u + .06 * Math.sin(t * 3 + k + u * 4) * u, t, k + sd, small);
+      }
+    }
+    return beat;
+  },
+  // arms that fork and curl into a cup, each twig ending in a small limb
+  branch(g, t, h, sd, small) {
+    const curl = .5 + .5 * Math.sin(t * g.beat * .45 + sd), sum = [1, 1.68, 2.14][g.depth - 1] + .3, L0 = .9 / sum;
+    S.m = mat(g.tilt * .9 + .2 * Math.sin(t * .33 + sd), .35 * Math.sin(t * .27 + sd), t * g.spin * .5 + h * .2);
+    const lift = (u, v) => { const d = Math.hypot(u, v); return .65 * curl * d * d; };
+    const arm = (u, v, ang, L, lvl, sgn, k) => {
+      const bend = sgn * (.15 + .45 * curl) * (1 + lvl * .3);
+      P(u, v, lift(u, v)); const Ln = S.Z > 0 ? S.Lf : S.Lb; Ln.moveTo(S.X, S.Y);
+      for (let i = 1; i <= 3; i++) { ang += bend / 3 + .05 * Math.sin(t * 1.7 + lvl + k); u += Math.cos(ang) * L / 3; v += Math.sin(ang) * L / 3; P(u, v, lift(u, v)); Ln.lineTo(S.X, S.Y); }
+      if (lvl + 1 < g.depth) for (const s of [-1, 1]) arm(u, v, ang + s * g.fork, L * .68, lvl + 1, s, k * 2 + (s > 0));
+      else { const z = lift(u, v); limb(g, u, v, z, ang, L0 * .55, g.wid * L0 * 1.1, 0, q => .3 * curl * q, t, k + sd, small); }
+    };
+    for (let k = 0; k < g.n; k++) { const a0 = k * TAU / g.n; arm(Math.cos(a0) * g.core0 * .8, Math.sin(a0) * g.core0 * .8, a0, L0, 0, k % 2 ? 1 : -1, k); }
+    return curl;
+  },
+  // a pulsing bell, nose first, trailing tendrils and frilled oral arms; it rolls as it swims
+  jelly(g, t, h, sd, small) {
+    const p = .5 + .5 * Math.sin(t * g.beat + sd), rb = .5 * (1 - .16 * p), ht = g.bellH * (1 + .25 * p), x0 = .1 + g.bellH * .2, D = S.D;
+    S.m = mul3(mat(.45 + .15 * Math.sin(t * .5 + sd), .25 * Math.sin(t * .37 + sd), h), mat(t * g.spin * 1.5 + sd, 0, 0));
+    const sc = th => g.lobes ? 1 + .07 * Math.abs(Math.sin(th * g.lobes / 2)) - .035 : 1;   // scalloped rim
+    const bell = (phi, th) => { const rr = rb * Math.cos(phi) * (phi < .3 ? sc(th) : 1); P(x0 - .1 + ht * Math.sin(phi), rr * Math.cos(th), rr * Math.sin(th)); };
+    S.apex = x0 - .1 + ht; const nm = small ? 4 : 7;
+    for (let j = 0; j < nm; j++) { const th = j * TAU / nm; for (let i = 0; i <= 6; i++) { bell(i / 6 * PI / 2, th); to(D, !i); } }   // meridians
+    for (const phi of small ? [0] : [0, .55, 1.05]) { for (let i = 0; i <= 28; i++) { bell(phi, i / 28 * TAU); to(phi ? D : S.Of, !i); } }
+    for (let k = 0; k < g.n; k++) {   // tendrils from the rim, waving behind
+      const th = k * TAU / g.n, cy = Math.cos(th) * rb, cz = Math.sin(th) * rb, Lt = g.len * 1.15;
+      P(x0 - .1, cy, cz); const Ln = S.Z > 0 ? S.Lf : S.Lb; Ln.moveTo(S.X, S.Y);
+      for (let i = 1; i <= (small ? 4 : 8); i++) { const u = i / (small ? 4 : 8), w = .1 * u * Math.sin(u * 7 - t * 3.5 + k); P(x0 - .1 - u * Lt, cy * (1 - .3 * u) + w * Math.cos(th + 1.6), cz * (1 - .3 * u) + w * Math.sin(th + 1.6)); Ln.lineTo(S.X, S.Y); }
+      S.dots.push(S.X, S.Y, S.k * .02);
+    }
+    const na = g.limb === 'tendril' ? 0 : 3;
+    for (let k = 0; k < na; k++) { const th = k * TAU / na + .5; limb(g, x0 - .1, Math.cos(th) * .06, Math.sin(th) * .06, PI + (k - 1) * .25, g.len * .7, g.wid * .7, g.bend * .3, u => (k - 1) * .25 * u + .08 * Math.sin(t * 2.5 + k + u * 5) * u, t, k + sd, small); }
+    return p;
+  },
+  // limbs radiating in every direction from a core, like a seed head or an urchin; it tumbles slowly
+  sphere(g, t, h, sd, small) {
+    const beat = .5 + .5 * Math.sin(t * g.beat + sd), n = small ? Math.min(g.n, 9) : g.n, GA = PI * (3 - Math.sqrt(5));
+    S.m = mat(t * .3 * (g.spin + .5) + sd, t * .23 + sd * 2, t * .1);
+    const f = [0, 0, 0], d = [0, 0, 0], nn = [0, 0, 0];
+    for (let k = 0; k < n; k++) {
+      const y = 1 - 2 * (k + .5) / n, rad = Math.sqrt(1 - y * y), th = k * GA;
+      f[0] = Math.cos(th) * rad; f[1] = y; f[2] = Math.sin(th) * rad;
+      // side vector: perpendicular to f, turned a little per limb so the blades fan
+      let ax = -f[2], az = f[0], al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+      const tw = k * 1.3, ux = f[1] * az, uy = f[2] * ax - f[0] * az, uz = -f[1] * ax;
+      d[0] = ax * Math.cos(tw) + ux * Math.sin(tw); d[1] = uy * Math.sin(tw); d[2] = az * Math.cos(tw) + uz * Math.sin(tw);
+      nn[0] = f[1] * d[2] - f[2] * d[1]; nn[1] = f[2] * d[0] - f[0] * d[2]; nn[2] = f[0] * d[1] - f[1] * d[0];
+      const r0 = g.core0 * .85, L = g.len * (.85 + .3 * beat * (k % 2));
+      limb(g, f[0] * r0, f[1] * r0, f[2] * r0, 0, L, g.wid * .8, g.bend * .5, u => .12 * Math.sin(t * 2 + k + u * 3) * u, t, k + sd, small, f, d, nn);
+    }
+    return beat;
+  },
+  // a tapering ribbon body swimming in a wave, with paired fins and a fan of tail limbs
+  swimmer(g, t, h, sd, small) {
+    S.m = mul3(mat(.35 + .1 * Math.sin(t * .5 + sd), .15 * Math.sin(t * .4 + sd), h), mat(.35 * Math.sin(t * .8 + sd), 0, 0));
+    const N = small ? 8 : 14, sp = [], ph = t * g.wave * 1.6 + sd;
+    for (let i = 0; i <= N; i++) { const s = i / N; sp.push([.75 - 1.6 * s, g.amp * s ** 1.5 * Math.sin(g.wave * s * 3 - ph), .06 * Math.sin(g.wave * s * 3 - ph + 1.2) * s]); }
+    const ang = i => { const a = sp[Math.max(0, i - 1)], b = sp[Math.min(N, i + 1)]; return Math.atan2(b[1] - a[1], b[0] - a[0]); };
+    S.spine = sp; S.wid = s => g.body * Math.sin(PI * (.06 + .9 * s)) ** .7 * (1 - .45 * s);
+    const wid = s => g.body * Math.sin(PI * (.06 + .9 * s)) ** .7 * (1 - .45 * s);
+    const O = S.Of, D = S.D;
+    for (let sd2 = 1; sd2 >= -1; sd2 -= 2) for (let j = 0; j <= N; j++) {
+      const i = sd2 > 0 ? j : N - j, a = ang(i) + PI / 2, w = sd2 * wid(i / N);   // ang points tail-ward, so +90° is a side
+      P(sp[i][0] + Math.cos(a) * w, sp[i][1] + Math.sin(a) * w, sp[i][2]); to(O, sd2 > 0 && j === 0);
+    }
+    O.closePath();
+    for (let i = 0; i <= N; i++) { P(sp[i][0], sp[i][1], sp[i][2] + wid(i / N) * .5); to(D, !i); }   // spine ridge
+    if (!small) for (let i = 2; i < N; i += 2) {   // bands that arch over the back, so it reads as round
+      const a = ang(i) + PI / 2, w = wid(i / N);
+      for (let q = 0; q <= 4; q++) { const th = q / 4 * PI, ww = Math.cos(th) * w; P(sp[i][0] + Math.cos(a) * ww, sp[i][1] + Math.sin(a) * ww, sp[i][2] + Math.sin(th) * w * .7); to(D, !q); }
+    }
+    for (let j = 0; j < g.n; j++) {   // paired fins, swept back
+      const i = Math.round(N * (.16 + j * .45 / g.n)), a = ang(i), w = wid(i / N), flap = .3 * Math.sin(t * g.beat * 2 + j + sd);
+      for (const sd2 of [-1, 1]) limb(g, sp[i][0] + Math.cos(a + PI / 2) * w * sd2, sp[i][1] + Math.sin(a + PI / 2) * w * sd2, sp[i][2], a + sd2 * 1.05, g.len * .72 * (1 - .2 * j), g.wid * 1.1, -sd2 * g.bend * .3, u => sd2 * flap * u * u, t, j * 2 + (sd2 > 0) + sd, small);
+    }
+    for (let k = 0; k < g.tail; k++) { const a = ang(N) + (k - (g.tail - 1) / 2) * .42; limb(g, sp[N][0], sp[N][1], sp[N][2], a, g.len * .42, g.wid * .8, 0, u => .1 * Math.sin(t * 3 + k) * u, t, 20 + k + sd, small); }
+    for (const sd2 of [-1, 1]) { const a = ang(1) + PI / 2; P(sp[1][0] + Math.cos(a) * g.body * .45 * sd2, sp[1][1] + Math.sin(a) * g.body * .45 * sd2, sp[1][2] + .05); S.dots.push(S.X, S.Y, S.k * .035); }
+    return .5 + .5 * Math.sin(ph);
+  },
+};
+
+// drawn like drawForm: (x,y) centre, r radius, heading h, seed per individual, tint/tk for the hunt flash
+export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
+  if (a <= .01) return;
+  const ctx = R.ctx, LW = R.LW, small = r / LW < 26, sd = seed * 1.7;
+  const col = tint ? mix(g.col, tint, tk) : g.col, tipc = tint ? mix(g.tipc, tint, tk) : g.tipc, pale = mix(col, [255, 255, 255], .45);
+  S.x = x; S.y = y; S.k = r; S.dots.length = 0;
+  S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.D = newPath();
+  if (r / LW > 10) {
+    const gr = ctx.createRadialGradient(x, y, r * .05, x, y, r * 1.2);
+    gr.addColorStop(0, rgba(pale, .16 * a)); gr.addColorStop(.5, rgba(col, .06 * a)); gr.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r * 1.2, 0, TAU); ctx.fill();
+  }
+  const beat = PLAN[g.plan](g, t, h, sd, small);
+  if (g.sats) sats(g, t, small);
+  if (g.rare) crown(g, t, small);
+  // far half first, dimmer
+  ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob);
+  ctx.strokeStyle = rgba(col, .45 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(S.Ob); ctx.stroke(S.Lb);
+  if (g.plan === 'radial' || g.plan === 'branch' || g.plan === 'sphere') drawCore(g, t, beat, col, a, small);
+  ctx.fillStyle = rgba(col, .1 * a); ctx.fill(S.Of);
+  if (!small) { ctx.strokeStyle = rgba(col, .15 * a); ctx.lineWidth = 5 * LW; ctx.stroke(S.Of); }
+  if (g.rare) {   // golden halo that shimmers, and sparks circling it
+    const gold = [255, 222, 140], sh = .5 + .5 * Math.sin(t * 2.6 + sd);
+    ctx.strokeStyle = rgba(gold, (.05 + .06 * sh) * a); ctx.lineWidth = (small ? 4 : 7) * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+    for (let k = 0; k < 5; k++) { const th = t * .9 + k * TAU / 5, rr = r * (1.2 + .06 * Math.sin(t * 3 + k)); S.dots.push(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .8, r * .035 * (.6 + .4 * Math.sin(t * 5 + k * 2))); }
+  }
+  ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+  ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(S.D);
+  const d = S.dots; ctx.fillStyle = rgba(tipc, (.65 + .35 * beat) * a);
+  for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[i], d[i + 1], d[i + 2], 0, TAU); ctx.fill(); }
+}

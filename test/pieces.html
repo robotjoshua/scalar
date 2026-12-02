@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR pieces</title>
+<style>html,body{margin:0;background:#000;overflow:hidden} canvas{position:absolute;left:0;top:0}</style></head>
+<body><canvas id="g"></canvas><canvas id="u"></canvas>
+<script type="module">
+// Every scale's recipe pieces: large, at field size, at HUD size, beside that scale's food
+// (they must never look alike) and the old wireframe pieces.
+import { TIERS, PIECE } from '../src/data.js';
+import { R, drawFood, drawPiece, drawMesh, PIECE_NAMES } from '../src/render/forms.js';
+import { MESH, mat } from '../src/geom/meshes.js';
+import { createGfx } from '../src/engine/gl.js';
+const W = 1400, H = 980, D = 1, COLS = 7, CW = W / COLS, CH = 490;
+const g = document.getElementById('g'), u = document.getElementById('u');
+const gfx = createGfx(g, u); gfx.resize(W, H, D);
+for (const c of [g, u]) { c.style.width = W + 'px'; c.style.height = H + 'px'; }
+const U = u.getContext('2d');
+window.draw = (T) => {
+  gfx.begin(); const V = gfx.V; R.ctx = V; R.LW = 1;
+  V.setTransform(D, 0, 0, D, 0, 0); V.globalCompositeOperation = 'lighter'; V.lineCap = 'round';
+  U.setTransform(D, 0, 0, D, 0, 0); U.clearRect(0, 0, W, H); U.textAlign = 'center'; U.textBaseline = 'middle';
+  TIERS.forEach((ti, i) => {
+    const cx = CW * (i % COLS) + CW / 2, cy = 26 + CH * Math.floor(i / COLS), ps = ti.pieces, n = ps.length;
+    U.fillStyle = '#fff'; U.font = '800 11px Inter, Arial'; U.letterSpacing = '3px'; U.fillText(ti.name, cx, cy); U.letterSpacing = '0px';
+    ps.forEach((p, k) => {
+      const y = cy + 62 + k * (n > 3 ? 82 : 100), x = cx - 30;
+      drawPiece(p, x, y, n > 3 ? 30 : 36, T, k * 1.7 + i, 1);
+      drawPiece(p, cx + 34, y - 10, 20, T, k, 1);                   // field size (r = 20 world)
+      V.strokeStyle = 'rgba(255,255,255,.18)'; V.lineWidth = 1; V.beginPath(); V.arc(cx + 34, y - 10, 34, 0, Math.PI * 2); V.stroke();
+      drawPiece(p, cx + 70, y + 14, 8, T, k, 1);                    // HUD size
+      drawMesh(MESH[PIECE[p].mesh], cx + 70, y - 24, 8 * (PIECE[p].k || 1), mat(T + k, T * .5, 0), PIECE[p].col, .5, 1.15, .2);
+      U.fillStyle = 'rgba(255,255,255,.5)'; U.font = '10px Inter, Arial'; U.fillText(PIECE_NAMES[p] || p, x, y + (n > 3 ? 36 : 44));
+    });
+    const fy = cy + CH - 50;
+    for (let k = 0; k < 4; k++) drawFood(i, cx - 45 + k * 30, fy, 8.5, T, k * 2.1, ti.food, 1);
+    U.fillStyle = 'rgba(255,255,255,.3)'; U.font = '10px Inter, Arial'; U.fillText('food of this scale', cx, fy + 24);
+  });
+  gfx.end({ glow: true });
+  return true;
+};
+let t0 = performance.now();
+const loop = () => { if (!window.__frozen) draw((performance.now() - t0) / 1000); requestAnimationFrame(loop); };
+requestAnimationFrame(loop);
+window.ready = true;
+</script></body></html>

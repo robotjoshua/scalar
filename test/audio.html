@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR audio</title>
+<style>
+  html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  body { margin: 0; background: #000; color: #fff; font: 14px 'IBM Plex Sans', Arial, sans-serif; font-variant-numeric: tabular-nums; padding: 16px; }
+  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-width: 980px; }
+  button { background: #000; color: #fff; border: 1px solid #fff; padding: 12px 8px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
+  button.on { background: #fff; color: #000; }
+  small { display: block; opacity: .55; letter-spacing: .05em; text-transform: none; margin-top: 4px; }
+  p { opacity: .55; font-size: 12px; max-width: 640px; }
+</style></head>
+<body>
+<h1>SCALAR · SCORE PER SCALE</h1>
+<p>Each button renders 20 s of that scale's music offline (intensity rising from low to high) and plays it. Tap again to stop.</p>
+<div class="grid" id="g"></div>
+<script type="module">
+// Renders Mus on an OfflineAudioContext by ticking its scheduler by hand, so clips are exact and
+// don't depend on the page being focused. window.renderClip(spec) is also used by the WAV export script.
+import { Mus } from '../src/audio/music.js';
+Mus._attach(new OfflineAudioContext(1, 128, 44100));   // offline from the start, so taps here never start the live score
+let oscCount = 0;
+const BAC = window.BaseAudioContext || window.AudioContext, co = BAC.prototype.createOscillator;
+BAC.prototype.createOscillator = function () { oscCount++; return co.call(this); };
+
+// spec: { tier, loop, secs, from, to (intensity ramp), danger, ev: [[time, 'boss'|'unboss'|'flip'|'tier', arg]] }
+async function render(spec) {
+  const sr = 44100, secs = spec.secs || 20, ctx = new OfflineAudioContext(1, sr * secs, sr), dt = .05;
+  Mus._attach(ctx, spec.tier, spec.loop || 1);
+  const ev = (spec.ev || []).slice().sort((a, b) => a[0] - b[0]);
+  const counts = []; let lastCount = oscCount;
+  const tick = t => {
+    while (ev.length && ev[0][0] <= t + 1e-6) {
+      const [, k, a] = ev.shift();
+      if (k === 'boss') Mus.boss(true); else if (k === 'unboss') Mus.boss(false); else if (k === 'flip') Mus.flip(); else if (k === 'tier') Mus.setTier(a, spec.loop || 1); else if (k === 'inten') spec.from = spec.to = a;
+    }
+    const u = t / secs, i = (spec.from ?? .2) + ((spec.to ?? .75) - (spec.from ?? .2)) * u;
+    Mus.set(i, spec.danger || 0); Mus._tick();
+    if (Math.abs(t % 1) < dt / 2) { counts.push(oscCount - lastCount); lastCount = oscCount; }
+  };
+  const start = oscCount;
+  tick(0);
+  for (let k = 1; k * dt < secs - .2; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(() => { tick(t); ctx.resume(); }); }
+  const buf = await ctx.startRendering();
+  return { buf, osc: oscCount - start };
+}
+function wav(buf) {
+  const d = buf.getChannelData(0), n = d.length, out = new DataView(new ArrayBuffer(44 + n * 2)), sr = buf.sampleRate;
+  const w = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+  const k = peak > .98 ? .98 / peak : 1;
+  w(0, 'RIFF'); out.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true);
+  out.setUint32(24, sr, true); out.setUint32(28, sr * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i] * k)) * 32767, true);
+  return { bytes: new Uint8Array(out.buffer), peak };
+}
+window.renderClip = async spec => {
+  const { buf, osc } = await render(spec), { bytes, peak } = wav(buf);
+  let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  let sq = 0; const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) sq += d[i] * d[i];
+  return { b64: btoa(s), osc, peak, rms: Math.sqrt(sq / d.length) };
+};
+window.countOsc = async spec => (await render(spec)).osc;
+
+// play buttons
+let live = null, playing = null;
+const grid = document.getElementById('g');
+const clips = Mus.scales.map((n, i) => ({ label: n, sub: 'scale ' + (i + 1), spec: { tier: i } }));
+clips.push({ label: 'Boss', sub: 'SERPENT + boss layer', spec: { tier: 9, from: .8, to: .9, ev: [[3, 'boss']] } });
+clips.push({ label: 'Stingers', sub: 'flip at 4 s, boss 9–15 s', spec: { tier: 7, from: .4, to: .8, ev: [[4, 'flip'], [9, 'boss'], [15, 'unboss']] } });
+clips.push({ label: 'Loop 2', sub: 'QUARK, a step higher', spec: { tier: 0, loop: 2, secs: 12 } });
+for (const c of clips) {
+  const b = document.createElement('button'); b.innerHTML = `${c.label}<small>${c.sub}</small>`; grid.appendChild(b);
+  b.onclick = async () => {
+    live = live || new AudioContext();
+    if (playing) { playing.src.stop(); playing.b.classList.remove('on'); if (playing.b === b) { playing = null; return; } }
+    b.classList.add('on'); const { buf } = await render(c.spec);
+    const src = live.createBufferSource(); src.buffer = buf; src.connect(live.destination); src.start(); playing = { src, b };
+    src.onended = () => { b.classList.remove('on'); if (playing && playing.src === src) playing = null; };
+  };
+}
+</script>
+</body></html>
