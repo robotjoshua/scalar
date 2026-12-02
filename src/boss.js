@@ -33,8 +33,8 @@ export const HINT = {
 };
 // sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
 // a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
-// (2026-12-02, Bob: "make the apex bigger on screen": ARRIVE_K 2 -> 3, so it comes in 1.7x your width, not 1.4x)
-export const ARRIVE_K = 3, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .35, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
+// (2026-12-02, Bob: "make the apex bigger on screen": ARRIVE_K 2 -> 3, so it came in 1.7x your width, not 1.4x; then "a little bigger": 3.6, 1.9x)
+export const ARRIVE_K = 3.6, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .4, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
 export const FED_K = .15;   // what it can put back on by eating hunters
 const HPK = { spawner: 1.4, chaser: 1.7, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
 const HP_K = .5;
@@ -151,7 +151,7 @@ export function updateBoss(G, b, dt) {
 // a chaser lunging into a wall (the arena's edge, or a membrane wall: game.js calls this too): stunned, back wide open
 export function slam(G, b) {
   if (b.kind !== 'chaser' || b.ph !== 'lunge') return;
-  b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.hit();
+  b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.boom();
   G.burst(b.x + Math.cos(b.dir) * b.r, b.y + Math.sin(b.dir) * b.r, COL.wht, 24, 300, .6);
   G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .8, col: COL.wht, blast: b.r * .8 });
   const q = weakest(b); if (q) G.hitWeak(q, q.max * CRACK_K);   // the twist: the wall cracks it
@@ -197,7 +197,7 @@ const UPDATE = {
       if (!b.fired && b.pt > gest * .55) {
         b.fired = 1; const n = Math.min(14, 9 + (G.tier >> 1) + b.L), a0 = rnd(0, TAU);   // sparse enough to slip through
         for (let i = 0; i < n; i++) { const a = a0 + i * TAU / n; shoot(G, b, b.x + Math.cos(a) * b.r * .7, b.y + Math.sin(a) * b.r * .7, a, .8); }
-        Mus.hit();
+        Mus.boom();
       }
       if (b.pt >= gest) { birth(G, b); b.ph = 'open'; b.pt = 0; b.fired = 0; }
     } else if (b.ph === 'open') {
@@ -253,7 +253,7 @@ const UPDATE = {
     b.rot += b.spin * w * dt;
     if (b.born < 1) return;
     if (b.ph === 'rest' && b.pt >= 1.8) { b.ph = 'charge'; b.pt = 0; b.spin = -b.spin; Mus.rise(); }
-    else if (b.ph === 'charge' && b.pt >= Math.max(.9, 1.3 - .1 * b.L)) { b.ph = 'fire'; b.pt = 0; Mus.hit(); G.shake = Math.max(G.shake, .3); }
+    else if (b.ph === 'charge' && b.pt >= Math.max(.9, 1.3 - .1 * b.L)) { b.ph = 'fire'; b.pt = 0; Mus.boom(); G.shake = Math.max(G.shake, .3); }
     else if (b.ph === 'fire' && b.pt >= FIRE_T) {
       b.ph = 'rest'; b.pt = 0; b.hot = HOT_T;   // the twist: white-hot emitters, open to a beating
       for (const p of live(b)) { const [px, py] = wpPos(b, p); shoot(G, b, px, py, Math.atan2(P.y - py, P.x - px), 1.25, 4.5); }
@@ -296,7 +296,7 @@ const UPDATE = {
       b.ph = 'roam'; b.pt = 0;
       const n = clamp(6 + (b.fed >> 1) + b.L, 6, 14), a0 = rnd(0, TAU);   // it spits what it swallowed
       for (let i = 0; i < n; i++) { const a = a0 + i * TAU / n + rnd(-.06, .06); shoot(G, b, b.x + Math.cos(a) * b.r * .7, b.y + Math.sin(a) * b.r * .7, a, rnd(.8, 1.1)); }
-      Mus.hit(); G.shake = Math.max(G.shake, .4);
+      Mus.boom(); G.shake = Math.max(G.shake, .4);
     }
   },
 };

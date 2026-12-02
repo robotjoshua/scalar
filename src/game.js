@@ -661,7 +661,7 @@ function tutDraw() {
 // the box around the boss (and its telegraphs) and you, with padding, fitted to the screen below the HUD strip.
 // Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
 let bossView = { x: 0, y: 0, vs: 1 };
-const APEX_ZOOM = .8;
+const APEX_ZOOM = .85;
 function bossFrame() {
   const [x0, y0, x1, y1] = BS.bossBox(boss), pad = P.r * 1.7 + 24;
   const minx = Math.min(x0, P.x - pad), miny = Math.min(y0, P.y - pad), maxx = Math.max(x1, P.x + pad), maxy = Math.max(y1, P.y + pad);
@@ -752,8 +752,8 @@ const wpOpen = (p, sx, sy) => BS.wpOpen(boss, p, sx, sy);
 function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
   dmg *= BS.weakK(boss);
-  p.hp -= dmg; p.hitT = .12; Mus.zap(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
-  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.eat(); buzz(.5, .6, 120); score += 400 * loop; BS.shed(G, boss, p); }
+  p.hp -= dmg; p.hitT = .12; Mus.clank(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
+  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.crack(); buzz(.5, .6, 120); score += 400 * loop; BS.shed(G, boss, p); }
   BS.onWeakHit(G, boss, p);
 }
 // you outgrew it and ate it: the scale is yours
@@ -790,7 +790,7 @@ function updateChunks(dt) {
     }
     if (boss && !boss.prey && Math.hypot(c.x - boss.x, c.y - boss.y) < boss.r * .85 + c.r * .3) {   // it wins it back
       c.dead = true; boss.extra += c.own === 'it' ? boss.a0 * BS.CHUNK_K * .8 : c.m * GROW; boss.gulp = .3; boss.regain = 1;
-      burst(c.x, c.y, COL.danger, 16, 220, .5); rings.push({ x: boss.x, y: boss.y, r: boss.r, t: 0, dur: .7, col: COL.danger }); Mus.hit();
+      burst(c.x, c.y, COL.danger, 16, 220, .5); rings.push({ x: boss.x, y: boss.y, r: boss.r, t: 0, dur: .7, col: COL.danger }); Mus.boom();
     }
   }
   chunks = chunks.filter(c => !c.dead);
