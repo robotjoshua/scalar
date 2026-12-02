@@ -309,12 +309,16 @@ const PLAN = {
         for (let i = 0; i <= 4; i++) { const u = i / 4, tt = th - u * .25; P(cx + Math.cos(tt - th1) * (rr(th - TAU) + (rr(th) - rr(th - TAU)) * u), Math.sin(tt - th1) * (rr(th - TAU) + (rr(th) - rr(th - TAU)) * u), 0); to(D, !i); }
       }
     }
-    const mx = cx + (R1 + rr(th1 - TAU)) / 2, beat = .5 + .5 * Math.sin(t * g.beat + sd), m = small ? Math.min(g.n, 4) : g.n;
-    for (let k = 0; k < m; k++) {   // tentacles out of the mouth, forward and fanned
-      const a = (k - (m - 1) / 2) / Math.max(1, m - 1) * 1.1, oy = (k - (m - 1) / 2) / Math.max(1, m - 1) * (R1 - rr(th1 - TAU)) * .7;
-      limb(g, mx, oy, 0, a * .6, g.len * (.55 + .2 * beat) * (1 - .25 * Math.abs(a)), g.wid * .6, g.bend * .4, u => .15 * Math.sin(t * 3 + k + u * 4) * u, t, k + sd, small);
+    // the mouth: the gap between the last whorl (xo) and the one inside it (xi); the shell grows toward +y there,
+    // so the opening faces +y and the tentacles come out of it that way (2026-12-02, Bob: "tentacles should be
+    // coming out of the shells")
+    const xi = cx + rr(th1 - TAU), xo = cx + R1, mx = (xi + xo) / 2, hw = (xo - xi) / 2, beat = .5 + .5 * Math.sin(t * g.beat + sd), m = small ? Math.min(g.n, 4) : g.n;
+    for (let i = 0; i <= (small ? 10 : 18); i++) { const th = i / (small ? 10 : 18) * TAU; P(mx + Math.cos(th) * hw, .01, Math.sin(th) * hw * .55); to(D, !i); }   // the lip of the opening
+    for (let k = 0; k < m; k++) {   // tentacles out of the opening, fanned, in front and behind
+      const u = m > 1 ? k / (m - 1) : .5, a = PI / 2 + (u - .5) * 1.1 + .1 * Math.sin(t * 1.3 + k);
+      limb(g, mx + (u - .5) * hw * 1.3, .02, (k % 2 ? .5 : -.5) * hw * .5, a, g.len * (.55 + .2 * beat) * (1 - .3 * Math.abs(u - .5)), g.wid * .6, g.bend * .4, q => .15 * Math.sin(t * 3 + k + q * 4) * q, t, k + sd, small);
     }
-    P(mx - .02, -(R1 - rr(th1 - TAU)) * .45, .05); S.dots.push(S.X, S.Y, S.k * .035);   // eye
+    P(xo - hw * .35, .07, .06); S.dots.push(S.X, S.Y, S.k * .035);   // eye, at the outer edge of the mouth
     return beat;
   },
   // a sea-lily: roots, a swaying jointed stem, and a cup of arms at the top that opens and closes
