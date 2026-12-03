@@ -16,6 +16,7 @@ import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookS
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
 import { FIN, textAt, zoomAt, makeWeb, finLayout, drawCosmos, drawQuark, markSeen, seen as finaleSeen } from './finale.js';
+import { drawHero, heroText, heroScale } from './title.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -2083,12 +2084,13 @@ function titleLayout() {
   if (LAND) {
     const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), pad = H < 480 ? 20 : 26, itemH = size + pad;
     const wordY = H / 2 - (ws + 20 + 34 + n * itemH) / 2 + ws / 2, tagY = wordY + ws * .5 + 22;
-    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, pad, wordY, tagY, menuY: tagY + 30 };
+    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, pad, wordY, tagY, menuY: tagY + 30, land: true, capY: H * .5 + s * 1.02 };
   }
   const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, pad = 26, itemH = size + pad;
-  const stack = 2 * s + 26 + ws + 22 + 36 + n * itemH, top = Math.max(36, (H - stack) / 2 + H * .02);
-  const py = top + s, wordY = py + s + 26 + ws / 2, tagY = wordY + ws * .5 + 22;
-  return { run, px: W / 2, py, s, tx: W / 2, ws, size, pad, wordY, tagY, menuY: tagY + 32 };
+  const cap = 34;   // upright, the hero's readout gets its own line between the plate and the wordmark
+  const stack = 2 * s + 26 + cap + ws + 22 + 36 + n * itemH, top = Math.max(36, (H - stack) / 2 + H * .02);
+  const py = top + s, wordY = py + s + 26 + cap + ws / 2, tagY = wordY + ws * .5 + 22;
+  return { run, px: W / 2, py, s, tx: W / 2, ws, size, pad, wordY, tagY, menuY: tagY + 32, land: false, capY: py + s + 8 };
 }
 // the DAILY item: today's date, or where today's run got to
 function dailyLabel() {
@@ -2101,10 +2103,12 @@ function dailyCorner() {
   const parts = []; if (st.best) parts.push(`TODAY ${st.best}`); if (st.streak) parts.push(`STREAK ${st.streak}`);
   ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(parts.join('  ·  '), 16, H - 18);
 }
-const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[Math.floor(T / 5) % NT].col : TIERS[tier].col;
-// the slowly cycling form behind the title menus (GPU surface)
+// the title wears the colour of the scale on its plate (src/title.js); the other menus cycle through them
+const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[state === 'title' ? heroScale(T) : Math.floor(T / 5) % NT].col : TIERS[tier].col;
+// behind the menus (world surface): dust in the scale's tint, then on the title the POWERS OF TEN plate
+// (src/title.js), and behind the other menus one faint form cycling through the scales
 function menuWorld() {
-  const ci = Math.floor(T / 5) % NT, u = (T % 5) / 5, TI = TIERS[ci], nx = (ci + 1) % NT;
+  const ci = Math.floor(T / 5) % NT, u = (T % 5) / 5, TI = TIERS[state === 'title' ? heroScale(T) : ci], nx = (ci + 1) % NT;
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
   // parallax dust in the level's tint
   for (let i = 0; i < 140; i++) {
@@ -2112,14 +2116,14 @@ function menuWorld() {
     const x = ((i * 137.5 + T * sp) % (W + 40)) - 20, y = ((i * 89.3 + Math.sin(T * .3 + i) * 6) % H);
     ctx.fillStyle = rgba(mix(TI.col, [255, 255, 255], .35), .08 + z * .3); ctx.fillRect(x, y, 1 + z * 1.8, 1 + z * 1.8);
   }
+  if (state === 'title') { drawHero(ctx, titleLayout(), T); ctx.restore(); return; }
   // the form for this scale, large and slow; at the end it swells and the next one grows in
-  const TL = state === 'title' ? titleLayout() : null, fx = TL ? TL.px : W / 2;
-  const R2 = TL ? TL.s * .62 : Math.min(W, H) * .27, cy = TL ? TL.py : H * .36, k = u > .78 ? ease((u - .78) / .22) : 0;
+  const fx = W / 2, R2 = Math.min(W, H) * .27, cy = H * .36, k = u > .78 ? ease((u - .78) / .22) : 0;
   const glow = ctx.createRadialGradient(fx, cy, 0, fx, cy, R2 * 2.2);
   glow.addColorStop(0, rgba(TI.col, .12)); glow.addColorStop(1, rgba(TI.col, 0));
   ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(fx, cy, R2 * 2.2, 0, TAU); ctx.fill();
-  const fa = TL ? .55 : .2;   // behind a menu's list it stays faint, so the text reads
-  drawForm(FORMS[ci], fx, cy, R2 * (1 + k * (TL ? .5 : 1.6)), T * .6, -PI / 2 + T * .25, ci, fa * (1 - k));
+  const fa = .2;   // behind a menu's list it stays faint, so the text reads
+  drawForm(FORMS[ci], fx, cy, R2 * (1 + k * 1.6), T * .6, -PI / 2 + T * .25, ci, fa * (1 - k));
   if (k > 0) drawForm(FORMS[nx], fx, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, fa * k);
   ctx.restore();
 }
@@ -2251,6 +2255,7 @@ function renderMenus(overGame = false) {
     inGameMenu = false; menuFrom = 'title';
     const TL = titleLayout(), tx = TL.tx, run = TL.run, canCont = canContinue(run);
     const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0, pad: TL.pad };
+    heroText(ctx, TL, T, caption, SANS);
     title('SCALAR', TL.wordY, TL.ws, menuCol(), { x: tx });
     tagline(TL.tagY, tx);
     let y = TL.menuY;
@@ -2656,6 +2661,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => orbs.filter(o => !o.gone).map(o => o.k), speck: () => !!speck, toSpeck: () => { if (speck) { P.x = speck.x; P.y = speck.y; } return !!speck; },
   takeOrb: i => { const o = orbs.filter(o => !o.gone)[i || 0]; if (o) { P.x = o.x; P.y = o.y; } return !!o; },   // test hooks: the zoom between scales
   step: s => { for (let i = 0, n = Math.round(s * 60); i < n; i++) update(1 / 60); },   // test hook: advance game time by s seconds (frame captures, with slowmo(0))
+  clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
