@@ -28,9 +28,12 @@ const LAWK = Object.keys(LAWS);
 
 // the first three past GALAXY are real; after that, reality gets its own names
 const FIXED = [['CLUSTER', 23], ['COSMIC WEB', 25], ['UNIVERSE', 26]];
-const PRE = ['HYPER', 'META', 'NULL', 'OUTER', 'DEEP', 'PARA', 'OMNI', 'XENO', 'PROTO', 'ULTRA', 'TWIN', 'FOLDED', 'SILENT', 'BURNING'];
-const ROOT = ['FOAM', 'BRANE', 'VEIL', 'LOOM', 'STRAND', 'HALO', 'MANIFOLD', 'BULK', 'SHEAF', 'FLUX', 'CHORUS', 'WEFT', 'SPINDLE', 'MIRROR', 'ECHO', 'REEF', 'CANOPY', 'DOMAIN'];
+export const PRE = ['HYPER', 'META', 'NULL', 'OUTER', 'DEEP', 'PARA', 'OMNI', 'XENO', 'PROTO', 'ULTRA', 'TWIN', 'FOLDED', 'SILENT', 'BURNING'];
+export const ROOT = ['FOAM', 'BRANE', 'VEIL', 'LOOM', 'STRAND', 'HALO', 'MANIFOLD', 'BULK', 'SHEAF', 'FLUX', 'CHORUS', 'WEFT', 'SPINDLE', 'MIRROR', 'ECHO', 'REEF', 'CANOPY', 'DOMAIN'];
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹', sup = n => String(n).split('').map(c => SUP[+c]).join('');
+// fused names only while short and the seam reads (no OUTERREEF, ULTRAECHO, METAOMNI)
+const VOW = /[AEIOU]/, fuses = (p, q) => (p + q).length <= 9 && p.at(-1) !== q[0] && !(VOW.test(p.at(-1)) && VOW.test(q[0]));
+const roman = n => { let o = ''; for (const [v, c] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) while (n >= v) { o += c; n -= v; } return o; };
 const BOSSW = ['ARCHITECT', 'HUNGER', 'WARDEN', 'SOURCE', 'HERALD', 'ENGINE', 'CHOIR', 'TIDEMAKER', 'FIRST EYE', 'WEAVER', 'UNMAKER', 'MOTHER'];
 const WADJ = ['HOLLOW', 'SILENT', 'FOLDED', 'BRIGHT', 'TWIN', 'NULL', 'WILD', 'DEEP', 'GLASS', 'SLOW'];
 const ARCH = ['spawner', 'chaser', 'turret', 'devourer'];
@@ -40,14 +43,18 @@ const PAINTS = ['qr', 'p', 'e', 'C', 'a0', 'a1', 'a2', 'a3', 'chan', 'pump', 'mo
 // hand-made wireframe bodies a generated "you" can be built on (nucleus, atom, xenobot, swarm, planet, galaxy, black hole)
 const BODIES = [FORMS[1], FORMS[2], FORMS[5], FORMS[6], FORMS[11], FORMS[13], SPECIAL_ENEMY[13]];
 
-let SEED = 1, names = new Set(), exp = 21, lastBoss = null, lastLaw = null;
+let SEED = 1, names = new Set(), exp = 21, lastBoss = null, lastLaw = null, recent = { p: [], q: [], b: [], w: [] };
+// what was just used stays out for a few scales: the first pick from a list that isn't in `last` (no extra dice, so
+// everything else a seed grows stays the same). 2026-12-02, test/sweep.mjs: 12 scales had THE ARCHITECT, THE HUNGER,
+// THE MOTHER and THE WEAVER twice each, three ... CHORUS and three HOLLOW weapons.
+const fresh = (list, v, last, keep) => { let i = list.indexOf(v); for (let n = 0; n < list.length && last.includes(list[i]); n++) i = (i + 1) % list.length; v = list[i]; last.push(v); if (last.length > keep) last.shift(); return v; };
 
 // a new run: drop the last run's generated scales and grow from this seed
 export function resetGen(seed) {
   SEED = (seed >>> 0) || 1;
   for (const A of [TIERS, CURVE, HZ, WEAPONS, FORMS, BOSS_NAMES, Mus.scales]) A.length = NT;
   for (const k in PIECE) if (k.startsWith('x:')) delete PIECE[k];
-  names = new Set(); exp = 21; lastBoss = TIERS[NT - 1].boss; lastLaw = null;
+  names = new Set(); exp = 21; lastBoss = TIERS[NT - 1].boss; lastLaw = null; recent = { p: [], q: [], b: [], w: [] };
 }
 // make sure scales up to i exist (they are grown in order, so each depends only on the seed and its index)
 export function ensureScale(i) { while (TIERS.length <= i) grow(); }
@@ -59,7 +66,10 @@ function grow() {
   let name;
   if (k < FIXED.length) [name, exp] = FIXED[k];
   else {
-    for (let n = 0; n < 40; n++) { const p = pick(PRE), q = pick(ROOT); name = r() < .5 && (p + q).length <= 9 ? p + q : p + ' ' + q; if (!names.has(name)) break; }   // (fused only while it stays readable)
+    for (let n = 0; n < 40; n++) { const p = fresh(PRE, pick(PRE), recent.p.slice(), 3), q = fresh(ROOT, pick(ROOT), recent.q.slice(), 5); name = r() < .5 && fuses(p, q) ? p + q : p + ' ' + q; if (!names.has(name)) break; }   // (fused only while it stays readable)
+    // ~250 names in all: deep runs (past ~200 scales) run out, so a name that comes round again is the next of its line
+    { const w = name.split(' '); if (w.length > 1) { recent.p.push(w[0]); recent.q.push(w[1]); } else { const p = PRE.find(p => name.startsWith(p)); recent.p.push(p); recent.q.push(name.slice(p.length)); } if (recent.p.length > 3) recent.p.shift(); if (recent.q.length > 5) recent.q.shift(); }
+    if (names.has(name)) { let n = 2; while (names.has(name + ' ' + roman(n))) n++; name += ' ' + roman(n); }
     exp += 2 + (r() * 5 | 0);
   }
   names.add(name);
@@ -96,8 +106,8 @@ function grow() {
 
   // weapon: one of the hand-made ones, retuned and recoloured
   const tw = WEAPONS[r() * NT | 0];
-  WEAPONS.push({ ...tw, name: pick(WADJ) + ' ' + tw.name.split(' ').pop(), rate: tw.rate * rr(.9, 1.1), cols: tw.cols.map((c, j) => j ? hsl(hue + 120 * j, .7, .76) : hsl(hue + 15, .9, .72)) });
-  BOSS_NAMES.push('THE ' + pick(BOSSW));
+  WEAPONS.push({ ...tw, name: fresh(WADJ, pick(WADJ), recent.w, 4) + ' ' + tw.name.split(' ').pop(), rate: tw.rate * rr(.9, 1.1), cols: tw.cols.map((c, j) => j ? hsl(hue + 120 * j, .7, .76) : hsl(hue + 15, .9, .72)) });
+  BOSS_NAMES.push('THE ' + fresh(BOSSW, pick(BOSSW), recent.b, 8));
 
   // what you look like here: a generated organism, or a hand-made body recoloured (sometimes with an orbit)
   if (r() < .65) {
