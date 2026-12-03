@@ -16,7 +16,7 @@ import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookS
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
 import { FIN, textAt, zoomAt, makeWeb, finLayout, drawCosmos, drawQuark, markSeen, seen as finaleSeen } from './finale.js';
-import { drawHero, heroText, heroScale } from './title.js';
+import { drawHero, drawDust, heroText, heroScale } from './title.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -2105,18 +2105,18 @@ function dailyCorner() {
 }
 // the title wears the colour of the scale on its plate (src/title.js); the other menus cycle through them
 const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[state === 'title' ? heroScale(T) : Math.floor(T / 5) % NT].col : TIERS[tier].col;
-// behind the menus (world surface): dust in the scale's tint, then on the title the POWERS OF TEN plate
-// (src/title.js), and behind the other menus one faint form cycling through the scales
+// behind the menus (world surface): on the title the POWERS OF TEN dust and plate (src/title.js); behind the
+// other menus, drifting dust in the scale's tint and one faint form cycling through the scales
 function menuWorld() {
-  const ci = Math.floor(T / 5) % NT, u = (T % 5) / 5, TI = TIERS[state === 'title' ? heroScale(T) : ci], nx = (ci + 1) % NT;
+  const ci = Math.floor(T / 5) % NT, u = (T % 5) / 5, TI = TIERS[ci], nx = (ci + 1) % NT;
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  if (state === 'title') { const TL = titleLayout(); drawDust(ctx, TL, T, W, H); drawHero(ctx, TL, T); ctx.restore(); return; }
   // parallax dust in the level's tint
   for (let i = 0; i < 140; i++) {
     const z = (i % 7) / 7, sp = 4 + z * 14;
     const x = ((i * 137.5 + T * sp) % (W + 40)) - 20, y = ((i * 89.3 + Math.sin(T * .3 + i) * 6) % H);
     ctx.fillStyle = rgba(mix(TI.col, [255, 255, 255], .35), .08 + z * .3); ctx.fillRect(x, y, 1 + z * 1.8, 1 + z * 1.8);
   }
-  if (state === 'title') { drawHero(ctx, titleLayout(), T); ctx.restore(); return; }
   // the form for this scale, large and slow; at the end it swells and the next one grows in
   const fx = W / 2, R2 = Math.min(W, H) * .27, cy = H * .36, k = u > .78 ? ease((u - .78) / .22) : 0;
   const glow = ctx.createRadialGradient(fx, cy, 0, fx, cy, R2 * 2.2);
