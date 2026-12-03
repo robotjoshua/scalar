@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR asset bench</title>
+<style>html,body,*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar{width:0;height:0;display:none}
+html,body{margin:0;background:#000;overflow:hidden} canvas{display:block}</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+// Canvas-2D cost of the generated assets: a field like loop-2 play (8 species hunters and prey, an apex,
+// a generated "you", 60 food, 14 pieces) on a phone-sized plain 2D canvas (844×390 @2x), every frame flushed
+// with a 1-pixel read so the raster is counted, not only the JS. Run Chromium with
+// --disable-gpu --disable-accelerated-2d-canvas (CPU raster, close to an iPhone's fallback path).
+// ?src=base compares against the copies in test/_base/ (the code before a change); window.bench(n) → ms/frame.
+import { TIERS, NT } from '../src/data.js';
+import { resetGen, ensureScale } from '../src/gen/scales.js';
+const q = new URLSearchParams(location.search), BASE = q.get('src') === 'base';
+const SP = await import(BASE ? './_base/index.js' : './assets.js');   // (copy the old src/render/forms.js and species.js there, imports pointed at ../../src)
+const { R, drawFood, drawPiece, drawForm, speciesFor, apexBody, drawSpecies } = SP;
+resetGen(7); ensureScale(NT + 4);
+const W = 844, H = 390, D = 2, cv = document.getElementById('c'); cv.width = W * D; cv.height = H * D; cv.style.width = W + 'px';
+const ctx = cv.getContext('2d', { alpha: false });
+const ti = +(q.get('tier') || 6), sp = speciesFor(11, ti, 2, 3), apex = apexBody(ti, TIERS[ti].boss), you = [{ gen: SP.makeSpecies(99, NT) }];
+const rnd = (s => () => (s = (s * 9301 + 49297) % 233280) / 233280)(5);
+const ens = Array.from({ length: 8 }, (_, i) => ({ g: sp[i % 3], x: 60 + rnd() * (W - 120), y: 40 + rnd() * (H - 80), r: 10 + rnd() * 22, h: rnd() * 6 }));
+const foods = Array.from({ length: 60 }, () => ({ x: rnd() * W, y: rnd() * H, s: rnd() * 9 }));
+const pcs = Array.from({ length: 14 }, () => ({ x: rnd() * W, y: rnd() * H, s: rnd() * 9 }));
+const scene = q.get('scene') || 'field';
+window.frame = T => {
+  ctx.setTransform(D, 0, 0, D, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.ctx = ctx; R.LW = 1;
+  if (scene === 'field' || scene === 'food') for (const f of foods) drawFood(ti, f.x, f.y, 6, T, f.s, TIERS[ti].food);
+  if (scene === 'field' || scene === 'pieces') for (const p of pcs) drawPiece(TIERS[ti].pieces[(p.s | 0) % TIERS[ti].pieces.length], p.x, p.y, 12, T, p.s);
+  if (scene === 'field' || scene === 'species') for (const e of ens) drawSpecies(e.g, e.x, e.y, e.r, T, e.h + T * .2, e.r);
+  if (scene === 'field' || scene === 'apex') drawSpecies(apex, W * .7, H * .5, 70, T, 2.6, 1, 1, [255, 50, 50], .2);
+  if (scene === 'field' || scene === 'you') drawForm(you, W * .4, H * .55, 22, T, .3, 1);
+  if (scene === 'big') for (let k = 0; k < 6; k++) drawSpecies(sp[k % 3], 140 + k * 120, H / 2, 55, T, k, k);
+};
+window.bench = (n = 120) => { let T = 1; for (let i = 0; i < 10; i++) { frame(T += 1 / 60); ctx.getImageData(0, 0, 1, 1); } const t0 = performance.now(); for (let i = 0; i < n; i++) { frame(T += 1 / 60); ctx.getImageData(0, 0, 1, 1); } return (performance.now() - t0) / n; };
+frame(1); window.ready = true;
+</script></body></html>

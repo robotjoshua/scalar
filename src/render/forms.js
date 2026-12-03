@@ -444,6 +444,9 @@ export function drawPiece(type, x, y, r, t, seed, a = 1, spin = 1) {
   if (px > 3) { ctx.strokeStyle = rgba(pale, .7 * a); ctx.lineWidth = 1.1 * LW; ctx.stroke(D); }
   ctx.fillStyle = rgba(pale, a);
   for (let i = 0; i < fdots.length; i += 3) if (fdots[i + 2] / LW > .6) { ctx.beginPath(); ctx.arc(fdots[i], fdots[i + 1], fdots[i + 2], 0, TAU); ctx.fill(); }
+  // a glint that sweeps round it every few seconds (2026-12-02: pieces are the valuable things; one short arc, so cheap)
+  const gp = (t * .45 + seed * .37) % 1;
+  if (px > 6 && gp < .3) { const u = gp / .3, th = -2.2 + u * 4.4, k = Math.sin(PI * u); ctx.strokeStyle = rgba(mix(pale, [255, 255, 255], .5), .75 * k * a); ctx.lineWidth = 1.3 * LW; ctx.beginPath(); ctx.arc(x, y, r * 1.18, th, th + .55 * k + .05); ctx.stroke(); }
 }
 
 // ------------------------------------------------------------------ food
@@ -628,7 +631,7 @@ export function drawFood(ti, x, y, r, t, seed, col, a = 1) {
   ctx.fillStyle = rgba(col, .13 * a); ctx.fill(O);   // no glow stroke: there can be ~90 of these, and the bloom pass glows them anyway
   ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(O);
   if (px > 3.5) { ctx.strokeStyle = rgba(pale, .6 * a); ctx.lineWidth = .9 * LW; ctx.stroke(D); }
-  ctx.fillStyle = rgba(pale, a);
+  ctx.fillStyle = rgba(pale, a * (.72 + .28 * Math.sin(t * 2.6 + seed * 3.7)));   // the beads twinkle, each food on its own phase
   for (let i = 0; i < fdots.length; i += 3) if (fdots[i + 2] / LW > .6) { ctx.beginPath(); ctx.arc(fdots[i], fdots[i + 1], fdots[i + 2], 0, TAU); ctx.fill(); }
 }
 

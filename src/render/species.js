@@ -24,7 +24,19 @@ const SYL = ['ve', 'lo', 'xa', 'qu', 'mi', 'ra', 'sy', 'tho', 'phy', 'ka', 'ne',
 const END = ['x', 'ra', 'nax', 'lis', 'don', 'phis', 'mo', 'tes', 'lia', 'rion'];
 const EPI = { sphere: ['globosa', 'echinata'], radial: ['radiata', 'stellata'], swimmer: ['natans', 'velox'], branch: ['ramosa', 'dendrica'], jelly: ['velata', 'pulsans'],
   chain: ['catenata', 'articulata'], shell: ['spirata', 'conchata'], maw: ['tubaeformis', 'vorax'], stalk: ['stipitata', 'pedunculata'], cage: ['clathrata', 'reticulata'], manta: ['alata', 'volans'] };
+const SIL = ['silicea', 'vitrea', 'hyalina', 'spiculata'];   // the ones with orbiting silica (one in five names was SILICEA; picked from the seed, no extra dice)
 const EPL = { leaf: 'foliata', frond: 'frondosa', plume: 'plumosa', tendril: 'filosa', paddle: 'remigera', spine: 'spinosa', claw: 'unguiculata' };
+// a genus from two syllables and an ending; when they clash (Kaxax, Lylylia, Kaarilis, Zorara) the second syllable
+// and the ending step along until it reads well. No extra dice, so every other field of a genome stays the same.
+// (test/sweep.mjs, 2026-12-02: 8% of names came out stuttering)
+const ugly = w => /([aeiouy])\1|[aeiouy]{3}|[^aeiouy]{4}|([^aeiouy])\2\2|(..+)\3/.test(w);
+function genus(i1, i2, ie) {
+  for (let k = 0; k < SYL.length; k++) for (let j = 0; j < END.length; j++) {
+    const s2 = (i2 + k) % SYL.length, w = SYL[i1] + (s2 === i1 ? SYL[(s2 + 1) % SYL.length] : SYL[s2]) + END[(ie + j) % END.length];
+    if (!ugly(w)) return w[0].toUpperCase() + w.slice(1);
+  }
+  return 'Nova';
+}
 
 // a genome for scale ti (the colour leans toward that scale's enemy colour)
 // avoid: body plans already used at this scale, so its species differ in shape
@@ -53,8 +65,8 @@ export function makeSpecies(seed, ti, avoid = []) {
   if (g.plan === 'branch') while (g.n * 2 ** (g.depth - 1) > 20) g.depth--;
   if (g.plan === 'branch' && g.limb === 'tendril') g.limb = 'leaf';
   if (g.plan === 'sphere') g.len = .55 + g.len * .35;
-  const cap = s => s[0].toUpperCase() + s.slice(1);
-  g.name = (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (r() < .5 ? EPL[g.limb] : g.sats ? 'silicea' : pick(EPI[plan]))).toUpperCase();
+  const i1 = r() * SYL.length | 0, i2 = r() * SYL.length | 0, ie = r() * END.length | 0;
+  g.name = (genus(i1, i2, ie) + ' ' + (r() < .5 ? EPL[g.limb] : g.sats ? SIL[(seed >>> 5) % SIL.length] : pick(EPI[plan]))).toUpperCase();
   g.rare = r() < RARE_CHANCE;   // a rare one: a golden halo, an extra crown of limbs, worth more
   if (g.rare) g.tipc = [255, 228, 150];
   const T = TIERS[ti];
@@ -91,14 +103,21 @@ export function apexBody(ti, kind) {
 
 // a scale's set of species for one loop of one run
 export function speciesFor(run, ti, loop, n = 3) {
-  const out = []; for (let k = 0; k < n; k++) out.push(makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan)));
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const g = makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan));
+    // two of a set with one name (about 1 set in 3000, test/sweep.mjs): the later one takes another genus
+    for (let j = 1; j < 9 && out.some(o => o.name === g.name); j++) { const h = hash(g.seed, j); g.name = genus(h % SYL.length, (h >>> 8) % SYL.length, (h >>> 16) % END.length).toUpperCase() + g.name.slice(g.name.indexOf(' ')); }
+    out.push(g);
+  }
   return out;
 }
 
 // ------------------------------------------------------------------ drawing
 // One shared scratch state: the rotation, the screen centre and scale, and the paths being built
 // (outline and strong lines split into back and front halves so the far side draws dimmer).
-const S = { m: null, x: 0, y: 0, k: 1, X: 0, Y: 0, Z: 0, Ob: null, Of: null, Lb: null, Lf: null, D: null, dots: [] };
+// (2026-12-02: limbs got their own paths, A* outlines and K* lines, so they can take a second colour)
+const S = { m: null, x: 0, y: 0, k: 1, X: 0, Y: 0, Z: 0, Ob: null, Of: null, Lb: null, Lf: null, Ab: null, Af: null, Kb: null, Kf: null, D: null, dots: [], lights: [], spine: null };
 function P(u, v, z) {   // unit space -> screen, with a little perspective
   const m = S.m, Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z, -2, 2) * .16);
   S.X = S.x + (m[0] * u + m[1] * v + m[2] * z) * S.k * q; S.Y = S.y + (m[3] * u + m[4] * v + m[5] * z) * S.k * q; S.Z = Z;
@@ -112,9 +131,10 @@ const PADP = u => Math.sqrt(Math.sin(PI * Math.min(1, u * .95 + .05))) * (.4 + .
 const FX = [0, 0, 0], DX = [0, 0, 0], NZ = [0, 0, 1];
 function limb(g, ox, oy, oz, ang, L, W, bend, lift, t, ph, small, f, d, n) {
   if (!f) { const c = Math.cos(ang), s = Math.sin(ang); f = FX; d = DX; n = NZ; f[0] = c; f[1] = s; f[2] = 0; d[0] = -s; d[1] = c; d[2] = 0; }
+  if (!(L > .005)) return;   // (a limb of no length would divide by zero)
   const f0 = f[0], f1 = f[1], f2 = f[2], d0 = d[0], d1 = d[1], d2 = d[2], n0 = n[0], n1 = n[1], n2 = n[2], seg = small ? 4 : 7;
   const Q = (lx, ly) => { const u = lx / L, v = ly + bend * u * u, z = lift(u); P(ox + f0 * lx + d0 * v + n0 * z, oy + f1 * lx + d1 * v + n1 * z, oz + f2 * lx + d2 * v + n2 * z); };
-  Q(L * .5, 0); const front = S.Z > 0, O = front ? S.Of : S.Ob, Ln = front ? S.Lf : S.Lb, D = S.D;
+  Q(L * .5, 0); const front = S.Z > 0, O = front ? S.Af : S.Ab, Ln = front ? S.Kf : S.Kb, D = S.D;
   const kind = g.limb;
   if (kind === 'spine') {   // a needle: thin diamond, two barbs, a bead at the tip
     for (let side = 1; side >= -1; side -= 2) for (let i = 0; i <= 2; i++) { const u = side > 0 ? i / 2 : 1 - i / 2; Q(u * L, side * W * .28 * Math.sin(PI * Math.min(1, u * 1.6)) * (1 - u)); to(O, side > 0 && i === 0); }
@@ -245,9 +265,10 @@ const PLAN = {
     S.apex = x0 - .1 + ht; const nm = small ? 4 : 7;
     for (let j = 0; j < nm; j++) { const th = j * TAU / nm; for (let i = 0; i <= 6; i++) { bell(i / 6 * PI / 2, th); to(D, !i); } }   // meridians
     for (const phi of small ? [0] : [0, .55, 1.05]) { for (let i = 0; i <= 28; i++) { bell(phi, i / 28 * TAU); to(phi ? D : S.Of, !i); } }
+    if (!small) for (let k = 0; k < 12; k++) { const w = .5 + .5 * Math.sin(t * 3.4 - k * 1.05 + sd); bell(.04, k * TAU / 12 + t * .25); if (S.Z > -.15) S.lights.push(S.X, S.Y, S.k * (.01 + .022 * w)); }   // lights chasing round the rim
     for (let k = 0; k < g.n; k++) {   // tendrils from the rim, waving behind
       const th = k * TAU / g.n, cy = Math.cos(th) * rb, cz = Math.sin(th) * rb, Lt = g.len * 1.15;
-      P(x0 - .1, cy, cz); const Ln = S.Z > 0 ? S.Lf : S.Lb; Ln.moveTo(S.X, S.Y);
+      P(x0 - .1, cy, cz); const Ln = S.Z > 0 ? S.Kf : S.Kb; Ln.moveTo(S.X, S.Y);
       for (let i = 1; i <= (small ? 4 : 8); i++) { const u = i / (small ? 4 : 8), w = .1 * u * Math.sin(u * 7 - t * 3.5 + k); P(x0 - .1 - u * Lt, cy * (1 - .3 * u) + w * Math.cos(th + 1.6), cz * (1 - .3 * u) + w * Math.sin(th + 1.6)); Ln.lineTo(S.X, S.Y); }
       S.dots.push(S.X, S.Y, S.k * .02);
     }
@@ -291,7 +312,7 @@ const PLAN = {
     }
     const [hx, hy, hz] = sp[0];
     for (const s of [-1, 1]) {   // feelers
-      P(hx + rad(0) * .8, hy + s * rad(0) * .4, hz); const Ln = S.Z > 0 ? S.Lf : S.Lb; Ln.moveTo(S.X, S.Y);
+      P(hx + rad(0) * .8, hy + s * rad(0) * .4, hz); const Ln = S.Z > 0 ? S.Kf : S.Kb; Ln.moveTo(S.X, S.Y);
       for (let i = 1; i <= (small ? 3 : 6); i++) { const u = i / (small ? 3 : 6); P(hx + rad(0) * .8 + u * g.len * .55, hy + s * (rad(0) * .4 + u * .22) + .05 * Math.sin(t * 4 + u * 5 + s), hz + .1 * u); Ln.lineTo(S.X, S.Y); }
       S.dots.push(S.X, S.Y, S.k * .03);
     }
@@ -301,7 +322,7 @@ const PLAN = {
   // a coiled shell (a logarithmic spiral with chambers) and a fringe of tentacles at its mouth
   shell(g, t, h, sd, small) {
     S.m = mul3(mat(.3 + .08 * Math.sin(t * .5 + sd), .22 * Math.sin(t * .35 + sd), h + PI), mat(.12 * Math.sin(t * .6 + sd), 0, 0));
-    const th1 = g.coil * TAU, R1 = .58, b = Math.log(R1 / .035) / th1, rr = th => R1 * Math.exp(b * (th - th1)), cx = .08, O = S.Of, D = S.D, n = small ? 40 : 90;
+    const th1 = g.coil * TAU, R1 = .7, b = Math.log(R1 / .035) / th1, rr = th => R1 * Math.exp(b * (th - th1)), cx = .08, O = S.Of, D = S.D, n = small ? 40 : 90;
     const at = (th, k = 1, z = 0) => P(cx + Math.cos(th - th1) * rr(th) * k, Math.sin(th - th1) * rr(th) * k, z);
     for (let i = 0; i <= n; i++) { at(i / n * th1); to(O, !i); }   // the outer curve, centre to mouth
     for (let i = n; i >= 0; i--) { const th = Math.max(0, i / n * th1 - TAU); at(th); to(O, false); }   // back along the inner whorl
@@ -333,7 +354,7 @@ const PLAN = {
     const N = small ? 6 : 12, sw = .1 + .06 * Math.sin(t * .8 + sd), x0 = -.9, x1 = -.9 + g.stem * 1.15, D = S.D, sp = [];
     for (let i = 0; i <= N; i++) { const s = i / N; sp.push([x0 + (x1 - x0) * s, sw * Math.sin(s * 2.2 + t * 1.1 + sd) * s, .05 * Math.sin(s * 3 + t + sd) * s]); }
     for (const o of [-.025, .025]) for (let i = 0; i <= N; i++) { P(sp[i][0], sp[i][1] + o, sp[i][2]); to(S.Lf, !i); }
-    if (!small) for (let i = 1; i < N; i += 2) circle(D, sp[i][0], sp[i][1], sp[i][2], .04, 8);   // joints
+    if (!small) for (let i = 1; i < N; i += 2) { circle(D, sp[i][0], sp[i][1], sp[i][2], .04, 8); const w = .5 + .5 * Math.sin(t * 3 - i * .9 + sd); P(...sp[i]); S.lights.push(S.X, S.Y, S.k * (.008 + .016 * w)); }   // joints, a light climbing them
     for (let k = 0; k < 4; k++) {   // holdfast roots
       const a = PI + (k - 1.5) * .45; P(x0, 0, 0); D.moveTo(S.X, S.Y);
       for (let i = 1; i <= 3; i++) { const u = i / 3; P(x0 + Math.cos(a) * u * .18, Math.sin(a) * u * .18 + .02 * Math.sin(k * 3 + u * 4), 0); D.lineTo(S.X, S.Y); }
@@ -367,7 +388,7 @@ const PLAN = {
     for (let k = 0; k < n; k++) {   // spines; every third ends in one of its limbs
       const y = 1 - 2 * (k + .5) / n, rad = Math.sqrt(1 - y * y), th = k * GA, L = g.len * (.75 + .25 * (k % 2)) * (1 + .06 * beat);
       f[0] = Math.cos(th) * rad; f[1] = y; f[2] = Math.sin(th) * rad;
-      P(f[0] * R1 * .2, f[1] * R1 * .2, f[2] * R1 * .2); const Ln = S.Z > 0 ? S.Lf : S.Lb; Ln.moveTo(S.X, S.Y);
+      P(f[0] * R1 * .2, f[1] * R1 * .2, f[2] * R1 * .2); const Ln = S.Z > 0 ? S.Kf : S.Kb; Ln.moveTo(S.X, S.Y);
       P(f[0] * (R1 + L * .55), f[1] * (R1 + L * .55), f[2] * (R1 + L * .55)); Ln.lineTo(S.X, S.Y);
       if (k % 3) { S.dots.push(S.X, S.Y, S.k * .022); continue; }
       let ax = -f[2], az = f[0], al = Math.hypot(ax, az) || 1; ax /= al; az /= al; d[0] = ax; d[1] = 0; d[2] = az;
@@ -391,11 +412,14 @@ const PLAN = {
     O.closePath();
     const sp = []; for (let i = 0; i <= 8; i++) { const x = .4 - i / 8 * .78; sp.push([x, 0, .05]); } S.spine = sp; S.wid = () => .06;
     for (let i = 0; i <= 8; i++) { P(...sp[i]); to(D, !i); }
+    if (!small) for (const s of [-1, 1]) for (const [u, k] of [[.42, .07], [.72, .05]]) {   // eyespots on each wing, a light in each (2026-12-02)
+      const [lx, ly] = lead(s, u), ex = lx - .16 - .05 * u, ey = ly * .62, ez = wz(ey, u); circle(S.Af, ex, ey, ez, k, 14); circle(S.D, ex, ey, ez, k * .5, 10); P(ex, ey, ez + .01); S.lights.push(S.X, S.Y, S.k * k * .35);
+    }
     if (!small) for (const s of [-1, 1]) for (let k = 1; k <= g.ribs; k++) {   // ribs from the spine into each wing
       const u = k / (g.ribs + 1), [lx, ly] = lead(s, u * .95 + .05), x0 = .25 - u * .5;
       P(x0, 0, .03); D.moveTo(S.X, S.Y); P((x0 + lx) / 2, ly * .55, wz(ly * .55, u)); D.lineTo(S.X, S.Y); P(lx - .03, ly * .97, wz(ly, u)); D.lineTo(S.X, S.Y);
     }
-    P(-.38, 0, .02); const Ln = S.Lf; Ln.moveTo(S.X, S.Y);   // the whip tail
+    P(-.38, 0, .02); const Ln = S.Kf; Ln.moveTo(S.X, S.Y);   // the whip tail
     for (let i = 1; i <= (small ? 4 : 10); i++) { const u = i / (small ? 4 : 10); P(-.38 - u * .7, .08 * Math.sin(u * 5 - t * 4 + sd) * u, .03); Ln.lineTo(S.X, S.Y); }
     S.dots.push(S.X, S.Y, S.k * .025);
     for (const s of [-1, 1]) limb(g, .4, s * .08, .02, s * .35, g.len * .3, g.wid * .5, -s * .05, u => .06 * Math.sin(t * 3 + s + u * 3) * u, t, s + sd, small);   // head lobes
@@ -432,7 +456,7 @@ const PLAN = {
       limb(g, xm, bow(1) + c * rim, s * rim, 0, g.len * .42, g.wid * .55, 0, u => .06 * Math.sin(t * 3 + k + u * 3) * u, t, k + sd, small, f, d, nn);
     }
     for (let k = 0; k < 3; k++) {   // tendrils at the foot
-      P(xt, bow(0), 0); const Ln = S.Lf; Ln.moveTo(S.X, S.Y);
+      P(xt, bow(0), 0); const Ln = S.Kf; Ln.moveTo(S.X, S.Y);
       for (let i = 1; i <= (small ? 3 : 6); i++) { const u = i / (small ? 3 : 6), a = PI + (k - 1) * .5; P(xt + Math.cos(a) * u * .22, bow(0) + Math.sin(a) * u * .22 + .03 * Math.sin(t * 3 + k + u * 5), .02 * k); Ln.lineTo(S.X, S.Y); }
       S.dots.push(S.X, S.Y, S.k * .022);
     }
@@ -459,7 +483,7 @@ const PLAN = {
     }
     for (let j = 0; j < g.n; j++) {   // paired fins, swept back
       const i = Math.round(N * (.16 + j * .45 / g.n)), a = ang(i), w = wid(i / N), flap = .3 * Math.sin(t * g.beat * 2 + j + sd);
-      for (const sd2 of [-1, 1]) limb(g, sp[i][0] + Math.cos(a + PI / 2) * w * sd2, sp[i][1] + Math.sin(a + PI / 2) * w * sd2, sp[i][2], a + sd2 * 1.05, g.len * .72 * (1 - .2 * j), g.wid * 1.1, -sd2 * g.bend * .3, u => sd2 * flap * u * u, t, j * 2 + (sd2 > 0) + sd, small);
+      for (const sd2 of [-1, 1]) limb(g, sp[i][0] + Math.cos(a + PI / 2) * w * sd2, sp[i][1] + Math.sin(a + PI / 2) * w * sd2, sp[i][2], a + sd2 * 1.05, g.len * .72 * Math.max(.35, 1 - .2 * j), g.wid * 1.1, -sd2 * g.bend * .3, u => sd2 * flap * u * u, t, j * 2 + (sd2 > 0) + sd, small);
     }
     for (let k = 0; k < g.tail; k++) { const a = ang(N) + (k - (g.tail - 1) / 2) * .42; limb(g, sp[N][0], sp[N][1], sp[N][2], a, g.len * .42, g.wid * .8, 0, u => .1 * Math.sin(t * 3 + k) * u, t, 20 + k + sd, small); }
     for (const sd2 of [-1, 1]) { const a = ang(1) + PI / 2; P(sp[1][0] + Math.cos(a) * g.body * .45 * sd2, sp[1][1] + Math.sin(a) * g.body * .45 * sd2, sp[1][2] + .05); S.dots.push(S.X, S.Y, S.k * .035); }
@@ -467,37 +491,89 @@ const PLAN = {
   },
 };
 
+// photophores (2026-12-02, Bob: "make our assets even more beautiful"): a wave of light that runs down the
+// spine of the long plans (swimmer, crawler, shell keel, ray, trumpet) or round the core of the radial ones;
+// jellies light their rim and sea-lilies their stem in their own plan. Large sizes only.
+function lights(g, t, sd) {
+  const L = S.lights, sp = S.spine;
+  if (sp) {
+    const N = sp.length - 1;
+    for (let i = 1; i < N; i += 2) { const w = .5 + .5 * Math.sin(t * 3.2 - i * .8 + sd); P(sp[i][0], sp[i][1], sp[i][2] + (S.wid ? S.wid(i / N) * .3 : 0)); if (S.Z > -.25) L.push(S.X, S.Y, S.k * (.008 + .02 * w)); }
+  } else if (g.plan !== 'jelly' && g.plan !== 'stalk') {
+    const n = 9, rad = g.core0 * (g.plan === 'cage' ? 1.25 : 1.3);
+    for (let k = 0; k < n; k++) { const th = k * TAU / n + t * .35, w = .5 + .5 * Math.sin(t * 3 - k * 1.4 + sd); P(Math.cos(th) * rad, Math.sin(th) * rad, .03); L.push(S.X, S.Y, S.k * (.008 + .018 * w)); }
+  }
+}
+// dots (tips, beads, lights) as one path and one fill on the canvas-2D fallback; the GPU draws each circle as a
+// single exact quad, so there they stay one by one
+function drawDots(ctx, d, LW, k = 1) {
+  if (!ctx.newPath) {
+    let p = null;
+    for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { p = p || new Path2D(); p.moveTo(d[i] + d[i + 2] * k, d[i + 1]); p.arc(d[i], d[i + 1], d[i + 2] * k, 0, TAU); }
+    if (p) ctx.fill(p);
+    return;
+  }
+  for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[i], d[i + 1], d[i + 2] * k, 0, TAU); ctx.fill(); }
+}
+// the limbs' colour: the body's, turned toward its tip colour, so a creature reads in two tones (body → limbs → tips)
+// the limbs' colour: the body's hue turned 35-60° (which way is the genome's), saturated, so a creature reads in
+// two tones, body → limbs → tips. An apex turns toward ember instead. Cached per genome without writing into it
+// (genomes are saved in the specimen book).
+const LC = new WeakMap();
+function turn(c, deg, sat) {
+  const r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  let h = 0; if (d > 1e-6) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  const s2 = Math.max(sat, d < 1e-6 ? 0 : d / (1 - Math.abs(2 * l - 1))), H = (((h * 60 + deg) % 360) + 360) % 360 / 30, L = clamp(l, .55, .72), A = s2 * Math.min(L, 1 - L);
+  const f = n => { const k = (n + H) % 12; return 255 * (L - A * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+  return [f(0), f(8), f(4)];
+}
+export const limbCol = g => { let c = LC.get(g); if (!c || c.k !== g.col) { c = g.apex ? bright(mix(g.col, [255, 196, 120], .3)) : bright(turn(g.col, (g.seed & 1 ? 1 : -1) * (35 + (g.seed >>> 3) % 26), .7)); c.k = g.col; LC.set(g, c); } return c; };
+
 // drawn like drawForm: (x,y) centre, r radius, heading h, seed per individual, tint/tk for the hunt flash
 export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   if (a <= .01) return;
   const ctx = R.ctx, LW = R.LW, small = r / LW < 26, sd = seed * 1.7;
   tk = Math.min(1, tk);   // (a boss winding up can ask for more than a full tint)
   const col = tint ? mix(g.col, tint, tk) : g.col, tipc = tint ? mix(g.tipc, tint, tk) : g.tipc, pale = mix(col, [255, 255, 255], .45);
-  S.x = x; S.y = y; S.k = r; S.dots.length = 0; S.cx = 0;
-  S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.D = newPath();
-  if (r / LW > 10) {
-    const gr = ctx.createRadialGradient(x, y, r * .05, x, y, r * 1.2);
-    gr.addColorStop(0, rgba(pale, .16 * a)); gr.addColorStop(.5, rgba(col, .06 * a)); gr.addColorStop(1, rgba(col, 0));
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r * 1.2, 0, TAU); ctx.fill();
+  const lc = tint ? mix(limbCol(g), tint, tk) : limbCol(g);
+  S.x = x; S.y = y; S.k = r; S.dots.length = 0; S.lights.length = 0; S.cx = 0; S.spine = null; S.wid = null;
+  S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.Ab = newPath(); S.Af = newPath(); S.Kb = newPath(); S.Kf = newPath(); S.D = newPath();
+  if (r / LW > 10) {   // the aura, breathing with the creature's own beat
+    const pb = .5 + .5 * Math.sin(t * g.beat + sd), rr = r * (1.16 + .08 * pb);
+    const gr = ctx.createRadialGradient(x, y, r * .05, x, y, rr);
+    gr.addColorStop(0, rgba(pale, (.13 + .06 * pb) * a)); gr.addColorStop(.5, rgba(mix(col, lc, .5), .06 * a)); gr.addColorStop(1, rgba(lc, 0));
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, rr, 0, TAU); ctx.fill();
   }
   const beat = PLAN[g.plan](g, t, h, sd, small);
   if (g.sats) sats(g, t, small);
   if (g.rare || g.apex) crown(g, t, small, small || g.apex);
+  if (!small) lights(g, t, sd);
   // far half first, dimmer
-  ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob);
-  ctx.strokeStyle = rgba(col, .45 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(S.Ob); ctx.stroke(S.Lb);
+  if (!small) { ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob); ctx.fillStyle = rgba(lc, .05 * a); ctx.fill(S.Ab); }   // (at play size this fill is invisible: skipped, it pays for the extras)
+  ctx.lineWidth = 1.2 * LW;
+  ctx.strokeStyle = rgba(col, .45 * a); ctx.stroke(S.Ob); ctx.stroke(S.Lb);
+  ctx.strokeStyle = rgba(lc, .42 * a); ctx.stroke(S.Ab); ctx.stroke(S.Kb);
   if (g.plan === 'radial' || g.plan === 'branch' || g.plan === 'sphere' || g.plan === 'cage') drawCore(g, t, beat, col, a, small);
-  ctx.fillStyle = rgba(col, .1 * a); ctx.fill(S.Of);
-  if (!small) { ctx.strokeStyle = rgba(col, .15 * a); ctx.lineWidth = 5 * LW; ctx.stroke(S.Of); }
+  if (r / LW < 40) ctx.fillStyle = rgba(col, .1 * a);
+  else {   // a glass body: lit from the upper left, clearing toward its rim
+    const gl = ctx.createRadialGradient(x - r * .22, y - r * .28, r * .04, x, y, r * .95);
+    gl.addColorStop(0, rgba(pale, .24 * a)); gl.addColorStop(.6, rgba(col, .09 * a)); gl.addColorStop(1, rgba(col, .03 * a));
+    ctx.fillStyle = gl;
+  }
+  ctx.fill(S.Of);
+  ctx.fillStyle = rgba(lc, .1 * a); ctx.fill(S.Af);
+  if (!small) { ctx.lineWidth = 5 * LW; ctx.strokeStyle = rgba(col, .15 * a); ctx.stroke(S.Of); ctx.strokeStyle = rgba(lc, .13 * a); ctx.stroke(S.Af); }
   if (g.rare) {   // golden halo that shimmers, and sparks circling it
     const gold = [255, 222, 140], sh = .5 + .5 * Math.sin(t * 2.6 + sd);
-    ctx.strokeStyle = rgba(gold, (.05 + .06 * sh) * a); ctx.lineWidth = (small ? 4 : 7) * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+    ctx.strokeStyle = rgba(gold, (.05 + .06 * sh) * a); ctx.lineWidth = (small ? 4 : 7) * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf); ctx.stroke(S.Af);
     for (let k = 0; k < 5; k++) { const th = t * .9 + k * TAU / 5, rr = r * (1.2 + .06 * Math.sin(t * 3 + k)); S.dots.push(x + Math.cos(th) * rr, y + Math.sin(th) * rr * .8, r * .035 * (.6 + .4 * Math.sin(t * 5 + k * 2))); }
   }
-  ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+  ctx.lineWidth = 1.5 * LW;
+  ctx.strokeStyle = rgba(col, .95 * a); ctx.stroke(S.Of); ctx.stroke(S.Lf);
+  ctx.strokeStyle = rgba(lc, .92 * a); ctx.stroke(S.Af); ctx.stroke(S.Kf);
   ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(S.D);
-  const d = S.dots; ctx.fillStyle = rgba(tipc, (.65 + .35 * beat) * a);
-  for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[i], d[i + 1], d[i + 2], 0, TAU); ctx.fill(); }
+  ctx.fillStyle = rgba(tipc, (.65 + .35 * beat) * a); drawDots(ctx, S.dots, LW);
+  if (S.lights.length) { ctx.fillStyle = rgba(mix(tipc, [255, 255, 255], .4), .9 * a); drawDots(ctx, S.lights, LW); }
 }
 HOOK.species = drawSpecies;   // so drawForm can draw a generated 'you' (FORMS[i] = [{ gen: genome }])
 
@@ -516,7 +592,7 @@ export function drawTraits(traits, x, y, r, t, h, a = 1, now = t) {
     const age = now - (tr.born ?? -9), grow = age >= 1 ? 1 : age <= 0 ? 0 : 1 - (1 - age) ** 3 * Math.cos(age * 7);   // pops out, with a little overshoot
     if (grow <= .02) continue;
     const g = { limb: tr.limb === 'wing' ? 'leaf' : tr.limb, tip: tr.rare ? 'bead' : (tr.tip || 'bead') };
-    S.dots.length = 0; S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.D = newPath();
+    S.dots.length = 0; S.Ob = S.Ab = newPath(); S.Of = S.Af = newPath(); S.Lb = S.Kb = newPath(); S.Lf = S.Kf = newPath(); S.D = newPath();
     const L = sl[1] * grow * (tr.limb === 'wing' ? 1.15 : 1), W = .2 * sl[2] * (tr.limb === 'wing' ? 1.9 : 1) * grow, wob = .08 * Math.sin(t * 2.2 + i * 1.7);
     for (const s of [1, -1]) {
       const ang = s * (sl[0] + wob), r0 = .55, ox = Math.cos(ang) * r0, oy = Math.sin(ang) * r0;
@@ -532,12 +608,12 @@ export function drawTraits(traits, x, y, r, t, h, a = 1, now = t) {
     ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
     ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(S.D);
     const d = S.dots; ctx.fillStyle = rgba(tipc, .85 * a);
-    for (let j = 0; j < d.length; j += 3) if (d[j + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[j], d[j + 1], d[j + 2] * 1.2, 0, TAU); ctx.fill(); }
+    drawDots(ctx, d, LW, 1.2);
   }
 }
 // the creature you became gets a name: genus from the run, epithet from what it wears most
 export function lineageName(seed, traits) {
-  const r = rng(seed ^ 0x11ea9e), pick = a => a[r() * a.length | 0], cap = s => s[0].toUpperCase() + s.slice(1);
+  const r = rng(seed ^ 0x11ea9e), i1 = r() * SYL.length | 0, i2 = r() * SYL.length | 0, ie = r() * END.length | 0;
   const n = {}; let top = null; for (const tr of traits) { const k = tr.limb === 'wing' ? 'paddle' : tr.limb; n[k] = (n[k] || 0) + 1; if (!top || n[k] > n[top]) top = k; }
-  return (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (top ? EPL[top] : 'nuda')).toUpperCase();
+  return (genus(i1, i2, ie) + ' ' + (top ? EPL[top] : 'nuda')).toUpperCase();
 }
