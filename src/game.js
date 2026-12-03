@@ -190,10 +190,28 @@ function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
   const x = clamp(P.x + Math.cos(a) * d, -ARENA * .7, ARENA * .7), y = clamp(P.y + Math.sin(a) * d, -ARENA * .7, ARENA * .7);
   spawnEnemy(P.mass * rnd(.45, .62), [x, y]);
 }
+// FOOD IN PHRASES (2026-12-03, Bob: "now do the food in phrases for longer levels"). A scale keeps FOOD_K as much food
+// as it did (it kept 90, scattered at random, each replaced the moment it was eaten), laid out in trails. A trail is one
+// phrase of the scale's tune (Mus.phrases()): its foods a stride apart along a gentle curve, the first one bigger, each
+// carrying its note, so swimming a trail from its head plays the phrase (Mus.pickup(combo, note)). A trail comes back
+// whole, away from you, writing itself in note by note, once at least 4 foods are missing. Less food is slower growth:
+// scales run about a fifth longer (measured with test/bot.cjs; see CLAUDE.md). Loose food (kills, blooms, bursts) is as before.
+const FOOD_K = .55, TRAIL_GAP = 58;
+let trailN = 0;
+function foodTrail(max, initial, near) {   // near: start beside you (a scale's first trail, so there is a phrase to swim at once)
+  const PH = Mus.phrases(), [n0, len] = PH[trailN++ % PH.length], n = Math.min(len, max), bend = rnd(-.3, .3);
+  let a = rnd(0, TAU), [x, y] = near ? [P.x + Math.cos(a) * 110, P.y + Math.sin(a) * 110] : farPoint(initial ? 160 : 380);
+  for (let i = 0; i < n; i++) {
+    foods.push({ x, y, vx: 0, vy: 0, r: i ? 7.5 : 10, seed: rnd(0, 9), born: initial ? 1 : -i * .12, note: n0 + i, tr: 1 });
+    a += bend; let nx = x + Math.cos(a) * TRAIL_GAP, ny = y + Math.sin(a) * TRAIL_GAP;
+    if (Math.hypot(nx, ny) > ARENA - 90) { a = Math.atan2(-y, -x) + rnd(-.5, .5); nx = x + Math.cos(a) * TRAIL_GAP; ny = y + Math.sin(a) * TRAIL_GAP; }   // turn back in from the wall
+    x = nx; y = ny;
+  }
+}
 function topUp(initial = false) {
   const TI = TIERS[tier];
-  const wantFood = Math.max(45, 90 - (loop - 1) * 10);
-  while (foods.length < wantFood) { const [x, y] = farPoint(initial ? 120 : 380); foods.push({ x, y, vx: rnd(-10, 10), vy: rnd(-10, 10), r: rnd(6, 10), seed: rnd(0, 9), born: initial ? 1 : 0 }); }
+  const wantFood = Math.round(Math.max(45, 90 - (loop - 1) * 10) * FOOD_K);
+  while (wantFood - foods.length >= 4) foodTrail(wantFood - foods.length, initial, initial && !foods.length);
   const need = {}; for (const ty of recipe) need[ty] = (need[ty] || 0) + 1;
   for (const ty in need) { let have = pieces.filter(p => p.type === ty).length; while (have++ < 2) addPiece(ty, initial); }
   while (pieces.length < 12 + loop * 2) addPiece(TI.pieces[Math.random() * TI.pieces.length | 0], initial);
@@ -541,7 +559,8 @@ function update(rdt) {
   for (const f of foods) {
     f.born = Math.min(1, f.born + dt * 2);
     const [fx, fy] = flow(f.x, f.y);
-    f.vx += (rnd(-1, 1) * 20 + fx) * dt; f.vy += (rnd(-1, 1) * 20 + fy) * dt; f.vx *= .985; f.vy *= .985;
+    const jit = f.tr ? 5 : 20;   // a trail holds its line (it still drifts with the flow)
+    f.vx += (rnd(-1, 1) * jit + fx) * dt; f.vy += (rnd(-1, 1) * jit + fy) * dt; f.vx *= .985; f.vy *= .985;
     if (shy) { const ex = f.x - P.x, ey = f.y - P.y, ed = Math.hypot(ex, ey), er = 190 + P.r * 3; if (ed < er && ed > magR) { const s = 110 * (1 - ed / er) * dt / ed; f.vx += ex * s; f.vy += ey * s; } }
     f.x += f.vx * dt; f.y += f.vy * dt;
     const r = Math.hypot(f.x, f.y); if (r > ARENA - 20) { f.vx -= f.x / r * 30; f.vy -= f.y / r * 30; }
@@ -549,7 +568,7 @@ function update(rdt) {
     if (d < magR && d > 1) { const pull = (magnet > 0 ? 900 : 260) * dt / d; f.x -= (f.x - P.x) * pull * .5; f.y -= (f.y - P.y) * pull * .5; }
     if (d < P.r + f.r && ruleMouth(RG, f.x, f.y)) {   // (LOCK AND KEY: only through your front)
       f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop); ruleAte(RG);
-      burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo);
+      burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo, f.note);
     }
   }
   // --- pieces
@@ -1435,7 +1454,7 @@ function drawWorld(ti, playerA = 1) {
   }
   // only what is on screen (most of the arena isn't): the camera sees W/VS by H/VS around cam
   const vx = W / 2 / VS + 30, vy = H / 2 / VS + 30;
-  for (const f of foods) if (Math.abs(f.x - cam.x) < vx && Math.abs(f.y - cam.y) < vy) drawFood(ti, f.x, f.y, f.r, T, f.seed, TI.food, A * f.born);
+  for (const f of foods) if (Math.abs(f.x - cam.x) < vx && Math.abs(f.y - cam.y) < vy) drawFood(ti, f.x, f.y, f.r, T, f.seed, TI.food, A * Math.max(0, f.born));
   for (const b of boosts) {
     const B = BOOSTS[b.type], fade = Math.min(1, b.t * 2, (B.life - b.t) / 2), pr = 18 + 3 * Math.sin(T * 6);
     const blink = B.life - b.t < 3 ? (Math.sin(T * 14) > 0 ? 1 : .35) : 1;

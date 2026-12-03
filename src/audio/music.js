@@ -855,7 +855,8 @@ export const Mus = (() => {
   }
   // PLAY (2026-12-03, Bob: "can we just have good beats for each level and the game elements become the notes?").
   // A row with ow.play has a beat and a bass and nothing else: the game plays the rest, on the beat's grid.
-  //  food = the scale's tune, one note a food, on an FM bell (a pause starts the tune again)
+  //  food = the scale's tune, one note a food, on an FM bell. Food lies in trails, one phrase of the tune each, and a
+  //  trail's food plays its own note; loose food carries on from there (a pause starts the tune again)
   //  your weapon = the scale's riff up the bar's chord; held fire sounds only on the riff's steps (jamGun)
   //  a shot landing = a hi-hat tick · eating = the bar's chord as a gated stab over a thump
   //  recipe piece / power-up / species caught = a run up the bar's chord, in 16ths
@@ -876,9 +877,10 @@ export const Mus = (() => {
   // the bar and 16th a moment falls in
   function where(ts) { const back = Math.ceil((nextT - ts) / spb() - 1e-3), s = ((step - back) % 128 + 128) % 128; return { q: s % 16, p: (s / 16 | 0) % 8 }; }
   const jamRate = J => 2 ** ((base() - J.owBase + apexRat) / 12);   // apexRat: the apex fight's ratchet lifts every played note with it
-  function jamFood(J) {
+  function jamFood(J, note) {   // note: the place in the tune a trail's food carries (game.js foodTrail); loose food carries on from the last one
     const ts = slot('food'); if (ts == null) return;
-    if (ts - pickLast > 2.2) pickRun = 0; pickLast = ts;
+    if (note != null) pickRun = note; else if (ts - pickLast > 2.2) pickRun = 0;
+    pickLast = ts;
     const T = J.T, x = T.notes[pickRun++ % T.notes.length];
     const F = J.ow.food || OW_DEF.food;
     fmNote(ac, studio.pBell, ts, base() + apexRat + J.owLo + deg(J.sp.mode, x.d), { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: pickRun % 2 ? -.25 : .25 });
@@ -1079,11 +1081,17 @@ export const Mus = (() => {
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
     _triumph: triumph,   // test hook: dress a generated row now (setTier does it on arrival)
     _state: () => ({ tier, sec, step, intro, bossLive, prey, apexStage, apexRat, theme: voice && voice.T.notes.map(x => x.d).join(' ') }),
+    // The scale's tune cut into phrases for the game's food trails (game.js foodTrail): [first note, how many] each. A bar
+    // of the tune is a phrase; a bar of more than 8 notes is cut in two, and a tune with a bar under 3 notes stays whole.
+    phrases() {
+      const T = themeOf(S(), tier), N = T.notes.length, a = T.notes.filter(x => x.s < 16).length;
+      return (a >= 3 && N - a >= 3 ? [[0, a], [a, N - a]] : [[0, N]]).flatMap(([i, n]) => n > 8 ? [[i, n >> 1], [i + (n >> 1), n - (n >> 1)]] : [[i, n]]);
+    },
     // food (2026-12-02, Bob: eating food sounded annoying; it climbed nearly two octaves to a ~3 kHz ping with a click,
     // dozens at a time in a bloom): a soft round blip in the scale's own key. The combo walks up the mode and wraps within
     // one octave, there is no click, and a run of pickups gets quieter instead of piling up
-    pickup(n) {
-      const J = jam(); if (J) return jamFood(J);
+    pickup(n, note) {
+      const J = jam(); if (J) return jamFood(J, note);
       if (!bedGate('pickup', 0.15)) return;   // CALM: the combo climbs the triad and wraps (it walked the whole mode), runs fade faster
       const t = now(), k = chord(n % 4)[0];
       pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
