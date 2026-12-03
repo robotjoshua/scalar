@@ -9,8 +9,13 @@ import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
-import { speciesFor, drawSpecies } from './render/species.js';
+import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName } from './render/species.js';
+import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleRK, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf } from './rules.js';
+import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
+import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
+import * as AX from './access.js';
+import { FIN, textAt, zoomAt, makeWeb, finLayout, drawCosmos, drawQuark, markSeen, seen as finaleSeen } from './finale.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -58,21 +63,33 @@ let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, un
 // mutation generator: from loop 2 on, each scale grows new species (seeded by the run, so Continue brings the same ones back)
 // gulps: eaten enemies being drawn into you (absorb animation)
 let gulps = [];
+let LIN = newLineage();   // lineage: the traits you wear from what you ate (src/lineage.js)
 let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
 // loop 1: one species per scale, mixed in with the scale's own creature; loop 2 on: three, and most enemies are them
 const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8, FIRST_LOOP_SHARE = .4;
-const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
+const SET = { music: true, sfx: true, shake: true, swap: false, glow: true, thumb: false, marks: true, assist: 0 };   // thumb, marks, assist: src/access.js
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
+const AS = () => AX.assistOf(SET.assist);   // the assist level in force (src/access.js)
+let runAssist = 0;   // the highest assist used this run: the run card says so
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
 const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick home positions (swap for left-handed)
 // DASH and BOOST sit in a small arc around the aim stick, opening toward the middle of the screen,
 // so the move thumb never has to leave its stick: the aim thumb rolls over to them.
 function placeBtns() {
+  if (SET.thumb) { thumbBtns(); return; }
   const ax = aH(), d = JR + DR + (LAND ? 16 : 12), flip = SET.swap;
   const at = a => flip ? -PI - a : a;   // mirror the arc when the aim stick is on the left
   const a1 = at(LAND ? -2.75 : -2.6), a2 = at(LAND ? -1.95 : -1.85);   // dash lower and further in, boost above the stick
   DX = ax + Math.cos(a1) * d; DY = JY + Math.sin(a1) * d; BX = ax + Math.cos(a2) * d; BY = JY + Math.sin(a2) * d;
 }
+// ONE THUMB (src/access.js): no aim stick and no DASH button. BOOST sits just above the move stick, toward the
+// middle; a quick tap anywhere (or a second finger) dashes.
+function thumbBtns() {
+  const a = SET.swap ? -PI + .95 : -.95, d = JR + DR + (LAND ? 18 : 14);
+  BX = mH() + Math.cos(a) * d; BY = JY + Math.sin(a) * d; DX = DY = -1e4;
+}
+const TAP_MS = 220;   // one thumb: a touch shorter than this is a dash
+let autoT = null;     // one thumb: what the auto-aim is on (drawn as a lock)
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
 let wsI = 0, wsCap = 0, wsAcc = 0, wsN = 0, wsGood = 0, wsUpAt = -1e9;   // adaptive world resolution (adaptRes)
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
@@ -82,6 +99,7 @@ let EV = newEvents();   // level events (src/events.js): bloom, migration, shado
 let boss = null, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
+let zoom = null, speck = null, orbs = [];   // the zoom between scales, the old world as a speck, mutation orbs (scale zoom, below)
 // first-run tutorial: three in-world labels (EAT, AVOID, COLLECT), each shown once ever
 let tutSeen = {}, tutL = null;
 try { tutSeen = JSON.parse(localStorage.getItem('scalar_tut') || '{}') || {}; } catch (e) {}
@@ -91,11 +109,14 @@ const LIVES = 3;
 let lives = LIVES, practice = false, runT = 0, runBest0 = 0, scaleT0 = 0, lifeFlash = 0, overT = 0, clearT = 0, clearCard = null, runCard = null;
 try { best = +localStorage.getItem('scalar_best3') || 0; } catch (e) {}
 function saveBest() {
+  if (daily) return !practice && saveDailyBest(daily, score);   // a daily run keeps its own best for the day
   if (practice || score <= best) return false;
   best = score; try { localStorage.setItem('scalar_best3', String(best)); } catch (e) {}
   return true;
 }
 
+// daily universe (src/daily.js): the day this run belongs to, and a share asked for on the card
+let daily = null, shareWant = false, shareMsg = null;
 const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
 const APEX_AT = .6, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
@@ -117,7 +138,7 @@ function setupTier(fade = false) {
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   if (boss) Mus.boss(false, true);   // restarting mid-fight: drop the boss layer without the kill sting
   shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = []; chunks = []; apexStat = null;
-  makeHazards(); makeAllies();
+  makeHazards(); makeAllies(); ruleReset(RG);
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
   // currents: a few slow vortices per tier
@@ -171,20 +192,33 @@ function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380);
 
 // run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
-  muts = Object.assign({}, mm); noSave = !!run.playtest; runSeed = run.seed || (1 + Math.random() * 2e9 | 0); seenSp = new Set(); spCard = null;
+  muts = Object.assign({}, mm); noSave = !!run.playtest; daily = run.daily || null; seenSp = new Set(); spCard = null; LIN = unpackLineage(run.lin);
+  runSeed = daily ? daily.seed : run.seed || (1 + Math.random() * 2e9 | 0);
+  if (daily) markPlayed(daily);
   resetGen(runSeed); ensureScale(from + 2);   // the scales past GALAXY grow from the run's seed
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
-  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = best;
-  setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
+  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = daily ? dailyStats(daily).best : best; runAssist = Math.max(SET.assist, run.assist | 0); AX.resetAuto();
+  setupTier(true); trans = null; zoom = speck = null; orbs = []; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
-function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {} }
+function saveRun() {
+  if (practice || noSave) return;
+  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed, assist: runAssist, lin: packLineage(LIN) };
+  if (daily) return saveDailyRun(daily, r);   // a daily run never touches the regular save
+  try { localStorage.setItem('scalar_run', JSON.stringify(r)); } catch (e) {}
+}
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed }); else start(0); }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed, assist: r.assist, lin: r.lin }); else start(0); }
+// DAILY on the title: today's run in progress, or a new one from today's seed
+function startDaily() {
+  const d = today(), r = loadDailyRun(d);
+  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d, assist: r.assist, lin: r.lin });
+  else start(0, 1, 0, [], {}, { daily: d });
+}
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -192,7 +226,7 @@ function isNeeded(type) {
 }
 const GROW = .85;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush"); feed() applies it
 function feed(dm) { grow(dm * GROW); }
-function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass); }
+function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass) * ruleRK(); }   // (DIVISION: each half is smaller)
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
 function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
 const comboMult = () => 1 + .25 * Math.min(combo - 1, 12);
@@ -227,6 +261,10 @@ uiCv.addEventListener('pointerdown', e => {
   const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
   if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
+  if (SET.thumb) {   // one thumb: the stick comes to wherever you touch; a second finger dashes
+    if (ms.id !== null && ms.id !== e.pointerId) { wantDash = true; return; }
+    grab(ms, mH(), e); ms.t0 = performance.now(); return;
+  }
   if (moveSide) grab(ms, mH(), e);   // always: if iOS lost the last release, the new touch takes the stick over
   else grab(as, aH(), e);
 });
@@ -236,6 +274,7 @@ uiCv.addEventListener('pointermove', e => {
   ptr.x = X(e); ptr.y = Y(e);
 });
 const up = e => {
+  if (e.pointerId === ms.id && SET.thumb && state === 'play' && e.type === 'pointerup' && performance.now() - ms.t0 < TAP_MS) wantDash = true;   // one thumb: a tap or a flick dashes
   if (e.pointerId === ms.id) { ms.id = null; ms.dx = ms.dy = 0; ms.cx = mH(); ms.cy = JY; }
   else if (e.pointerId === as.id) { as.id = null; as.dx = as.dy = 0; as.cx = aH(); as.cy = JY; }
   if (e.pointerType === 'mouse') mouseFire = false;
@@ -304,14 +343,16 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 function update(rdt) {
   T += rdt;
   shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2);
+  if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
   if (state !== 'play') return;
-  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt);
+  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt); if (SET.assist > runAssist) runAssist = SET.assist;
   if (overT > 0 && (overT -= rdt) <= 0) { gameOver(); return; }   // the last life: a beat of slow motion, then the run card
   if (freeze > 0) { freeze -= rdt; return; }
   if (slow > 0) slow -= rdt;
   const dt = rdt * (slow > 0 ? .35 : 1);
+  if (zoom && zoomHold(rdt)) return;   // the zoom between scales holds the new one still at first
 
   if (trans) {
     trans.t += rdt;
@@ -337,6 +378,12 @@ function update(rdt) {
   else if (pad.am > .2) { const want = Math.atan2(pad.ay, pad.ax); P.aim = P.aim === undefined ? want : P.aim + angDiff(want, P.aim) * (1 - Math.exp(-dt * 18)); aim = P.aim; }
   else if (mouseFire) aim = Math.atan2((ptr.y - H / 2) / VS + cam.y - P.y, (ptr.x - W / 2) / VS + cam.x - P.x);
   else if (keys.f || keys.j || pad.trigger) aim = P.h;
+  autoT = null;
+  if (aim === null && SET.thumb && !trans && overT <= 0 && clearT <= 0) {   // one thumb: the game aims and fires (src/access.js)
+    const Wp = WEAPONS[tier], sc = P.r / R0;
+    autoT = AX.autoTarget({ P, boss, enemies, wpPos, wpOpen, lastPoint: BS.lastPoint, range: AX.weaponRange(Wp, sc) * .92, shotSp: Wp.beam ? 1e4 : Wp.sp * sc ** .35, dt });
+    if (autoT) { const want = Math.atan2(autoT.y - P.y, autoT.x - P.x); P.aim = AX.turnAim(P.aim, want, dt, 14); if (Math.abs(angDiff(want, P.aim)) < .3) aim = P.aim; }
+  }
   if (blasterT > 0) {
     let bd = 1e9;
     for (const e of enemies) { const d = Math.hypot(e.x - P.x, e.y - P.y) - e.r; const w = d - (e.chase ? 250 : 0); if (d < 650 * (P.r / R0) ** .5 && w < bd) { bd = w; target = e; } }
@@ -392,6 +439,7 @@ function update(rdt) {
   else if (ms.id !== null) { const jm = Math.hypot(ms.dx, ms.dy) / JR; if (jm > .04) { const t = Math.min(1, (jm - .04) / .7), m = (t * (2 - t)) / jm; ix = ms.dx / JR * m; iy = ms.dy / JR * m; } }
   if (overT > 0) ix = iy = 0;
   { const si = 1 - Math.exp(-dt * 14); P.ix = lerp(P.ix || 0, ix, si); P.iy = lerp(P.iy || 0, iy, si); ix = P.ix; iy = P.iy; }
+  [ix, iy] = ruleInput(RG, ix, iy);   // (LATTICE: six directions)
   // --- dash
   P.dash = Math.max(0, P.dash - dt);
   if (wantBoost && inv.length) activate(inv.shift());
@@ -399,7 +447,7 @@ function update(rdt) {
   if (wantDash && P.dash <= 0 && !trans) {
     const dl = Math.hypot(ix, iy), dxn = dl > .1 ? ix / dl : Math.cos(P.h), dyn = dl > .1 ? iy / dl : Math.sin(P.h);
     P.vx = dxn * 1100 * (R0 / P.r) ** .1; P.vy = dyn * 1100 * (R0 / P.r) ** .1; P.dash = 1.4 * (.7 ** mu('reflex')); P.inv = Math.max(P.inv, .3);
-    burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash();
+    burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash(); ruleDash(RG, dxn, dyn);
   }
   wantDash = false;
   let spd = 340 * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
@@ -407,7 +455,7 @@ function update(rdt) {
   const pushing = Math.hypot(ix, iy) > .05;
   const drift = TIERS[tier].law === 'drift';   // law DRIFT: you glide and are hard to stop
   const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? (drift ? 2.4 : 11) : (drift ? .45 : 6)));
-  P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k;
+  if (!ruleSteer(RG, ix, iy, spd, dt)) { P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k; }   // (ORBIT steers you itself)
   const [fx0, fy0] = flow(P.x, P.y), fk = 1.2 * (1 - .4 * (boss ? 1 : 0)); P.vx += fx0 * dt * fk; P.vy += fy0 * dt * fk;   // currents ease off in a boss fight (they fade from view too)
   // gravity wells (cosmic tiers)
   let danger = 0;
@@ -419,7 +467,7 @@ function update(rdt) {
   P.x += P.vx * dt; P.y += P.vy * dt;
   if (Math.hypot(P.vx, P.vy) > 25) P.h += angDiff(Math.atan2(P.vy, P.vx), P.h) * (1 - Math.exp(-dt * 9));
   const pr = Math.hypot(P.x, P.y); if (pr > ARENA - P.r) { P.x *= (ARENA - P.r) / pr; P.y *= (ARENA - P.r) / pr; }
-  P.inv = Math.max(0, P.inv - dt);
+  P.inv = Math.max(0, P.inv - dt); ruleUpdate(RG, dt, ix, iy, spd);   // the scale's rule of reality (src/rules.js)
   { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf);
     // boss fights frame the boss and you (not the whole arena)
     const near = boss ? clamp(1.6 - Math.hypot(boss.x - P.x, boss.y - P.y) * VS / Math.max(W, H), 0, 1) : 0;   // the apex close by: the camera leans out to show it (it never locks)
@@ -485,8 +533,8 @@ function update(rdt) {
     const r = Math.hypot(f.x, f.y); if (r > ARENA - 20) { f.vx -= f.x / r * 30; f.vy -= f.y / r * 30; }
     const d = Math.hypot(f.x - P.x, f.y - P.y);
     if (d < magR && d > 1) { const pull = (magnet > 0 ? 900 : 260) * dt / d; f.x -= (f.x - P.x) * pull * .5; f.y -= (f.y - P.y) * pull * .5; }
-    if (d < P.r + f.r) {
-      f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop);
+    if (d < P.r + f.r && ruleMouth(RG, f.x, f.y)) {   // (LOCK AND KEY: only through your front)
+      f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop); ruleAte(RG);
       burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo);
     }
   }
@@ -524,7 +572,8 @@ function update(rdt) {
     if (e.dead) continue;
     const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
     const bigger = e.r > P.r * 1.05, edible = P.r > e.r * 1.08;
-    e.chase = bigger && d < range; e.flee = edible && d < range * .85;
+    e.chase = bigger && d < range && ruleSeen(RG, e, d);   // (CAMOUFLAGE: keep still and they lose you)
+    e.flee = edible && d < range * .85;
     let want, lured = false;
     if (e.school) want = fishHeading(e, P, T);   // a migrating school keeps its course (it swerves round you)
     else if (e.chase) want = Math.atan2(dy, dx) + (e.orbit && d > e.r * 2.2 ? e.orbit * .9 : 0);
@@ -536,7 +585,7 @@ function update(rdt) {
     let sp = e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : lured ? .75 : .45);
     e.cd -= dt;
     if (e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
-    if (e.lunge > 0) { e.lunge -= dt; sp *= C.lunge; }
+    if (e.lunge > 0) { e.lunge -= dt; sp *= 1 + (C.lunge - 1) * AS().lunge; }   // (ASSIST softens the burst)
     const [fx, fy] = flow(e.x, e.y);
     e.vx += (Math.cos(e.h) * sp - e.vx) * (1 - Math.exp(-dt * 3)) + fx * dt * .5; e.vy += (Math.sin(e.h) * sp - e.vy) * (1 - Math.exp(-dt * 3)) + fy * dt * .5;
     e.x += e.vx * dt; e.y += e.vy * dt;
@@ -546,7 +595,7 @@ function update(rdt) {
     for (const f of foods) if (!f.dead && Math.abs(f.x - e.x) < e.r && Math.abs(f.y - e.y) < e.r && Math.hypot(f.x - e.x, f.y - e.y) < e.r) { f.dead = true; e.mass = Math.min(e.mass + .04, e.mass0 * 1.35); e.r = eR(tier, e.mass); }
     if (e.chase) danger = Math.max(danger, clamp(1 - (d - e.r) / 520, 0, 1));
     if (bigger && d < e.r * .8 + P.r * .6 && P.inv <= 0) hit(e);
-    else if (edible && d < P.r * .9 + e.r * .3) eatEnemy(e);
+    else if (edible && d < P.r * .9 + e.r * .3 && ruleMouth(RG, e.x, e.y)) eatEnemy(e);
   }
   // enemies eat each other (and shove)
   for (let i = 0; i < enemies.length; i++) for (let j = i + 1; j < enemies.length; j++) {
@@ -585,7 +634,7 @@ function update(rdt) {
   if (!boss && !bossDead && P.mass >= APEX()) spawnBoss();
   if (boss) updateBoss(dt);
   if (chunks.length) updateChunks(dt);
-  if (bossDead > 0 && (bossDead -= dt) <= 0) levelClear();
+  if (bossDead > 0) { const z = zoomable(); if (z) pullBack(rdt); if ((bossDead -= dt) <= (z ? .6 : 0)) { bossDead = 0; if (z) zoomStart(); else if (finaleDue()) startFinale(); else levelClear(); } }   // every scale zooms out into the next; GALAXY's apex in the first loop is the ending; past it, the end card
   if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt); updateEvents(G, EV, dt);
   tierT += dt;
@@ -594,6 +643,7 @@ function update(rdt) {
     earlyPrey = true;
     if (!enemies.some(e => P.r > e.r * 1.08 && Math.hypot(e.x - P.x, e.y - P.y) < 450)) spawnPrey(P.h + rnd(-.5, .5), rnd(220, 280));
   }
+  if (zoom || speck || orbs.length) zoomLive(dt);
   tutUpdate(dt);
 }
 
@@ -744,12 +794,16 @@ const G = {
   get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c),
   hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
+  get marks() { return SET.marks; }, get assist() { return AX.assistOf(SET.assist); },   // src/access.js
   hit: e => hit(e), burst, ring: r => rings.push(r), eR,
-  get species() { return species; }, get busy() { return !!trans || bossDead > 0 || clearT > 0 || overT > 0; },
+  get species() { return species; }, get busy() { return !!trans || !!zoom || bossDead > 0 || clearT > 0 || overT > 0; },
   spawnFood, hurt: (x, y) => hazardHit(x, y, .1),
   spawnFish(m, x, y, school, form) { spawnEnemy(m, [x, y]); const e = enemies[enemies.length - 1]; e.school = school; e.sp = form; e.h = e.wander = school.dir; e.born = 0; return e; },
   announce(k) { banner = 'e:' + k; bannerT = 2.4; Mus.rise(); },
 };
+// what the rules of reality (src/rules.js) can touch
+const RG = Object.create(G, Object.getOwnPropertyDescriptors({ feed: dm => feed(dm), eatEnemy: e => eatEnemy(e), damage: (e, d, kx, ky, x, y) => damage(e, d, kx, ky, x, y), rOf,
+  spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, setAllies: a => { allies = a; } }));
 // the apex predator arrives; the level carries on around it
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
@@ -769,7 +823,7 @@ function hitWeak(p, dmg, x, y) {
 function eatApex() {
   const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
   Mus.boss(false); Mus.eat(); Mus.build(); buzz(.8, .8, 300);
-  grow(b.mass * .3);
+  grow(b.mass * .3); LIN.apex++;
   gulps.push({ form: null, body: b.body, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
   for (let i = 0; i < 4; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .3), t: -.6 - i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, COL.wht, 20, 200, .4);
@@ -832,10 +886,10 @@ const zoneOn = z => !z.pulse || ((T + z.ph) % 5) < 3;
 function segDist(px, py, h) { const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L2 = dx * dx + dy * dy, t = clamp(((px - h.x1) * dx + (py - h.y1) * dy) / L2, 0, 1); const qx = h.x1 + dx * t, qy = h.y1 + dy * t; return [Math.hypot(px - qx, py - qy), qx, qy]; }
 function hazardHit(fx, fy, frac) {
   if (P.inv > 0) return;
-  P.inv = 1; shake = .7; hurt = .7; Mus.hit(); buzz(.6, .4, 160);
+  P.inv = AS().inv; shake = .7; hurt = .7; Mus.hit(); buzz(.6, .4, 160);
   const a = Math.atan2(P.y - fy, P.x - fx); P.vx += Math.cos(a) * 420; P.vy += Math.sin(a) * 420;
   burst(P.x, P.y, COL.danger, 16, 240, .5);
-  if (P.mass > 1.2) shrink(Math.max(.3, P.mass * frac * (.7 ** mu('skin'))));
+  if (P.mass > 1.2) shrink(Math.max(.3, P.mass * frac * (.7 ** mu('skin'))) * AS().loss);
 }
 function updateHazards(dt) {
   for (const h of hazards) {
@@ -848,7 +902,7 @@ function updateHazards(dt) {
     if (h.vx || h.vy) { h.x += h.vx * dt; h.y += h.vy * dt; const r = Math.hypot(h.x, h.y); if (r > ARENA - (h.r || 40)) { h.vx *= -1; h.vy *= -1; h.x *= (ARENA - (h.r || 40)) / r; h.y *= (ARENA - (h.r || 40)) / r; } }
     const d = Math.hypot(P.x - h.x, P.y - h.y);
     if (h.kind === 'rock') { h.spin += dt; if (d < h.r + P.r * .6) hazardHit(h.x, h.y, .12); continue; }
-    if (h.kind === 'drain' && zoneOn(h) && d < h.r) { if (P.mass > 1.3) shrink(.35 * dt * Math.sqrt(P.mass) * (.7 ** mu('skin'))); if (Math.random() < .3) burst(P.x, P.y, h.col, 1, 90, .4); }
+    if (h.kind === 'drain' && zoneOn(h) && d < h.r) { if (P.mass > 1.3) shrink(.35 * dt * Math.sqrt(P.mass) * (.7 ** mu('skin')) * AS().loss); if (Math.random() < .3) burst(P.x, P.y, h.col, 1, 90, .4); }
     if (h.kind === 'pull' && d < h.r && d > 1) { const g = (h.core ? 420 : 300) * (1 - d / h.r) ** 1.4; P.vx += (h.x - P.x) / d * g * dt; P.vy += (h.y - P.y) / d * g * dt; if (h.core && d < h.r * .16) hazardHit(h.x, h.y, .15); }
   }
 }
@@ -930,7 +984,7 @@ function fire(a, strong) {
   if (!strong && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
   fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
   Mus.weapon(tier, strong);
-  P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8;
+  P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8; ruleFire(RG, a, strong);   // (SOLAR WIND)
   fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
   if (Wp.beam) {
     const L = Wp.beam * sc ** .5, ex = P.x + Math.cos(a) * L, ey = P.y + Math.sin(a) * L;
@@ -976,12 +1030,13 @@ function impact(x, y, a, big = 1) {
   fx.push({ k: 'hit', x, y, a, col: WEAPONS[tier].cols[0], t: 0, dur: .26, s: (P.r / R0) ** .4 * big, seed: Math.random() * 99 });
 }
 function damage(e, dmg, kx, ky, hx, hy) {
+  if (ruleShot(RG, e, kx, ky)) return;   // FISSION: the first hit splits a hunter in two
   e.hitT = .12; e.mass -= dmg; e.vx += kx * .25; e.vy += ky * .25;
   burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(); impact(hx, hy, Math.atan2(ky, kx));
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function hit(e) {
-  P.inv = 1.5; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
+  P.inv = 1.5 * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
   const a = Math.atan2(P.y - e.y, P.x - e.x);
   P.vx += Math.cos(a) * 560; P.vy += Math.sin(a) * 560;
   burst(P.x, P.y, COL.danger, 26, 300, .6);
@@ -991,10 +1046,10 @@ function hit(e) {
   if (boss && P.mass <= boss.floor + .05) rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht });   // at the floor: knocked back, nothing lost
   else if (P.mass <= 1.15) loseLife();
   else if (boss) {   // apex fight: a chunk of you tears off; get it back before it does
-    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin')))); boss.hits++;
+    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss); boss.hits++;
     if (m0 - P.mass > .05) addChunk({ x: P.x, y: P.y, a: a + rnd(-.5, .5), sp: 460 * (P.r / R0) ** .35, m: (m0 - P.mass) * .7 / GROW, own: 'you' });
   } else {
-    shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))));
+    shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss);
     for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
 }
@@ -1018,14 +1073,37 @@ function gameOver() {
   overT = 0;
   saveBest();
   const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
-  try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
-  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now() };
+  if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
+  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist, lin: LIN, name: lineageName(runSeed, LIN.traits) };
+  if (daily) dailyCard(runCard);
   state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
+// a daily run's card: today's best, the share image (drawn now, so SHARE can hand it over inside the tap) and text
+function dailyCard(rc) {
+  const st = dailyStats(daily);
+  rc.daily = daily; rc.best = st.best; rc.streak = st.streak; shareMsg = null; shareWant = false;
+  rc.text = shareText(daily, rc, st.streak);
+  try { const cv = drawShareCard(daily, rc, st.streak); rc.cv = cv; cv.toBlob(b => { if (b) rc.file = new File([b], `scalar-daily-${daily.key}.png`, { type: 'image/png' }); }, 'image/png'); } catch (e) {}
+}
+// SHARE: iOS only lets a share sheet open from a pointerup / touchend / key press, while menu taps fire on
+// pointerdown, so the button asks (shareWant) and the next release does it. No share sheet: save the PNG and copy the text.
+function flushShare() {
+  if (!shareWant) return; shareWant = false;
+  const rc = runCard; if (!rc || !rc.daily) return;
+  const f = rc.file, text = rc.text, done = m => { shareMsg = { m, t: T }; };
+  try {
+    if (f && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], text }).then(() => done('SHARED'), () => {}); return; }
+    if (navigator.share) { navigator.share({ text }).then(() => done('SHARED'), () => {}); return; }
+  } catch (e) {}
+  try { if (rc.cv) { const a = document.createElement('a'); a.href = rc.cv.toDataURL('image/png'); a.download = `scalar-daily-${rc.daily.key}.png`; document.body.appendChild(a); a.click(); a.remove(); } } catch (e) {}
+  try { navigator.clipboard.writeText(text).then(() => done('CARD SAVED  ·  TEXT COPIED'), () => done('CARD SAVED')); } catch (e) { done('CARD SAVED'); }
+}
+addEventListener('pointerup', flushShare); addEventListener('touchend', flushShare);
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); feed(e.mass * .45);
-  if (e.sp) catchSpecies(e.sp, e);
+  LIN.ate++;
+  if (e.sp) { catchSpecies(e.sp, e); wearTrait(e.sp); }
   if (e.brood && boss && !boss.prey) {   // spawner twist: its brood are its chunks; the vent it came from takes the hit
     const v = boss.pts[e.vent], q = v && v.hp > 0 ? v : boss.pts.find(p => p.hp > 0);
     if (q) { const [x, y] = wpPos(q); hitWeak(q, q.max * BS.BROOD_K, x, y); rings.push({ x, y, r: wpR(), t: 0, dur: .6, col: COL.wht }); }
@@ -1049,6 +1127,12 @@ function catchSpecies(g, e) {
   if (g.rare) burst(P.x, P.y, c, 30, 260, .9);
   Mus.catch(g.rare); buzz(.4, .3, 120);
   if (species.length >= SPECIES_PER_SCALE && species.every(s => isCaught(book, s))) setComplete();   // a set needs all three (loop 2 on)
+}
+// lineage: the first time this run you eat a species, you grow its limb (drawTraits in species.js)
+function wearTrait(g) {
+  const tr = gainTrait(LIN, g, T + .45);   // it pops out once the gulp has swallowed
+  if (!tr) return;
+  rings.push({ x: P.x, y: P.y, r: P.r * .9, t: -.45, dur: .9, col: tr.rare ? [255, 222, 140] : tr.col, blast: P.r * 1.4 });
 }
 function setComplete() {
   let prize;
@@ -1216,12 +1300,14 @@ function tentacle(bx, by, px, py, pr, att, wrapS, ext, wrap, w0, col, a, ph, u) 
     if (w * .3 > R.LW * .5) { ctx.beginPath(); ctx.arc(qx, qy, w * .3, 0, TAU); ctx.fill(); }
   }
 }
-let bSpr = null;
-function bulletSprite() {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback)
-  if (bSpr) return bSpr;
-  bSpr = document.createElement('canvas'); bSpr.width = bSpr.height = 64; const c = bSpr.getContext('2d');
+let bSpr = null, bSprM = null;
+function bulletSprite(marks) {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback); marks: with spikes
+  if (marks ? bSprM : bSpr) return marks ? bSprM : bSpr;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
   const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, rgba([255, 255, 230], 1)); g.addColorStop(.35, rgba([255, 80, 60], .85)); g.addColorStop(1, rgba([255, 40, 40], 0));
-  c.fillStyle = g; c.fillRect(0, 0, 64, 64); return bSpr;
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  if (marks) { AX.spikeSprite(c, 64); bSprM = cv; } else bSpr = cv;
+  return cv;
 }
 function drawWorld(ti, playerA = 1) {
   drawBackground(ti);
@@ -1295,14 +1381,16 @@ function drawWorld(ti, playerA = 1) {
     (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(ti), e.x, e.y, e.r, T, e.h, e.seed, A * (edible ? .55 : 1) * e.born, e.hitT > 0 ? COL.wht : e.chase ? COL.danger : null, e.hitT > 0 ? .8 : tk);
     if (e === target) { const q = e.r * 1.45, L = q * .3; ctx.strokeStyle = rgba(COL.wht, .55 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(e.x + sx * q, e.y + sy * q - sy * L); ctx.lineTo(e.x + sx * q, e.y + sy * q); ctx.lineTo(e.x + sx * q - sx * L, e.y + sy * q); } ctx.stroke(); }
     const rr = e.r * 1.25;
-    if (e.chase) {
+    if (SET.marks && e.r > P.r * 1.05) { if (Math.abs(e.x - cam.x) < vx + rr * 1.4 && Math.abs(e.y - cam.y) < vy + rr * 1.4) AX.teeth(ctx, e.x, e.y, rr, R.LW, T, A * e.born, e.lunge > 0 ? 1 : e.chase ? .5 : 0, e.seed); }   // danger marks: teeth on what can eat you
+    else if (e.chase) {
       ctx.setLineDash([10 * R.LW, 8 * R.LW]); ctx.lineDashOffset = -T * 40 * R.LW;
       ctx.strokeStyle = rgba(COL.danger, (e.lunge > 0 ? .9 : .5) * A); ctx.lineWidth = 1.4 * R.LW; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-    } else if (edible) {
-      ctx.setLineDash([4 * R.LW, 6 * R.LW]); ctx.strokeStyle = rgba(TI.col, (.45 + .3 * Math.sin(T * 6)) * A); ctx.lineWidth = 1.2 * R.LW;
+    } else if (edible) {   // (danger marks: whiter and steadier, so the dashes read on any scale's colour)
+      ctx.setLineDash([4 * R.LW, 6 * R.LW]); ctx.strokeStyle = SET.marks ? rgba(mix(TI.col, COL.wht, .55), (.62 + .15 * Math.sin(T * 6)) * A) : rgba(TI.col, (.45 + .3 * Math.sin(T * 6)) * A); ctx.lineWidth = (SET.marks ? 1.5 : 1.2) * R.LW;
       ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     }
   }
+  if (autoT) AX.drawLock(ctx, autoT, R.LW, T, TI.col, A);   // one thumb: what it is shooting at
   // allies
   for (const g of gulps) {
     const u = clamp(g.t / g.dur, 0, 1), k = u * u * (1.6 - .6 * u), tw = u * 1.4;   // eases in, then rushes the last stretch
@@ -1324,12 +1412,14 @@ function drawWorld(ti, playerA = 1) {
   if (boss) BS.drawBoss(G, boss);
   for (const q of bBullets) {
     const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
-    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
+    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(SET.marks), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
     const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
     ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
+    if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
   }
-  held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
-  const pa = playerA;
+  ruleDraw(RG, playerA);
+  if (!ruleHeld(RG)) held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
+  const pa = playerA * ruleAlpha();   // (CAMOUFLAGE: you fade while hidden)
   const g = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
   g.addColorStop(0, rgba(TI.col, .18 * pa)); g.addColorStop(1, rgba(TI.col, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 2.4, 0, TAU); ctx.fill();
@@ -1340,7 +1430,12 @@ function drawWorld(ti, playerA = 1) {
     const k = ease(morph.t);
     drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k);
     drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k));
-  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) drawForm(FORMS[ti], P.x, P.y, P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0)), T, P.h, 0, pa);
+    drawTraits(LIN.traits, P.x, P.y, P.r, T, P.h, pa, T);
+  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) {
+    const pr = P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0));
+    drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa);
+    drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
+  }
   for (const b of shots) drawShot(b);
   for (const f of fx) drawFx(f);
   for (const p of parts) {
@@ -1369,6 +1464,7 @@ function render() {
   const bg = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
   bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (state === 'finale' && fin) { renderFinale(); return; }
   if (state === 'over' && runCard) {
     runCardWorld();
     gfx.end({ glow: SET.glow, vig: true });
@@ -1383,13 +1479,16 @@ function render() {
   const scale = 1, alpha = 1, pA = overT > 0 ? 0 : 1;
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
   const targetVS = lerp(followVS, bossView.vs, ease(clamp(bossCam, 0, 1)));
-  VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);
+  if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);   // the zoom between scales drives VS itself
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.scale(VS * scale, VS * scale); ctx.translate(-cam.x, -cam.y);
   ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
   R.LW = 1 / (VS * scale); A = alpha;
-  if (alpha > .01 || pA > .01) drawWorld(tier, pA);
+  if (zoom) { A = ease(clamp(1 - Math.log(VS / K) / 1.4, 0, 1)); if (A > .01) drawWorld(tier, pA * A); A = 1; }   // the new scale fades in as the camera reaches it
+  else if (alpha > .01 || pA > .01) drawWorld(tier, pA);
+  if (speck) drawSpeck();
+  if (orbs.length) drawOrbs();
   ctx.restore(); A = 1; R.LW = 1;
   ctx.globalCompositeOperation = 'source-over';
 
@@ -1406,7 +1505,9 @@ function render() {
   if (trans && trans.kind === 'warp') renderWarp(trans.t / trans.dur);
   gfx.end({ glow: SET.glow, vig: true, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
-  renderHUD();
+  if (SET.marks && hurt > 0) AX.hurtEdge(ctx, W, H, hurt);   // danger marks: a hit hatches the screen edge
+  if (zoom) renderZoomHUD(); else renderHUD();
+  if (speck || orbs.length) zoomLabels();
   if (state !== 'play') renderMenus(true);
 }
 function overlay() {
@@ -1429,6 +1530,79 @@ function overlay() {
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1;
   }
+}
+
+// ---- the finale (src/finale.js): the first time a run eats GALAXY's apex (loop 1, practice too), the climb ends.
+// The world freezes and the camera keeps pulling back until the arena is a point of light in a cosmic web; the
+// web folds into the quark; then the run, and GO BEYOND (on into the generated scales, as before), BEGIN AGAIN, MENU.
+let fin = null;
+const finaleDue = () => tier === NT - 1 && loop === 1;
+function startFinale() {
+  fin = { t: 0, T0: T, vs0: VS, cx: cam.x, cy: cam.y, web: makeWeb(), rose: false };
+  state = 'finale'; inGameMenu = false; focus = 0; trans = null; js_release();
+  saveBest(); markSeen(!practice && !noSave);
+  // a real run saved now continues beyond GALAXY (MENU or closing the app keeps it)
+  if (!practice && !noSave) try { localStorage.setItem('scalar_run', JSON.stringify({ tier: NT, loop: 2, score, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {}
+}
+function updateFinale(dt) {
+  const f = fin; if (!f) return;
+  f.t += dt;
+  bgCol = mix(bgCol, [0, 0, 0], 1 - Math.exp(-dt * .7));
+  Mus.set(f.t < FIN.QUARK ? Math.max(0, .5 - f.t * .15) : .08, 0);   // the music calms...
+  if (!f.rose && f.t >= FIN.QUARK) { f.rose = true; Mus.rise(); }   // ...and rises as the quark forms
+}
+// a tap (or any key) before the buttons: skip on to the text, then to the buttons
+function finaleTap() {
+  if (state !== 'finale' || !fin || fin.t >= FIN.READY) return false;
+  if (fin.t >= FIN.LOCK) fin.t = fin.t < FIN.TEXT - .3 ? FIN.TEXT - .3 : FIN.READY;
+  return true;
+}
+function goBeyond() { VS = fin.vs0; fin = null; state = 'play'; offerMutations(); }   // exactly as before: EVOLVE, then on past GALAXY
+function renderFinale() {
+  const f = fin, t = f.t, vz = f.vs0 * zoomAt(t), k = ease(clamp((t - FIN.HOLD) / 3.2, 0, 1));
+  const cx = f.cx * (1 - k), cy = f.cy * (1 - k), ox = W / 2 - cx * vz, oy = H / 2 - cy * vz, wa = clamp((ARENA * vz - 14) / 30, 0, 1);   // (below ~14 px across the point of light has taken over)
+  if (wa > 0) {   // the real world, frozen, drawn ever smaller (and drifting to the arena's centre)
+    const vs = VS, c0x = cam.x, c0y = cam.y, Tn = T;
+    VS = vz; cam.x = cx; cam.y = cy; T = f.T0 + 1.4 * (1 - Math.exp(-t / 1.4));   // time runs down to a stop
+    const fd = foods, dd = dust; if (vz < .16) foods = []; if (vz < .08) dust = [];   // sub-pixel food and dust: not worth drawing on the canvas 2D path
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(VS, VS); ctx.translate(-cam.x, -cam.y);
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.LW = 1 / VS; A = wa;
+    drawWorld(tier, 1);
+    ctx.restore(); A = 1; R.LW = 1; VS = vs; cam.x = c0x; cam.y = c0y; T = Tn; foods = fd; dust = dd;
+  }
+  const st = { t, T, a0: ARENA * f.vs0, ox, oy, W, H, lay: finLayout(W, H, LAND) };
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  drawCosmos(ctx, f.web, st); drawQuark(ctx, st);
+  ctx.restore();
+  gfx.end({ glow: SET.glow, vig: true });
+  overlay(); finaleText(st.lay);
+}
+// the wordmark, the run and the buttons, in a column beside the quark (under it on a phone held upright)
+function finaleText(lay) {
+  ui = [];
+  const t = fin.t; if (t < FIN.TEXT - .1) return;
+  const al = i => ease(clamp((t - textAt(i)) / .7, 0, 1));
+  const tx = lay.tx, ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
+  const bs = LAND ? clamp(Math.round(H * .017), 12, 16) : 13, bh = bs + 26, gap = LAND ? 12 : 16;
+  const stack = ws + gap + 46 + 22 + 6 + 3 * bh;
+  let y = LAND ? Math.max(16, (H - stack) / 2) : lay.ty;
+  ctx.save(); ctx.textBaseline = 'middle';
+  ctx.globalAlpha = al(0); title('SCALAR', y + ws / 2, ws, TIERS[0].col, { x: tx });
+  y += ws + gap;
+  ctx.globalAlpha = al(1);
+  const dx = LAND ? Math.min(80, W * .09) : Math.min(80, W * .2);
+  caption('TIME', tx - dx, y + 6, .45, 9); caption('SCORE', tx + dx, y + 6, .45, 9);
+  ctx.fillStyle = '#fff'; ctx.font = `300 22px ${SANS}`; numText(fmtT(runT), tx - dx, y + 30); numText(fmtN(score), tx + dx, y + 30);
+  y += 46;
+  caption('QUARK  →  GALAXY', tx, y + 8, .5, 9);
+  y += 22 + 6;
+  ctx.globalAlpha = al(2);
+  const mo = { w: LAND ? 240 : 220, size: bs, gap: 0, col: COL.wht };
+  y = btn('GO BEYOND', tx, y, goBeyond, mo);
+  y = btn('BEGIN AGAIN', tx, y, () => { fin = null; start(0); }, mo);
+  btn('MENU', tx, y, () => { fin = null; go('title'); }, mo);
+  ctx.restore();
+  if (t < FIN.READY) ui = []; else if (focus >= ui.length) focus = 0;
 }
 
 function renderWarp(u) {
@@ -1466,7 +1640,8 @@ function renderHUD() {
     const prog = clamp((P.mass - 1) / (APEX() - 1), 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
     ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
-    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { ctx.fillStyle = P.r > e.r * 1.08 ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)'; ctx.fillRect(W * fm - 1, 0, 2, 7); } }
+    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { const ok = P.r > e.r * 1.08; ctx.fillStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)';
+      if (SET.marks && !ok) { const x = W * fm; ctx.beginPath(); ctx.moveTo(x - 3.5, 3); ctx.lineTo(x + 3.5, 3); ctx.lineTo(x, 10); ctx.closePath(); ctx.fill(); } else ctx.fillRect(W * fm - 1, 0, 2, 7); } }   // danger marks: a hunter still bigger than you is a tooth
   }
   // off-screen arrows: the apex (red while it can eat you) and the current event
   if (boss) edgeArrow(boss.x, boss.y, boss.r, boss.prey ? TI.col : [255, 70, 60]);
@@ -1479,7 +1654,7 @@ function renderHUD() {
   const nameW = ctx.measureText(TI.name).width;
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.shadowBlur = 0;
-  if (TI.law) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('· ' + LAWS[TI.law].name, m + nameW + 6, 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
+  if (TI.law) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('· ' + lawOf(TI.law).name, m + nameW + 6, 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
   ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = `300 17px ${SANS}`;
   numText(fmtN(score), W - m, 11, 'right');
   // music glyph
@@ -1496,6 +1671,7 @@ function renderHUD() {
       if (fl) { ctx.strokeStyle = rgba(COL.wht, fl * .8); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7 + (1 - fl) * 14, 0, TAU); ctx.stroke(); }
     }
   }
+  if (SET.assist) { ctx.globalCompositeOperation = 'source-over'; caption('ASSIST ' + AX.ASSIST_NAMES[SET.assist], m, 56, .38, 8, 'left'); }   // src/access.js
   ctx.restore();
   // active boosts: tiny timer arcs after the lives
   let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
@@ -1519,10 +1695,10 @@ function renderHUD() {
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
       ctx.fillText(btxt, W / 2 + 2.5, 44);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
-      const lw = isW && TIERS[nL] && TIERS[nL].law;   // a generated scale says its law under the weapon's name
       if (isE) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(EVENTS[banner.slice(2)].line, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
-      if (lw) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(`LAW  ·  ${LAWS[lw].name}  ·  ${LAWS[lw].line}`, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     }
+    const lw = isW && TIERS[nL] && TIERS[nL].law;   // every scale says its law (rule of reality) under the weapon's name, QUARK under its goal line
+    if (lw) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(`LAW  ·  ${lawOf(lw).name}  ·  ${lawOf(lw).line}`, W / 2 + 1.5, goalLine ? 68 : 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
   if (spCard && !boss) {   // a new species has appeared
@@ -1668,13 +1844,25 @@ function drawStickUI(st, hx, col, icon) {
   if (icon === 'aim' && on) { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(kx, ky, 1.6, 0, TAU); ctx.fill(); }
   ctx.restore();
 }
+// one thumb: dash lives on the move stick: an outer ring that is lit when ready and fills back in while it recharges
+function thumbDash(c) {
+  const on = ms.id !== null, cx = on ? ms.cx : mH(), cy = on ? ms.cy : JY, rr = JR * 1.2, ready = !P || P.dash <= 0, pale = mix(c, [255, 255, 255], .5);
+  ctx.save(); ctx.lineCap = 'round';
+  if (ready) { ctx.shadowColor = rgba(c, 1); ctx.shadowBlur = 8; }
+  ctx.strokeStyle = ready ? rgba(pale, .55) : 'rgba(255,255,255,.12)'; ctx.lineWidth = ready ? 1.6 : 1;
+  ctx.setLineDash(ready ? [] : [2, 5]); ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0;
+  if (P && P.dash > 0) { ctx.strokeStyle = rgba(pale, .8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, rr, -PI / 2, -PI / 2 + TAU * (1 - P.dash / (1.4 * (.7 ** mu('reflex'))))); ctx.stroke(); }
+  if (!pad.active && !on) { ctx.textBaseline = 'middle'; caption('TAP · DASH', cx, cy + rr + 12, ready ? .42 : .2, 7); }
+  ctx.restore();
+}
 function drawControls() {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   const c = TIERS[tier].col;
   placeBtns();
   if (!pad.active) {
     drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
-    drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
+    if (SET.thumb) thumbDash(c);
+    else drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
   } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, BY - DR - 12, 'X'); }
   // BOOST: the stored power-up turning in its ring, with the queue as pips; an empty slot otherwise
   if (P && inv.length) {
@@ -1699,7 +1887,7 @@ function drawControls() {
     ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(BX, BY, 2, 0, TAU); ctx.fill();
   }
   // DASH: two chevrons; a ring fills back in while it recharges
-  {
+  if (!SET.thumb) {
     const ready = !P || P.dash <= 0, pale = mix(c, [255, 255, 255], .5);
     const g = ctx.createRadialGradient(DX, DY, DR * .2, DX, DY, DR * 1.2);
     g.addColorStop(0, ready ? rgba(c, .14) : 'rgba(0,0,0,.18)'); g.addColorStop(1, ready ? rgba(c, 0) : 'rgba(0,0,0,0)');
@@ -1714,8 +1902,8 @@ function drawControls() {
   }
   // small captions under the two buttons
   if (!pad.active) {   // captions on the outer side of each button, away from the stick
-    const ax = aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
-    ctx.textBaseline = 'middle'; lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
+    const ax = SET.thumb ? mH() : aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
+    ctx.textBaseline = 'middle'; if (!SET.thumb) lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
   }
   ctx.restore();
 }
@@ -1836,18 +2024,19 @@ function js_release() { ms.id = as.id = null; ms.dx = ms.dy = as.dx = as.dy = 0;
 function go(st) { state = st; focus = 0; }
 // the run card ignores input for a moment, so a thumb still tapping from play doesn't skip it
 const cardLock = () => state === 'over' && runCard && performance.now() - runCard.wall < 800;
-function uiTap(x, y) { if (cardLock()) return; for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
+function uiTap(x, y) { if (cardLock() || finaleTap()) return; for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
 function menuKey(k) {
+  if (finaleTap()) return;   // (any key skips the ending ahead)
   const n = ui.length; if (!n || cardLock()) return;
   if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
   else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
-  else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); }
+  else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); flushShare(); }
   else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto' || state === 'book') go(menuFrom); else if (state === 'specimen') go('book'); else if (state === 'over') go('title'); }
 }
 function btn(label, cx, y, act, opts = {}) {
   const i = ui.length, sel = focus === i, size = (opts.size || 15) * (opts.size ? 1 : UIS), sp = Math.round(size * .26);
   ctx.font = `500 ${size}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
-  const tw = ctx.measureText(label).width, w = Math.max(opts.w || 0, tw + 40), h = size + 26, x = cx - w / 2;
+  const tw = ctx.measureText(label).width, w = Math.max(opts.w || 0, tw + 40), h = size + (opts.pad ?? 26), x = cx - w / 2;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = opts.dim ? 'rgba(255,255,255,.2)' : sel ? '#fff' : 'rgba(255,255,255,.6)';
   ctx.fillText(label, cx + sp / 2, y + h / 2 + 1);
@@ -1890,16 +2079,27 @@ function tagline(y, cx = W / 2) {
 // sideways and desktop: the hero on the left, the text column on the right
 const canContinue = run => run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
 function titleLayout() {
-  const run = loadRun(), n = canContinue(run) ? 6 : 5;
+  const run = loadRun(), n = canContinue(run) ? 7 : 6;
   if (LAND) {
-    const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), itemH = size + 26;
+    const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), pad = H < 480 ? 20 : 26, itemH = size + pad;
     const wordY = H / 2 - (ws + 20 + 34 + n * itemH) / 2 + ws / 2, tagY = wordY + ws * .5 + 22;
-    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, wordY, tagY, menuY: tagY + 30 };
+    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, pad, wordY, tagY, menuY: tagY + 30 };
   }
-  const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, itemH = size + 26;
+  const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, pad = 26, itemH = size + pad;
   const stack = 2 * s + 26 + ws + 22 + 36 + n * itemH, top = Math.max(36, (H - stack) / 2 + H * .02);
   const py = top + s, wordY = py + s + 26 + ws / 2, tagY = wordY + ws * .5 + 22;
-  return { run, px: W / 2, py, s, tx: W / 2, ws, size, wordY, tagY, menuY: tagY + 32 };
+  return { run, px: W / 2, py, s, tx: W / 2, ws, size, pad, wordY, tagY, menuY: tagY + 32 };
+}
+// the DAILY item: today's date, or where today's run got to
+function dailyLabel() {
+  const d = today(), r = loadDailyRun(d), T2 = r && TIERS[r.tier];
+  return r ? `DAILY · ${T2 ? T2.name : 'BEYOND'}${r.loop > 1 && T2 ? ' ' + r.loop + '×' : ''}` : `DAILY · ${d.label}`;
+}
+// bottom left of the title, opposite BEST: today's best and the streak, once there are any
+function dailyCorner() {
+  const st = dailyStats(); if (!st.best && !st.streak) return;
+  const parts = []; if (st.best) parts.push(`TODAY ${st.best}`); if (st.streak) parts.push(`STREAK ${st.streak}`);
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(parts.join('  ·  '), 16, H - 18);
 }
 const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[Math.floor(T / 5) % NT].col : TIERS[tier].col;
 // the slowly cycling form behind the title menus (GPU surface)
@@ -1923,18 +2123,30 @@ function menuWorld() {
   if (k > 0) drawForm(FORMS[nx], fx, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, fa * k);
   ctx.restore();
 }
-// ---- run card (game over): the 14 forms with the reached ones lit, then score, time, best.
-// Phones in portrait get two rows of 7 so the forms stay legible; anything wider gets one row of 14.
+// ---- run card (game over): a portrait of the creature you became (lineage, 2026-12-02), wearing what you ate,
+// its name, the scales you passed (the 14 forms, reached ones lit), the lineage strip of every species that left a
+// trait, then time, score, best. Sideways and desktop: portrait left, the rest in a column on the right.
+// Phones upright: portrait on top, the forms in two rows of 7.
 function cardLayout() {
-  const across = LAND || W >= 640, per = across ? NT : 7, rows = Math.ceil(NT / per);
-  const span = Math.min(W - 40, across ? 880 : 400), cell = span / per, fr = Math.min(cell * .3, 20), rowH = cell * 1.15;
-  const titleY = LAND ? H * .11 : H * .13, fy0 = LAND ? H * .31 : H * .25;
+  const wide = LAND || W >= 640;
+  if (wide) {
+    const pr = Math.min(H * .175, W * .11), cx = W * .69, span = Math.min(W * .54, 560), per = NT, cell = span / per, fr = Math.min(cell * .3, 13);
+    const fy0 = H * .27, forms = Array.from({ length: NT }, (_, i) => ({ x: cx - span / 2 + cell * (i + .5), y: fy0, r: fr }));
+    return { wide, px: W * .26, py: H * .43, pr, cx, span, per, rows: 1, cell, forms, titleY: H * .11, reachY: fy0 + fr + 18,
+      linY: H * .5, statsY: H * .69, btnY: H * .88 };
+  }
+  const pr = Math.min(W * .16, H * .08), span = Math.min(W - 40, 400), per = 7, cell = span / per, fr = Math.min(cell * .3, 16), rowH = cell * 1.05, fy0 = H * .47;
   const forms = Array.from({ length: NT }, (_, i) => ({ x: W / 2 - span / 2 + cell * (i % per + .5), y: fy0 + ((i / per) | 0) * rowH, r: fr }));
-  const gridB = fy0 + (rows - 1) * rowH + fr;
-  return { across, per, rows, span, cell, forms, titleY, reachY: gridB + (LAND ? 20 : 30),
-    statsY: LAND ? H * .56 : H * .44, btnY: LAND ? H * .76 : H * .67 };
+  return { wide, px: W / 2, py: H * .225, pr, cx: W / 2, span, per, rows: 2, cell, forms, titleY: H * .055, reachY: fy0 + rowH + fr + 22,
+    linY: H * .655, statsY: H * .75, btnY: H * .86 };
 }
 const reached = i => runCard.loop > 1 || i <= runCard.tier;
+// the species behind a trait (kept in memory; after Continue, from the specimen book, which stores every genome)
+const trGenome = tr => tr.g || (entryOf(book, tr) || {}).g || null;
+function linStrip(L, rc) {   // the lineage strip: one icon per species that left a trait, the ones still worn lit
+  const log = rc.lin.log, n = Math.min(log.length, L.wide ? 14 : 9), step = Math.min(L.span / Math.max(n, 1), L.wide ? 38 : 40), r = Math.min(step * .34, 12);
+  return log.slice(-n).map((tr, i) => ({ tr, x: L.cx - (n - 1) * step / 2 + i * step, y: L.linY, r, worn: rc.lin.traits.includes(tr) }));
+}
 function runCardWorld() {
   const L = cardLayout(), rc = runCard, age = T - rc.t0, TI = TIERS[rc.tier];
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.LW = 1; A = 1;
@@ -1942,6 +2154,16 @@ function runCardWorld() {
     const z = (i % 7) / 7, x = ((i * 137.5 + T * (3 + z * 9)) % (W + 40)) - 20, y = (i * 89.3) % H;
     ctx.fillStyle = rgba(mix(TI.col, COL.wht, .35), .06 + z * .22); ctx.fillRect(x, y, 1 + z * 1.6, 1 + z * 1.6);
   }
+  // the portrait: you, large, wearing your lineage; the traits grow back one by one as the card opens
+  if (!rc.pt) rc.pt = rc.lin.traits.map((tr, i) => Object.assign({}, tr, { born: rc.t0 + .7 + i * .28 }));
+  const pin = ease(clamp(age / .7, 0, 1)), pr = L.pr * (.85 + .15 * pin), ph = -PI / 2 + .35 * Math.sin(T * .35);
+  const gl = ctx.createRadialGradient(L.px, L.py, 0, L.px, L.py, pr * 2.6);
+  gl.addColorStop(0, rgba(TI.col, .2 * pin)); gl.addColorStop(1, rgba(TI.col, 0));
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 2.6, 0, TAU); ctx.fill();
+  ctx.strokeStyle = rgba(COL.wht, .14 * pin); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 1.9, 0, TAU); ctx.stroke();   // the specimen plate
+  for (let k = 0; k < 4; k++) { const a = k * PI / 2 + PI / 4, c = Math.cos(a), s = Math.sin(a); ctx.beginPath(); ctx.moveTo(L.px + c * pr * 1.8, L.py + s * pr * 1.8); ctx.lineTo(L.px + c * pr * 2.05, L.py + s * pr * 2.05); ctx.stroke(); }
+  drawForm(FORMS[rc.tier], L.px, L.py, pr, T * .6, ph, 0, pin);
+  R.LW = 1; drawTraits(rc.pt, L.px, L.py, pr, T * .6, ph, pin, T);
   // the track through each row; the part you travelled is brighter
   for (let r = 0; r < L.rows; r++) {
     const a = L.forms[r * L.per], b = L.forms[Math.min(NT, (r + 1) * L.per) - 1];
@@ -1961,36 +2183,54 @@ function runCardWorld() {
   // where the run ended
   const e = L.forms[Math.min(rc.tier, NT - 1)], k = clamp((age - .25 - Math.min(rc.tier, NT - 1) * .06 - .3) / .4, 0, 1);   // past GALAXY: the ring sits on the last one
   if (k > 0) { ctx.strokeStyle = rgba(COL.wht, (.55 + .25 * Math.sin(T * 3)) * k); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * (1.5 + .3 * (1 - k)), 0, TAU); ctx.stroke(); }
+  // the lineage strip
+  linStrip(L, rc).forEach((c, i) => {
+    const on = clamp((age - .7 - i * .08) / .3, 0, 1), g = trGenome(c.tr); if (on <= 0) return;
+    if (g) drawSpecies(g, c.x, c.y, c.r, T * .6, -PI / 2, i, on * (c.worn ? 1 : .35));
+    else { ctx.fillStyle = rgba(c.tr.col, .8 * on); ctx.beginPath(); ctx.arc(c.x, c.y, 3, 0, TAU); ctx.fill(); }
+  });
   ctx.restore();
 }
 function renderRunCard() {
-  const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = W / 2, age = T - rc.t0;
-  title('RUN OVER', L.titleY, Math.min(46, W * .1) * UIS, TI.col);
+  const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = L.cx, age = T - rc.t0, lin = rc.lin;
+  title('RUN OVER', L.titleY, Math.min(L.wide ? 34 : 40, W * .09) * UIS, TI.col, { x: cx });
   ctx.textBaseline = 'middle';
+  // the portrait's label: its name, and what it was when the run ended
+  const na = clamp((age - .5) / .5, 0, 1), ny = L.py + L.pr * 1.9 + (L.wide ? 22 : 18);
+  ctx.save(); ctx.globalAlpha = na; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = `italic 300 ${L.wide ? 17 : 15}px ${SANS}`;
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px';
+  ctx.fillText(rc.name, L.px + 1, ny); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+  caption(lin.traits.length ? `${TI.name}  ·  ${lin.traits.length} TRAIT${lin.traits.length > 1 ? 'S' : ''} WORN` : `${TI.name}  ·  NOTHING WORN`, L.px, ny + 20, .45, 9);
+  ctx.restore();
+  if (rc.daily) caption(`DAILY  #${rc.daily.n}  ·  ${rc.daily.long}`, cx, L.titleY + (LAND ? 30 : 36) * UIS, .55, LAND ? 9 : 10);
+  const bestL = rc.daily ? 'TODAY' : 'BEST';
   caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
+  if (rc.assist) tag('ASSIST ' + AX.ASSIST_NAMES[rc.assist], W - 74, 24, 8);   // played with assist: same scoring, said out loud (top-right: the lineage card has no room under REACHED)
+  // the lineage strip's caption: how much you ate
+  const kinds = lin.log.length, ap = lin.apex;
+  caption(`ATE ${lin.ate}  ·  ${kinds} SPECIES${ap ? `  ·  ${ap} APEX${ap > 1 ? 'ES' : ''}` : ''}`, cx, L.linY + (L.wide ? 26 : 28), .5, 9);
+  caption('WHAT YOU ATE', cx, L.linY - (L.wide ? 28 : 30), .35, 8);
+  if (!kinds) caption('NO SPECIES EATEN', cx, L.linY, .25, 9);
+  else if (kinds > linStrip(L, rc).length) caption(`+${kinds - linStrip(L, rc).length}`, cx - L.span / 2 - 4, L.linY, .35, 9, 'right');
   const count = Math.min(1, age / .9), sc = rc.score * ease(count);
-  if (L.across && LAND) {
-    // landscape: TIME | SCORE | BEST in one row
-    const dx = Math.min(220, W * .26), y = L.statsY;
-    caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption('BEST', cx + dx, y - 22, .45, 9);
-    ctx.fillStyle = '#fff'; ctx.font = `300 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
-    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `700 22px ${SANS}`;
-    numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
-    if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 36);
-  } else {
-    const y = L.statsY;
-    caption('SCORE', cx, y - 34, .45, 10);
-    ctx.fillStyle = '#fff'; ctx.font = `300 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
-    if (rc.newBest && count >= 1) tag('NEW BEST', cx, y + 46, 10);
-    const dx = Math.min(100, W * .24), y2 = y + 86;
-    caption('TIME', cx - dx, y2, .45, 9); caption('BEST', cx + dx, y2, .45, 9);
-    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `300 24px ${SANS}`;
-    numText(fmtT(rc.time), cx - dx, y2 + 26); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y2 + 26);
-  }
-  const mo = { w: 190, size: 13, gap: 4, col: COL.wht };
-  if (LAND) { btn('NEW RUN', cx - 104, L.btnY, () => start(0), mo); btn('MENU', cx + 104, L.btnY, () => go('title'), mo); }
-  else { const y = btn('NEW RUN', cx, L.btnY, () => start(0), mo); btn('MENU', cx, y, () => go('title'), mo); }
-  caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9);
+  const dx = Math.min(L.wide ? 150 : 100, L.span * .34), y = L.statsY;
+  caption('TIME', cx - dx, y - 20, .45, 9); caption('SCORE', cx, y - 20, .45, 9); caption(bestL, cx + dx, y - 20, .45, 9);
+  ctx.fillStyle = '#fff'; ctx.font = `300 ${L.wide ? 34 : 30}px ${SANS}`; numText(fmtN(sc), cx, y + 8);
+  ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `300 ${L.wide ? 20 : 18}px ${SANS}`;
+  numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
+  if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 32);
+  const mo = { w: 170, size: 13, gap: 4, col: COL.wht };
+  if (rc.daily) { dailyButtons(L, mo); if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9); return; }
+  btn('NEW RUN', cx - 96, L.btnY, () => start(0), mo); btn('MENU', cx + 96, L.btnY, () => go('title'), mo);
+  if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9);
+}
+// a daily run's card: SHARE (asks; the release opens the share sheet), AGAIN (today's seed again), MENU
+function dailyButtons(L, mo) {
+  const cx = W / 2, share = () => { shareWant = true; };
+  let y;
+  if (LAND) { const dx = Math.min(200, W * .24); btn('SHARE', cx - dx, L.btnY, share, mo); btn('AGAIN', cx, L.btnY, startDaily, mo); y = btn('MENU', cx + dx, L.btnY, () => go('title'), mo); }
+  else { y = btn('SHARE', cx, L.btnY, share, mo); y = btn('AGAIN', cx, y, startDaily, mo); y = btn('MENU', cx, y, () => go('title'), mo); }
+  if (shareMsg && T - shareMsg.t < 3) caption(shareMsg.m, cx, y + 8, .55 * Math.min(1, (3 - (T - shareMsg.t)) * 2), 9);
 }
 // overlay part of the backdrop: dim the game behind a pause menu, or the small scale readout
 function menuBackdrop(overGame) {
@@ -2010,18 +2250,20 @@ function renderMenus(overGame = false) {
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
     const TL = titleLayout(), tx = TL.tx, run = TL.run, canCont = canContinue(run);
-    const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0 };
+    const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0, pad: TL.pad };
     title('SCALAR', TL.wordY, TL.ws, menuCol(), { x: tx });
     tagline(TL.tagY, tx);
     let y = TL.menuY;
-    if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
+    if (canCont) y = btn(`CONTINUE · ${(TIERS[run.tier] || { name: 'BEYOND' }).name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
     y = btn(canCont ? 'NEW GAME' : 'PLAY', tx, y, () => start(0), mo);
+    y = btn(dailyLabel(), tx, y, startDaily, mo);
     const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
     y = btn('LEVELS', tx, y, () => go('levels'), mo);
     y = btn(spLabel, tx, y, openBook, mo);
     y = btn('SETTINGS', tx, y, () => go('settings'), mo);
     y = btn('HOW TO PLAY', tx, y, () => go('howto'), mo);
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
+    dailyCorner();
   } else if (state === 'mutate') {
     const tY = LAND ? H * .13 : H * .2;
     title('EVOLVE', tY, Math.min(44, W * .09) * UIS, TIERS[tier].col);
@@ -2047,18 +2289,7 @@ function renderMenus(overGame = false) {
     y = btn('RESTART LEVEL', cx, y, () => restartLevel(), { w: 240 });
     y = btn('SETTINGS', cx, y, () => go('settings'), { w: 240 });
     y = btn('QUIT TO TITLE', cx, y, () => { saveBest(); saveRun(); inGameMenu = false; go('title'); }, { w: 240 });
-  } else if (state === 'settings') {
-    const sT = LAND ? H * .12 : H * .22;
-    title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
-    let y = sT + 40 * UIS;
-    const tog = (label, key, after) => btn(`${label}   ${SET[key] ? 'ON' : 'OFF'}`, cx, y, () => { SET[key] = !SET[key]; saveSet(); after && after(); }, { w: 300 });
-    y = tog('MUSIC', 'music', () => Mus.setMusic(SET.music));
-    y = tog('SOUND FX', 'sfx', () => Mus.setSfx(SET.sfx));
-    y = tog('SCREEN SHAKE', 'shake');
-    y = tog('GLOW', 'glow');
-    y = btn(`STICKS   ${SET.swap ? 'AIM LEFT' : 'AIM RIGHT'}`, cx, y, () => { SET.swap = !SET.swap; saveSet(); js_release(); if (ms) { ms.cx = mH(); as.cx = aH(); } }, { w: 300 });
-    y = btn('BACK', cx, y + (LAND ? 4 : 14), () => go(menuFrom), { w: 300 });
-  } else if (state === 'levels') {
+  } else if (state === 'settings') renderSettings(); else if (state === 'levels') {
     title('LEVELS', LAND ? H * .1 : H * .14, Math.min(40, W * .085) * UIS);
     ctx.textBaseline = 'middle'; caption('PRACTICE  ·  NO LIVES  ·  NO BEST', W / 2, LAND ? H * .1 + 20 : H * .14 + 26, .4, 9);
     const cols = W < 560 ? 2 : LAND ? 4 : 3, cw = Math.min(220, (W - 40) / cols), ch = LAND ? 40 : 44, x0 = W / 2 - cols * cw / 2;
@@ -2080,7 +2311,8 @@ function renderMenus(overGame = false) {
   else if (state === 'specimen') renderSpecimen();
   else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
-    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost'], ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
+    const lines = [...(SET.thumb ? [['ONE THUMB', 'steer anywhere · aim & fire are automatic'], ['TAP', 'dash · the button by the stick uses a boost']]
+      : [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost']]), ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
     let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
     const step = LAND ? 31 : 40;
@@ -2095,7 +2327,293 @@ function renderMenus(overGame = false) {
   if (focus >= ui.length) focus = 0;
 }
 
+// SETTINGS: sound & screen, then play & access (src/access.js). Sideways and desktop: two columns; upright: one.
+// The line at the bottom says what the chosen row does (on a touch screen, the row last tapped).
+const SET_HINT = {
+  thumb: ['TWO STICKS: LEFT MOVES · RIGHT AIMS AND FIRES', 'ONE THUMB: STEER ANYWHERE · AIM AND FIRE ARE AUTOMATIC · TAP TO DASH'],
+  side: ['WHICH SIDE THE MOVE STICK LIVES ON'],
+  marks: ['THREATS ARE SHOWN BY COLOUR ONLY', 'TEETH ON WHAT CAN EAT YOU · DASHES ON WHAT YOU CAN EAT'],
+  assist: ['THE GAME AS MADE', 'SOFTER HITS · SLOWER LUNGES AND SHOTS · LONGER RECOVERY · MARKED ON THE RUN CARD', 'MUCH SOFTER HITS · MUCH SLOWER LUNGES AND SHOTS · MARKED ON THE RUN CARD'],
+};
+let setHint = null;
+function renderSettings() {
+  const two = LAND || W >= 720, sT = LAND ? H * .1 : H * .16, cw = two ? Math.min(300, W * .34) : Math.min(300, W - 64), gx = two ? cw / 2 + 36 : 0;
+  title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
+  const head = (t, x, y) => { ctx.textBaseline = 'middle'; caption(t, x - cw / 2, y, .35, 9, 'left'); return y + 12; };
+  const row = (label, val, x, y, act, hint, steps) => {
+    const i = ui.length, sel = focus === i, size = 15 * UIS, h = size + 26, x0 = x - cw / 2, x1 = x + cw / 2, my = y + h / 2 + 1;
+    if (sel) setHint = hint;
+    ctx.font = `500 ${size}px ${SANS}`; ctx.textBaseline = 'middle'; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${Math.round(size * .26)}px`;
+    ctx.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.6)'; ctx.textAlign = 'left'; ctx.fillText(label, x0, my);
+    ctx.textAlign = 'right'; ctx.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.45)'; ctx.fillText(val, x1 - (steps !== undefined ? 30 : 0), my);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    if (steps !== undefined) for (let k = 0; k < 2; k++) { const bx = x1 - 16 + k * 9, bh = 6 + k * 5; ctx.fillStyle = k < steps ? (sel ? '#fff' : 'rgba(255,255,255,.7)') : 'rgba(255,255,255,.16)'; ctx.fillRect(bx, my + 6 - bh, 5, bh); }   // a little 3-step slider
+    if (sel) { ctx.strokeStyle = rgba(mix(menuCol(), [255, 255, 255], .25), 1); ctx.lineWidth = 1.4; ctx.lineCap = 'round'; const ax = x0 - 12; ctx.beginPath(); ctx.moveTo(ax - 13, my); ctx.lineTo(ax, my); ctx.moveTo(ax - 4, my - 4); ctx.lineTo(ax, my); ctx.lineTo(ax - 4, my + 4); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, y + h + .5); ctx.lineTo(x1, y + h + .5); ctx.stroke();
+    ui.push({ x: x0 - 20, y, w: cw + 40, h, act: () => { act(); saveSet(); focus = i; setHint = hint; } });
+    return y + h + (LAND ? 0 : 4);
+  };
+  const tog = (label, key, x, y, after) => row(label, SET[key] ? 'ON' : 'OFF', x, y, () => { SET[key] = !SET[key]; after && after(); }, null);
+  const y0 = sT + 34 * UIS;
+  let y = head('SOUND & SCREEN', W / 2 - gx, y0);
+  y = tog('MUSIC', 'music', W / 2 - gx, y, () => Mus.setMusic(SET.music));
+  y = tog('SOUND FX', 'sfx', W / 2 - gx, y, () => Mus.setSfx(SET.sfx));
+  y = tog('SCREEN SHAKE', 'shake', W / 2 - gx, y);
+  y = tog('GLOW', 'glow', W / 2 - gx, y);
+  const yL = y;
+  y = head('PLAY & ACCESS', W / 2 + gx, two ? y0 : y + 10);
+  const px = W / 2 + gx;
+  y = row('CONTROLS', SET.thumb ? 'ONE THUMB' : 'TWO STICKS', px, y, () => { SET.thumb = !SET.thumb; js_release(); }, SET_HINT.thumb[SET.thumb ? 1 : 0]);
+  y = row(SET.thumb ? 'STICK' : 'STICKS', SET.thumb ? (SET.swap ? 'RIGHT' : 'LEFT') : (SET.swap ? 'AIM LEFT' : 'AIM RIGHT'), px, y, () => { SET.swap = !SET.swap; js_release(); if (ms) { ms.cx = mH(); as.cx = aH(); } }, SET_HINT.side[0]);
+  y = row('DANGER MARKS', SET.marks ? 'ON' : 'OFF', px, y, () => { SET.marks = !SET.marks; }, SET_HINT.marks[SET.marks ? 1 : 0]);
+  y = row('ASSIST', AX.ASSIST_NAMES[SET.assist], px, y, () => { SET.assist = (SET.assist + 1) % 3; }, SET_HINT.assist[SET.assist], SET.assist);
+  y = Math.max(y, yL);
+  const by = btn('BACK', W / 2, y + (LAND ? 6 : 14), () => go(menuFrom), { w: 200 });
+  // what the chosen row does
+  if (setHint) {   // one line, or two halves at a ' · ' when it doesn't fit
+    const sz = LAND ? 8 : 9, yh = Math.min(H - (LAND ? 14 : 24), by + 10); ctx.textBaseline = 'middle';
+    ctx.font = `500 ${sz}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${Math.round(sz * .32)}px`;
+    const wide = ctx.measureText(setHint).width > W - 32; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    if (!wide) caption(setHint, W / 2, yh, .5, sz);
+    else { const p = setHint.split(' · '), k = Math.ceil(p.length / 2); caption(p.slice(0, k).join(' · '), W / 2, yh - 7, .5, sz); caption(p.slice(k).join(' · '), W / 2, yh + 8, .5, sz); }
+  }
+  if (focus >= ui.length) setHint = null;
+}
+
 // ------------------------------------------------------------------ main loop
+// ------------------------------------------------------------------ scale zoom
+// (2026-12-02, Bob: make the move between scales one continuous zoom-out, the game's signature moment.)
+// Eat the apex and the camera keeps pulling back: the arena you conquered shrinks to a speck, the speck is a bite
+// of food in the next scale, and you carry on there as the small newcomer, in control before the zoom settles.
+// The level-end card is a quiet caption during the pull-back and EVOLVE's three mutations are orbs in the new
+// scale that you swim into (MUTS underneath). Everything is drawn in the new scale's coordinates: the old arena
+// lives inside the speck, scaled by SPECK_R / ARENA (`speck.snap`, a snapshot taken as the zoom starts).
+// GALAXY keeps its own hand-off into the generated scales (levelClear → offerMutations → levelUp).
+const ZOOM_T = 3.4, ZOOM_LIVE = .62, SPECK_R = 12, PULL = .22, ZOOM_C = .18;
+const zoomable = () => tier !== NT - 1;
+const zoomU = () => zoom ? clamp(zoom.t / ZOOM_T, 0, 1) : 1;
+const zoomE = u => (1 - ZOOM_C) * u * u * (3 - 2 * u) + ZOOM_C * u;   // log-zoom progress: starts at the pull-back's speed
+// while the apex is swallowed the camera already drifts out (render leaves VS alone)
+function pullBack(rdt) { VS *= Math.exp(-rdt * PULL); }
+function zoomStart() {
+  const ti = tier, TI = TIERS[ti];
+  const snap = { ti, col: TI.col, name: TI.name, ang: 0, c0x: cam.x, c0y: cam.y, P: { x: P.x, y: P.y, r: P.r, h: P.h },
+    en: enemies.filter(e => !e.dead).map(e => ({ x: e.x, y: e.y, r: e.r, h: e.h, seed: e.seed, sp: e.sp, edible: P.r > e.r * 1.08 })),
+    food: foods.filter(f => !f.dead).map(f => ({ x: f.x, y: f.y, r: f.r, seed: f.seed })),
+    pc: pieces.map(p => ({ type: p.type, x: p.x, y: p.y, r: p.r, seed: p.seed })),
+    al: allies.map(a => ({ x: a.x, y: a.y, h: a.h })), hz: hazards.slice(), dust, streaks, parts, rings };
+  const card = { name: apexStat ? apexStat.name + '  EATEN' : TI.name + '  CLEAR', gain: score - levelScore + 1000 * loop, fight: apexStat ? apexStat.t : 0, time: runT - scaleT0, from: TI.scale };
+  const vs0 = VS, k = SPECK_R / ARENA;
+  // what levelUp does, without the ghosts and the morph (the zoom is the transition)
+  score += 1000 * loop; saveBest(); scaleT0 = runT;
+  tier++;
+  levelScore = score; saveRun(); if (tier > unlocked && tier < NT && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
+  setupTier(true);
+  const sx = 0, sy = H * .24 / K;   // the speck sits just below you once the camera settles
+  speck = { x: sx, y: sy, r: SPECK_R, snap, t: 0 };
+  zoom = { t: 0, z0: vs0 / k, c0x: sx + snap.c0x * k, c0y: sy + snap.c0y * k, card, to: TIERS[tier].scale };
+  orbs = []; ghosts = []; ghostT = 0; morph = null; bannerT = 0;
+  Mus.rise();
+}
+// the camera: zoom (log space) from the old view down to the new scale's, and slide from the old arena to you
+function zoomCam() {
+  const u = zoomU(), e = zoomE(u);
+  VS = Math.exp(lerp(Math.log(zoom.z0), Math.log(K), e));
+  const a = ease(clamp(u / .45, 0, 1)), b = ease(clamp((u - .4) / .6, 0, 1));
+  cam.x = lerp(lerp(zoom.c0x, speck.x, a), P.x + (cam.lx || 0), b);
+  cam.y = lerp(lerp(zoom.c0y, speck.y, a), P.y + (cam.ly || 0), b);
+}
+// the first part of the zoom holds the new scale still; returns true while it does
+function zoomHold(rdt) {
+  zoom.t += rdt;
+  const s = speck.snap;
+  for (const p of s.parts) { p.x += p.vx * rdt; p.y += p.vy * rdt; p.vx *= .94; p.vy *= .94; p.life -= rdt; }
+  s.parts = s.parts.filter(p => p.life > 0); s.rings = s.rings.filter(r => (r.t += rdt) < r.dur);
+  if (zoom.t >= ZOOM_T) { zoom = null; return false; }
+  if (zoom.t / ZOOM_T < ZOOM_LIVE) { zoomCam(); return true; }
+  return false;
+}
+// every frame of normal play while any of it is around: camera, the speck (food), the orbs (mutations)
+function zoomLive(dt) {
+  if (zoom) {
+    const u = zoomU();
+    if (!zoom.orbs && u >= ZOOM_LIVE) { zoom.orbs = true; placeOrbs(); }
+    if (!zoom.ban && u >= .8) { zoom.ban = true; banner = 'w:' + tier; bannerT = 2.4; }
+    zoomCam();
+  }
+  if (speck) {
+    speck.t += dt;
+    if (!zoom) { speck.snap.ang += dt * .15; speck.x += Math.cos(speck.t * .5) * 5 * dt; speck.y += Math.sin(speck.t * .37) * 5 * dt; }
+    if (zoomU() > .9 && Math.hypot(P.x - speck.x, P.y - speck.y) < P.r + speck.r * .6) eatSpeck();
+  }
+  for (const o of orbs) {
+    o.born = Math.min(1, o.born + dt * 1.4);
+    if (o.gone) { o.fade -= dt * 2.2; continue; }
+    const d = Math.hypot(P.x - o.x, P.y - o.y), far = Math.max(W, H) * .62 / VS;
+    if (d > far) { o.x += (P.x - o.x) / d * 90 * dt; o.y += (P.y - o.y) / d * 90 * dt; }   // they never get lost
+    if (o.born > .6 && d < P.r + o.r * .7) takeOrb(o);
+  }
+  if (orbs.length) orbs = orbs.filter(o => !o.gone || o.fade > 0);
+}
+function eatSpeck() {
+  const s = speck; speck = null;
+  feed(.3); score += 100 * (tier + 1) * loop; Mus.eat(); shake = Math.max(shake, .3); buzz(.2, .4, 80);
+  burst(s.x, s.y, s.snap.col, 26, 240, .6); burst(s.x, s.y, COL.wht, 10, 160, .4);
+  rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .8, col: s.snap.col });
+}
+// EVOLVE in the world: three orbs in an arc above you, the same draw as offerMutations
+function placeOrbs() {
+  const keys = Object.keys(MUTS).filter(k => !(k === 'escort' && allyCount() >= 5));
+  for (let i = keys.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [keys[i], keys[j]] = [keys[j], keys[i]]; }
+  // in a shallow arc above you, clear of the sticks and buttons (screen fractions, at the new scale's zoom)
+  const at = [[-.21, -.17], [0, -.25], [.21, -.17]];
+  orbs = keys.slice(0, 3).map((k, i) => ({ k, x: P.x + at[i][0] * W / K, y: P.y + at[i][1] * H / K, r: 24, born: 0, seed: i * 2.1 }));
+}
+function takeOrb(o) {
+  const k = o.k; muts[k] = mu(k) + 1; Mus.build(); Mus.power();
+  if (k === 'cell' && inv.length < 3 + mu('cell')) { inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]); usePulse = .6; }
+  if (k === 'escort') makeAllies();
+  for (const q of orbs) { q.gone = true; q.fade = 1; } o.took = true;
+  burst(o.x, o.y, mix(TIERS[tier].col, COL.wht, .4), 30, 260, .6); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: COL.wht });
+  banner = 's:EVOLVED  ·  ' + MUTS[k][0]; bannerT = 2.4; shake = Math.max(shake, .3);
+  saveRun();
+}
+// ---- drawing (world: inside render's camera transform)
+function drawSpeck() {
+  const s = speck.snap, k = speck.r / ARENA, so = VS * k, sr = ARENA * so, a = A, c = s.col, u = zoomU(), STI = TIERS[s.ti];
+  ctx.save(); ctx.translate(speck.x, speck.y); if (s.ang) ctx.rotate(s.ang); ctx.scale(k, k);
+  const LW = R.LW; R.LW = 1 / so;
+  const ox = (cam.x - speck.x) / k, oy = (cam.y - speck.y) / k, vx = (W / 2 + 40) / so, vy = (H / 2 + 40) / so;
+  const inV = (x, y, r) => sr < Math.max(W, H) || (Math.abs(x - ox) < vx + r && Math.abs(y - oy) < vy + r);
+  const dot = (x, y, px, col, al) => { const d = px / so; ctx.fillStyle = rgba(col, al); ctx.fillRect(x - d / 2, y - d / 2, d, d); };
+  // small: the whole world glows as one speck of light
+  if (sr < 90) {
+    const q = 1 - sr / 90, g = ctx.createRadialGradient(0, 0, 0, 0, 0, ARENA * 2.2);
+    g.addColorStop(0, rgba(mix(c, COL.wht, .4), .45 * a * q)); g.addColorStop(.45, rgba(c, .12 * a * q)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA * 2.2, 0, TAU); ctx.fill();
+  }
+  // the old background (dust, currents, terrain) thins out as it pulls away
+  const bgA = a * clamp(1 - u / .35, 0, 1);
+  if (bgA > .01) {
+    for (const d of s.dust) {
+      const pf = .25 + d.z * .75, x = d.x + s.c0x * (1 - pf), y = d.y + s.c0y * (1 - pf), q = d.s * (1.4 - d.z) * R.LW * 1.6;
+      if (!inV(x, y, 0)) continue;
+      ctx.fillStyle = rgba(mix(c, COL.wht, .3), (.12 + d.z * .35) * bgA); ctx.fillRect(x - q / 2, y - q / 2, q, q);
+    }
+    ctx.strokeStyle = rgba(c, .22 * bgA); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+    for (const q of s.streaks) { if (q.px === undefined) continue; const dx = q.x - q.px, dy = q.y - q.py; ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - dx * 6, q.y - dy * 6); }
+    ctx.stroke();
+    for (const h of s.hz) {
+      ctx.strokeStyle = rgba(h.col, .5 * bgA); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath();
+      if (h.kind === 'zap' || h.kind === 'wall') { ctx.moveTo(h.x1, h.y1); ctx.lineTo(h.x2, h.y2); } else if (inV(h.x, h.y, h.r)) ctx.arc(h.x, h.y, h.r, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = rgba(c, .6 * a); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
+  if (sr > 25) {
+    for (const f of s.food) { if (!inV(f.x, f.y, f.r)) continue; const pr = f.r * so; if (pr > 3.5) drawFood(s.ti, f.x, f.y, f.r, T, f.seed, STI.food, a); else dot(f.x, f.y, Math.max(1, pr * 1.3), STI.food, .7 * a); }
+    for (const p of s.pc) { if (!inV(p.x, p.y, p.r)) continue; const pr = p.r * so; if (pr > 4) drawPiece(p.type, p.x, p.y, p.r, T, p.seed, a * .5); else dot(p.x, p.y, Math.max(1, pr), COL.wht, .4 * a); }
+  }
+  for (const e of s.en) {
+    if (!inV(e.x, e.y, e.r)) continue;
+    const pr = e.r * so, ec = e.edible ? c : COL.danger;
+    if (pr > 5) (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(s.ti), e.x, e.y, e.r, T, e.h, e.seed, a * (e.edible ? .55 : 1));
+    else if (pr > 2) { ctx.strokeStyle = rgba(ec, .8 * a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.stroke(); }
+    else dot(e.x, e.y, 1.6, ec, .8 * a);
+  }
+  for (const al of s.al) { const pr = s.P.r * .36 * so; if (pr > 4) drawForm(FORMS[s.ti], al.x, al.y, s.P.r * .36, T, al.h, 1, a * .85); else if (sr > 25) dot(al.x, al.y, 1.2, c, .7 * a); }
+  // you, as you were: in full while it is big enough, then a white point inside the speck
+  const pp = s.P, pr = pp.r * so;
+  if (pr > 4) {
+    const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.r * 2.4); g.addColorStop(0, rgba(c, .18 * a)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.r * 2.4, 0, TAU); ctx.fill();
+    drawForm(FORMS[s.ti], pp.x, pp.y, pp.r, T, pp.h, 0, a);
+  } else dot(pp.x, pp.y, 2.4, COL.wht, a);
+  if (sr > 60) {
+    for (const p of s.parts) { const q = p.life / p.max; ctx.strokeStyle = rgba(p.col, q * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); ctx.stroke(); }
+    for (const r of s.rings) { if (r.t < 0) continue; const q = r.t / r.dur; ctx.strokeStyle = rgba(r.col, (1 - q) * a); ctx.lineWidth = 2.5 * R.LW * (1 - q * .6); ctx.beginPath(); ctx.arc(r.x, r.y, r.r + ease(q) * (r.blast || 220), 0, TAU); ctx.stroke(); }
+  }
+  ctx.restore(); R.LW = LW;
+}
+// a small line glyph per mutation, in a box of radius g
+function mutGlyph(k, x, y, g) {
+  ctx.beginPath();
+  const L = (x1, y1, x2, y2) => { ctx.moveTo(x + x1 * g, y + y1 * g); ctx.lineTo(x + x2 * g, y + y2 * g); };
+  if (k === 'swift') { L(-.7, -.6, -.1, 0); L(-.1, 0, -.7, .6); L(0, -.6, .6, 0); L(.6, 0, 0, .6); }
+  else if (k === 'maw') { ctx.arc(x, y, g * .8, .7, TAU - .7); ctx.moveTo(x + g * .2, y); ctx.arc(x + g * .05, y, g * .15, 0, TAU); }
+  else if (k === 'skin') { for (const rr of [.85, .5]) for (let i = 0; i <= 6; i++) { const a = i * TAU / 6 + PI / 6; i ? ctx.lineTo(x + Math.cos(a) * g * rr, y + Math.sin(a) * g * rr) : ctx.moveTo(x + Math.cos(a) * g * rr, y + Math.sin(a) * g * rr); } }
+  else if (k === 'trig') { ctx.moveTo(x + g * .55, y); ctx.arc(x, y, g * .55, 0, TAU); L(0, -.95, 0, -.3); L(0, .95, 0, .3); L(-.95, 0, -.3, 0); L(.95, 0, .3, 0); }
+  else if (k === 'split') { L(-.8, 0, -.1, 0); L(-.1, 0, .8, -.6); L(-.1, 0, .8, 0); L(-.1, 0, .8, .6); }
+  else if (k === 'dense') { ctx.moveTo(x + g * .85, y); ctx.arc(x, y, g * .85, 0, TAU); for (const rr of [.4, .25, .1]) { ctx.moveTo(x + g * rr, y); ctx.arc(x, y, g * rr, 0, TAU); } }
+  else if (k === 'forage') { ctx.moveTo(x - g * .7, y + g * .7); ctx.quadraticCurveTo(x - g * .6, y - g * .6, x + g * .7, y - g * .7); ctx.quadraticCurveTo(x + g * .6, y + g * .6, x - g * .7, y + g * .7); L(-.7, .7, .3, -.3); }
+  else if (k === 'cell') { L(-.6, -.5, .6, -.5); L(.6, -.5, .6, .6); L(.6, .6, -.6, .6); L(-.6, .6, -.6, -.5); L(-.25, -.5, -.25, -.75); L(.25, -.5, .25, -.75); L(-.25, -.75, .25, -.75); L(0, -.2, 0, .3); L(-.25, .05, .25, .05); }
+  else if (k === 'reflex') { L(.2, -.9, -.35, .05); L(-.35, .05, .2, .05); L(.2, .05, -.2, .9); }
+  else if (k === 'escort') { ctx.moveTo(x + g * .3, y); ctx.arc(x, y, g * .3, 0, TAU); for (const a of [T * 1.4, T * 1.4 + PI]) { const ex = x + Math.cos(a) * g * .8, ey = y + Math.sin(a) * g * .8; ctx.moveTo(ex + g * .16, ey); ctx.arc(ex, ey, g * .16, 0, TAU); } }
+  ctx.stroke();
+}
+function drawOrbs() {
+  const c = mix(TIERS[tier].col, COL.wht, .35);
+  for (const o of orbs) {
+    const a = A * ease(o.born) * (o.gone ? Math.max(0, o.fade) : 1), r = o.r * (o.took ? 1 + (1 - o.fade) * 1.4 : 1) * (1 + .05 * Math.sin(T * 3 + o.seed));
+    const x = o.x + Math.sin(T * .8 + o.seed) * 4, y = o.y + Math.cos(T * .9 + o.seed) * 4;
+    if (a < .01) continue;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.2); g.addColorStop(0, rgba(c, .22 * a)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.2, 0, TAU); ctx.fill();
+    ctx.strokeStyle = rgba(COL.wht, .9 * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+    ctx.setLineDash([5 * R.LW, 6 * R.LW]); ctx.lineDashOffset = -T * 24 * R.LW;
+    ctx.strokeStyle = rgba(c, .7 * a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); ctx.arc(x, y, r * 1.38, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = rgba(COL.wht, a); ctx.lineWidth = 1.5 * R.LW; ctx.lineJoin = 'round'; mutGlyph(o.k, x, y, r * .5);
+  }
+}
+// ---- overlay: the caption during the pull-back, the scale readout, labels on the speck and the orbs
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹', supN = n => (n < 0 ? '⁻' : '') + String(Math.abs(n)).split('').map(d => SUP[+d]).join('');
+const expOf = s => { const m = /^10([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)/.exec(s || ''); if (!m) return null; let n = 0; for (const ch of m[1]) if (ch !== '⁻') n = n * 10 + SUP.indexOf(ch); return m[1][0] === '⁻' ? -n : n; };
+function renderZoomHUD() {
+  const u = zoomU(), c = zoom.card;
+  if (u >= .8) renderHUD(); else drawControls();
+  ctx.save(); ctx.textBaseline = 'middle';
+  // what the scale earned, quietly, while it pulls away
+  const ca = clamp(Math.min((u - .06) / .1, (.74 - u) / .1), 0, 1);
+  if (ca > 0) {
+    const y0 = LAND ? 96 : 130;   // under the readout: the speck ends up below the middle
+    ctx.globalAlpha = ca;
+    caption(c.name, W / 2, y0 - 27, .75, 10);
+    ctx.fillStyle = '#fff'; ctx.font = `300 ${LAND ? 28 : 32}px ${SANS}`;
+    numText('+' + fmtN(c.gain * ease(clamp((u - .06) / .3, 0, 1))), W / 2, y0);
+    caption(c.fight ? `FIGHT ${fmtT(c.fight)}   ·   SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}` : `SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, y0 + 25, .5, 9);
+  }
+  // powers of ten: the scale readout climbs with the zoom
+  const n0 = expOf(c.from), n1 = expOf(zoom.to), ra = clamp(Math.min((u - .04) / .1, (.92 - u) / .08), 0, 1);
+  if (n0 !== null && n1 !== null && ra > 0) {
+    const n = Math.round(lerp(n0, n1, zoomE(u)));
+    ctx.globalAlpha = ra; ctx.fillStyle = '#fff'; ctx.font = `200 ${LAND ? 22 : 26}px ${SANS}`; ctx.textAlign = 'center';
+    ctx.shadowColor = rgba(TIERS[tier].col, .9); ctx.shadowBlur = 10;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+    ctx.fillText('10' + supN(n) + ' m', W / 2 + 1.5, LAND ? 40 : 60);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+function zoomLabels() {
+  ctx.save(); ctx.textBaseline = 'middle';
+  if (speck && zoomU() > .85) {   // the speck is the world you just left
+    const [sx, sy] = toScr(speck.x, speck.y);
+    ctx.globalAlpha = clamp((zoomU() - .85) / .15, 0, 1) * clamp(4 - speck.t / 3, .45, 1);
+    caption(speck.snap.name, sx, sy + speck.r * VS + 14, .5, 8);
+  }
+  let top = null;
+  for (const o of orbs) {
+    const [sx, sy] = toScr(o.x, o.y), rr = o.r * 1.38 * VS, a = ease(o.born) * (o.gone ? Math.max(0, o.fade) : 1);
+    if (a < .01) continue;
+    if (!top || sy < top[1]) top = [sx, sy - rr];
+    ctx.globalAlpha = a; caption(MUTS[o.k][0], sx, sy + rr + 13, .95, 9);
+    caption(MUTS[o.k][1].toUpperCase(), sx, sy + rr + 27, .5, 7);
+    if (mu(o.k) && !o.gone) caption(`LV ${mu(o.k) + 1}`, sx, sy - rr - 10, .6, 7);
+  }
+  if (top && orbs.some(o => !o.gone) && bannerT <= 0) { ctx.globalAlpha = .55 + .15 * Math.sin(T * 3); caption('EVOLVE  ·  SWIM INTO ONE', top[0], top[1] - 14, .8, 8); }
+  ctx.restore();
+}
+
 let last = performance.now(), timeScale = 1;   // timeScale: slow motion for frame captures (__scalar.slowmo)
 const perf = { u: 0, r: 0, n: 0 };
 // Canvas 2D fallback (Bob's iPhone): when frames run slow (boss fights are the heaviest), draw the world at
@@ -2132,10 +2650,14 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < 1000) start(+t, Math.max(+t >= NT ? 2 : 1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true, seed: +q.get('seed') || 0 }); }   // past 13: a generated scale (&seed=n picks the run seed)
 // read-only hooks for automated tests
-window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => orbs.filter(o => !o.gone).map(o => o.k), speck: () => !!speck, toSpeck: () => { if (speck) { P.x = speck.x; P.y = speck.y; } return !!speck; },
+  takeOrb: i => { const o = orbs.filter(o => !o.gone)[i || 0]; if (o) { P.x = o.x; P.y = o.y; } return !!o; },   // test hooks: the zoom between scales
+  step: s => { for (let i = 0, n = Math.round(s * 60); i < n; i++) update(1 / 60); },   // test hook: advance game time by s seconds (frame captures, with slowmo(0))
+  daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
+  finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
   hurt: () => { if (P) { P.inv = 0; hit({ x: P.x + 10, y: P.y }); } },   // test hook: take a hit
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
