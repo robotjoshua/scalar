@@ -11,6 +11,7 @@ import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
 import { speciesFor, drawSpecies } from './render/species.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
+import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -91,11 +92,14 @@ const LIVES = 3;
 let lives = LIVES, practice = false, runT = 0, runBest0 = 0, scaleT0 = 0, lifeFlash = 0, overT = 0, clearT = 0, clearCard = null, runCard = null;
 try { best = +localStorage.getItem('scalar_best3') || 0; } catch (e) {}
 function saveBest() {
+  if (daily) return !practice && saveDailyBest(daily, score);   // a daily run keeps its own best for the day
   if (practice || score <= best) return false;
   best = score; try { localStorage.setItem('scalar_best3', String(best)); } catch (e) {}
   return true;
 }
 
+// daily universe (src/daily.js): the day this run belongs to, and a share asked for on the card
+let daily = null, shareWant = false, shareMsg = null;
 const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
 const APEX_AT = .6, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
@@ -171,20 +175,33 @@ function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380);
 
 // run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
-  muts = Object.assign({}, mm); noSave = !!run.playtest; runSeed = run.seed || (1 + Math.random() * 2e9 | 0); seenSp = new Set(); spCard = null;
+  muts = Object.assign({}, mm); noSave = !!run.playtest; daily = run.daily || null; seenSp = new Set(); spCard = null;
+  runSeed = daily ? daily.seed : run.seed || (1 + Math.random() * 2e9 | 0);
+  if (daily) markPlayed(daily);
   resetGen(runSeed); ensureScale(from + 2);   // the scales past GALAXY grow from the run's seed
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
-  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = best;
+  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = daily ? dailyStats(daily).best : best;
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
-function saveRun() { if (practice || noSave) return; try { localStorage.setItem('scalar_run', JSON.stringify({ tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {} }
+function saveRun() {
+  if (practice || noSave) return;
+  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed };
+  if (daily) return saveDailyRun(daily, r);   // a daily run never touches the regular save
+  try { localStorage.setItem('scalar_run', JSON.stringify(r)); } catch (e) {}
+}
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
 function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed }); else start(0); }
+// DAILY on the title: today's run in progress, or a new one from today's seed
+function startDaily() {
+  const d = today(), r = loadDailyRun(d);
+  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d });
+  else start(0, 1, 0, [], {}, { daily: d });
+}
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
 function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
@@ -1018,10 +1035,32 @@ function gameOver() {
   overT = 0;
   saveBest();
   const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
-  try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
+  if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
   runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now() };
+  if (daily) dailyCard(runCard);
   state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
+// a daily run's card: today's best, the share image (drawn now, so SHARE can hand it over inside the tap) and text
+function dailyCard(rc) {
+  const st = dailyStats(daily);
+  rc.daily = daily; rc.best = st.best; rc.streak = st.streak; shareMsg = null; shareWant = false;
+  rc.text = shareText(daily, rc, st.streak);
+  try { const cv = drawShareCard(daily, rc, st.streak); rc.cv = cv; cv.toBlob(b => { if (b) rc.file = new File([b], `scalar-daily-${daily.key}.png`, { type: 'image/png' }); }, 'image/png'); } catch (e) {}
+}
+// SHARE: iOS only lets a share sheet open from a pointerup / touchend / key press, while menu taps fire on
+// pointerdown, so the button asks (shareWant) and the next release does it. No share sheet: save the PNG and copy the text.
+function flushShare() {
+  if (!shareWant) return; shareWant = false;
+  const rc = runCard; if (!rc || !rc.daily) return;
+  const f = rc.file, text = rc.text, done = m => { shareMsg = { m, t: T }; };
+  try {
+    if (f && navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], text }).then(() => done('SHARED'), () => {}); return; }
+    if (navigator.share) { navigator.share({ text }).then(() => done('SHARED'), () => {}); return; }
+  } catch (e) {}
+  try { if (rc.cv) { const a = document.createElement('a'); a.href = rc.cv.toDataURL('image/png'); a.download = `scalar-daily-${rc.daily.key}.png`; document.body.appendChild(a); a.click(); a.remove(); } } catch (e) {}
+  try { navigator.clipboard.writeText(text).then(() => done('CARD SAVED  ·  TEXT COPIED'), () => done('CARD SAVED')); } catch (e) { done('CARD SAVED'); }
+}
+addEventListener('pointerup', flushShare); addEventListener('touchend', flushShare);
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); feed(e.mass * .45);
@@ -1841,13 +1880,13 @@ function menuKey(k) {
   const n = ui.length; if (!n || cardLock()) return;
   if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
   else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
-  else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); }
+  else if (k === 'enter' || k === ' ') { Mus.init(); ui[focus] && ui[focus].act(); flushShare(); }
   else if (k === 'escape') { if (state === 'paused') { state = 'play'; } else if (state === 'settings' || state === 'levels' || state === 'howto' || state === 'book') go(menuFrom); else if (state === 'specimen') go('book'); else if (state === 'over') go('title'); }
 }
 function btn(label, cx, y, act, opts = {}) {
   const i = ui.length, sel = focus === i, size = (opts.size || 15) * (opts.size ? 1 : UIS), sp = Math.round(size * .26);
   ctx.font = `500 ${size}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${sp}px`;
-  const tw = ctx.measureText(label).width, w = Math.max(opts.w || 0, tw + 40), h = size + 26, x = cx - w / 2;
+  const tw = ctx.measureText(label).width, w = Math.max(opts.w || 0, tw + 40), h = size + (opts.pad ?? 26), x = cx - w / 2;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillStyle = opts.dim ? 'rgba(255,255,255,.2)' : sel ? '#fff' : 'rgba(255,255,255,.6)';
   ctx.fillText(label, cx + sp / 2, y + h / 2 + 1);
@@ -1890,16 +1929,27 @@ function tagline(y, cx = W / 2) {
 // sideways and desktop: the hero on the left, the text column on the right
 const canContinue = run => run && (run.tier > 0 || run.loop > 1 || run.score > 0 || run.lives < LIVES);
 function titleLayout() {
-  const run = loadRun(), n = canContinue(run) ? 6 : 5;
+  const run = loadRun(), n = canContinue(run) ? 7 : 6;
   if (LAND) {
-    const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), itemH = size + 26;
+    const s = Math.min(H * .33, W * .2), ws = Math.min(66, H * .1, W * .055), size = clamp(Math.round(H * .017), 12, 16), pad = H < 480 ? 20 : 26, itemH = size + pad;
     const wordY = H / 2 - (ws + 20 + 34 + n * itemH) / 2 + ws / 2, tagY = wordY + ws * .5 + 22;
-    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, wordY, tagY, menuY: tagY + 30 };
+    return { run, px: W * .3, py: H * .5, s, tx: W * .68, ws, size, pad, wordY, tagY, menuY: tagY + 30 };
   }
-  const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, itemH = size + 26;
+  const s = Math.min(W * .3, H * .14), ws = Math.min(44, W * .105), size = 13, pad = 26, itemH = size + pad;
   const stack = 2 * s + 26 + ws + 22 + 36 + n * itemH, top = Math.max(36, (H - stack) / 2 + H * .02);
   const py = top + s, wordY = py + s + 26 + ws / 2, tagY = wordY + ws * .5 + 22;
-  return { run, px: W / 2, py, s, tx: W / 2, ws, size, wordY, tagY, menuY: tagY + 32 };
+  return { run, px: W / 2, py, s, tx: W / 2, ws, size, pad, wordY, tagY, menuY: tagY + 32 };
+}
+// the DAILY item: today's date, or where today's run got to
+function dailyLabel() {
+  const d = today(), r = loadDailyRun(d), T2 = r && TIERS[r.tier];
+  return r ? `DAILY · ${T2 ? T2.name : 'BEYOND'}${r.loop > 1 && T2 ? ' ' + r.loop + '×' : ''}` : `DAILY · ${d.label}`;
+}
+// bottom left of the title, opposite BEST: today's best and the streak, once there are any
+function dailyCorner() {
+  const st = dailyStats(); if (!st.best && !st.streak) return;
+  const parts = []; if (st.best) parts.push(`TODAY ${st.best}`); if (st.streak) parts.push(`STREAK ${st.streak}`);
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(parts.join('  ·  '), 16, H - 18);
 }
 const menuCol = () => (state === 'title' || !inGameMenu) && state !== 'paused' ? TIERS[Math.floor(T / 5) % NT].col : TIERS[tier].col;
 // the slowly cycling form behind the title menus (GPU surface)
@@ -1967,12 +2017,14 @@ function renderRunCard() {
   const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = W / 2, age = T - rc.t0;
   title('RUN OVER', L.titleY, Math.min(46, W * .1) * UIS, TI.col);
   ctx.textBaseline = 'middle';
+  if (rc.daily) caption(`DAILY  #${rc.daily.n}  ·  ${rc.daily.long}`, cx, L.titleY + (LAND ? 30 : 36) * UIS, .55, LAND ? 9 : 10);
+  const bestL = rc.daily ? 'TODAY' : 'BEST';
   caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
   const count = Math.min(1, age / .9), sc = rc.score * ease(count);
   if (L.across && LAND) {
     // landscape: TIME | SCORE | BEST in one row
     const dx = Math.min(220, W * .26), y = L.statsY;
-    caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption('BEST', cx + dx, y - 22, .45, 9);
+    caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption(bestL, cx + dx, y - 22, .45, 9);
     ctx.fillStyle = '#fff'; ctx.font = `300 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
     ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `700 22px ${SANS}`;
     numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
@@ -1983,14 +2035,23 @@ function renderRunCard() {
     ctx.fillStyle = '#fff'; ctx.font = `300 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
     if (rc.newBest && count >= 1) tag('NEW BEST', cx, y + 46, 10);
     const dx = Math.min(100, W * .24), y2 = y + 86;
-    caption('TIME', cx - dx, y2, .45, 9); caption('BEST', cx + dx, y2, .45, 9);
+    caption('TIME', cx - dx, y2, .45, 9); caption(bestL, cx + dx, y2, .45, 9);
     ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `300 24px ${SANS}`;
     numText(fmtT(rc.time), cx - dx, y2 + 26); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y2 + 26);
   }
   const mo = { w: 190, size: 13, gap: 4, col: COL.wht };
+  if (rc.daily) { dailyButtons(L, mo); caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9); return; }
   if (LAND) { btn('NEW RUN', cx - 104, L.btnY, () => start(0), mo); btn('MENU', cx + 104, L.btnY, () => go('title'), mo); }
   else { const y = btn('NEW RUN', cx, L.btnY, () => start(0), mo); btn('MENU', cx, y, () => go('title'), mo); }
   caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9);
+}
+// a daily run's card: SHARE (asks; the release opens the share sheet), AGAIN (today's seed again), MENU
+function dailyButtons(L, mo) {
+  const cx = W / 2, share = () => { shareWant = true; };
+  let y;
+  if (LAND) { const dx = Math.min(200, W * .24); btn('SHARE', cx - dx, L.btnY, share, mo); btn('AGAIN', cx, L.btnY, startDaily, mo); y = btn('MENU', cx + dx, L.btnY, () => go('title'), mo); }
+  else { y = btn('SHARE', cx, L.btnY, share, mo); y = btn('AGAIN', cx, y, startDaily, mo); y = btn('MENU', cx, y, () => go('title'), mo); }
+  if (shareMsg && T - shareMsg.t < 3) caption(shareMsg.m, cx, y + 8, .55 * Math.min(1, (3 - (T - shareMsg.t)) * 2), 9);
 }
 // overlay part of the backdrop: dim the game behind a pause menu, or the small scale readout
 function menuBackdrop(overGame) {
@@ -2010,18 +2071,20 @@ function renderMenus(overGame = false) {
   if (state === 'title') {
     inGameMenu = false; menuFrom = 'title';
     const TL = titleLayout(), tx = TL.tx, run = TL.run, canCont = canContinue(run);
-    const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0 };
+    const mo = { w: LAND ? 280 : 220, size: TL.size, gap: 0, pad: TL.pad };
     title('SCALAR', TL.wordY, TL.ws, menuCol(), { x: tx });
     tagline(TL.tagY, tx);
     let y = TL.menuY;
     if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
     y = btn(canCont ? 'NEW GAME' : 'PLAY', tx, y, () => start(0), mo);
+    y = btn(dailyLabel(), tx, y, startDaily, mo);
     const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
     y = btn('LEVELS', tx, y, () => go('levels'), mo);
     y = btn(spLabel, tx, y, openBook, mo);
     y = btn('SETTINGS', tx, y, () => go('settings'), mo);
     y = btn('HOW TO PLAY', tx, y, () => go('howto'), mo);
     if (best) { ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic'; ctx.fillText(`BEST ${best}`, W - 16, H - 18); }
+    dailyCorner();
   } else if (state === 'mutate') {
     const tY = LAND ? H * .13 : H * .2;
     title('EVOLVE', tY, Math.min(44, W * .09) * UIS, TIERS[tier].col);
@@ -2132,7 +2195,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < 1000) start(+t, Math.max(+t >= NT ? 2 : 1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true, seed: +q.get('seed') || 0 }); }   // past 13: a generated scale (&seed=n picks the run seed)
 // read-only hooks for automated tests
-window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+window.__scalar = { daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
