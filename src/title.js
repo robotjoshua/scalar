@@ -18,6 +18,38 @@ export function zoomZ(T) { const k = Math.floor(T / POT.STEP), u = (T % POT.STEP
 // the scale whose colour the title wears (the wordmark's glow, the menu arrow)
 export function heroScale(T) { const z = zoomZ(T), k0 = Math.floor(z); return wrap(z - k0 > .5 ? k0 + 1 : k0); }
 
+// The dust (2026-12-03, Bob: "more active random particles"): a field round the plate that the zoom pulls in.
+// Each mote has a place in log-radius; a zoom step moves the whole field inward by RATIO (far motes less, so it
+// has depth) and motes that reach the middle come back in at the edge, so it streams in while the plate zooms
+// and only creeps while it rests. On top, each one orbits, wanders and twinkles; toward the plate they shrink
+// and dim (far away); a few bright ones draw a short streak while it moves.
+const fr = x => x - Math.floor(x);
+const DUST = Array.from({ length: 400 }, (_, i) => {
+  const h = k => fr(Math.sin(i * 127.1 + k * 311.7) * 43758.5453);
+  return { lr: h(1), th: h(2) * TAU, k: .35 + .65 * h(3), om: (h(4) - .5) * .18, ph: h(5) * TAU, wf: .5 + h(6) * 1.4, wa: 3 + h(10) * 8, tw: 1 + h(7) * 3, big: h(8) < .14, food: h(9) < .2 };
+});
+export function drawDust(ctx, L, T, W, H) {
+  const z = zoomZ(T), ti = heroScale(T), pale = mix(TIERS[ti].col, COL.wht, .4), fc = mix(TIERS[ti].food, COL.wht, .2);
+  const rmin = L.s * .55, rmax = Math.hypot(Math.max(L.px, W - L.px), Math.max(L.py, H - L.py)) + 30, span = Math.log(rmax / rmin), LR = Math.log(POT.RATIO) / span;
+  const mv = Math.sin(PI * (z - Math.floor(z))), far = L.s * 2.4;
+  const pos = (p, u) => {
+    const r = rmin * Math.exp(u * span), a = p.th + T * p.om + .3 * Math.sin(T * .23 * p.wf + p.ph), w = p.wa * (.4 + .6 * p.k);
+    return [L.px + Math.cos(a) * r + Math.sin(T * p.wf + p.ph) * w, L.py + Math.sin(a) * r + Math.cos(T * p.wf * .83 + p.ph * 1.7) * w, r];
+  };
+  ctx.lineWidth = 1; ctx.strokeStyle = rgba(pale, .4 * mv); if (mv > .05) ctx.beginPath();
+  for (const p of DUST) {
+    const u = fr(p.lr - (z + T * .035) * p.k * LR);   // 0 the middle, 1 the edge
+    const [x, y, r] = pos(p, u);
+    if (x < -4 || x > W + 4 || y < -4 || y > H + 4) continue;
+    const near = clamp(r / far, .3, 1), fade = clamp(Math.min(u / .12, (1 - u) / .08), 0, 1);
+    const al = (.22 + .55 * p.k) * near * fade * (.5 + .5 * Math.sin(T * p.tw + p.ph)), sz = (.9 + 1.6 * p.k) * (.5 + .5 * near) * (p.big ? 1.7 : 1);
+    if (al < .01) continue;
+    ctx.fillStyle = rgba(p.food ? fc : pale, Math.min(1, al * (p.big ? 1.6 : 1))); ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+    if (p.big && mv > .05) { const u2 = u + .05 * mv * p.k * LR; if (u2 < 1) { const [x2, y2] = pos(p, u2); ctx.moveTo(x, y); ctx.lineTo(x2, y2); } }
+  }
+  if (mv > .05) ctx.stroke();
+}
+
 // the plate (world surface, lighter blending). L: titleLayout() (px, py, s)
 export function drawHero(ctx, L, T) {
   const z = zoomZ(T), k0 = Math.floor(z), Rh = L.s * .62, c = TIERS[heroScale(T)].col;
