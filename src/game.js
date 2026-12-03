@@ -15,6 +15,7 @@ import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js'
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
+import { FIN, textAt, zoomAt, makeWeb, finLayout, drawCosmos, drawQuark, markSeen, seen as finaleSeen } from './finale.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -342,6 +343,7 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 function update(rdt) {
   T += rdt;
   shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2);
+  if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
   if (state !== 'play') return;
@@ -632,7 +634,7 @@ function update(rdt) {
   if (!boss && !bossDead && P.mass >= APEX()) spawnBoss();
   if (boss) updateBoss(dt);
   if (chunks.length) updateChunks(dt);
-  if (bossDead > 0) { const z = zoomable(); if (z) pullBack(rdt); if ((bossDead -= dt) <= (z ? .6 : 0)) { bossDead = 0; if (z) zoomStart(); else levelClear(); } }   // past GALAXY: the end card
+  if (bossDead > 0) { const z = zoomable(); if (z) pullBack(rdt); if ((bossDead -= dt) <= (z ? .6 : 0)) { bossDead = 0; if (z) zoomStart(); else if (finaleDue()) startFinale(); else levelClear(); } }   // every scale zooms out into the next; GALAXY's apex in the first loop is the ending; past it, the end card
   if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt); updateEvents(G, EV, dt);
   tierT += dt;
@@ -1462,6 +1464,7 @@ function render() {
   const bg = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
   bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  if (state === 'finale' && fin) { renderFinale(); return; }
   if (state === 'over' && runCard) {
     runCardWorld();
     gfx.end({ glow: SET.glow, vig: true });
@@ -1527,6 +1530,79 @@ function overlay() {
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1;
   }
+}
+
+// ---- the finale (src/finale.js): the first time a run eats GALAXY's apex (loop 1, practice too), the climb ends.
+// The world freezes and the camera keeps pulling back until the arena is a point of light in a cosmic web; the
+// web folds into the quark; then the run, and GO BEYOND (on into the generated scales, as before), BEGIN AGAIN, MENU.
+let fin = null;
+const finaleDue = () => tier === NT - 1 && loop === 1;
+function startFinale() {
+  fin = { t: 0, T0: T, vs0: VS, cx: cam.x, cy: cam.y, web: makeWeb(), rose: false };
+  state = 'finale'; inGameMenu = false; focus = 0; trans = null; js_release();
+  saveBest(); markSeen(!practice && !noSave);
+  // a real run saved now continues beyond GALAXY (MENU or closing the app keeps it)
+  if (!practice && !noSave) try { localStorage.setItem('scalar_run', JSON.stringify({ tier: NT, loop: 2, score, inv, muts, lives, time: Math.round(runT), seed: runSeed })); } catch (e) {}
+}
+function updateFinale(dt) {
+  const f = fin; if (!f) return;
+  f.t += dt;
+  bgCol = mix(bgCol, [0, 0, 0], 1 - Math.exp(-dt * .7));
+  Mus.set(f.t < FIN.QUARK ? Math.max(0, .5 - f.t * .15) : .08, 0);   // the music calms...
+  if (!f.rose && f.t >= FIN.QUARK) { f.rose = true; Mus.rise(); }   // ...and rises as the quark forms
+}
+// a tap (or any key) before the buttons: skip on to the text, then to the buttons
+function finaleTap() {
+  if (state !== 'finale' || !fin || fin.t >= FIN.READY) return false;
+  if (fin.t >= FIN.LOCK) fin.t = fin.t < FIN.TEXT - .3 ? FIN.TEXT - .3 : FIN.READY;
+  return true;
+}
+function goBeyond() { VS = fin.vs0; fin = null; state = 'play'; offerMutations(); }   // exactly as before: EVOLVE, then on past GALAXY
+function renderFinale() {
+  const f = fin, t = f.t, vz = f.vs0 * zoomAt(t), k = ease(clamp((t - FIN.HOLD) / 3.2, 0, 1));
+  const cx = f.cx * (1 - k), cy = f.cy * (1 - k), ox = W / 2 - cx * vz, oy = H / 2 - cy * vz, wa = clamp((ARENA * vz - 14) / 30, 0, 1);   // (below ~14 px across the point of light has taken over)
+  if (wa > 0) {   // the real world, frozen, drawn ever smaller (and drifting to the arena's centre)
+    const vs = VS, c0x = cam.x, c0y = cam.y, Tn = T;
+    VS = vz; cam.x = cx; cam.y = cy; T = f.T0 + 1.4 * (1 - Math.exp(-t / 1.4));   // time runs down to a stop
+    const fd = foods, dd = dust; if (vz < .16) foods = []; if (vz < .08) dust = [];   // sub-pixel food and dust: not worth drawing on the canvas 2D path
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.scale(VS, VS); ctx.translate(-cam.x, -cam.y);
+    ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.LW = 1 / VS; A = wa;
+    drawWorld(tier, 1);
+    ctx.restore(); A = 1; R.LW = 1; VS = vs; cam.x = c0x; cam.y = c0y; T = Tn; foods = fd; dust = dd;
+  }
+  const st = { t, T, a0: ARENA * f.vs0, ox, oy, W, H, lay: finLayout(W, H, LAND) };
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  drawCosmos(ctx, f.web, st); drawQuark(ctx, st);
+  ctx.restore();
+  gfx.end({ glow: SET.glow, vig: true });
+  overlay(); finaleText(st.lay);
+}
+// the wordmark, the run and the buttons, in a column beside the quark (under it on a phone held upright)
+function finaleText(lay) {
+  ui = [];
+  const t = fin.t; if (t < FIN.TEXT - .1) return;
+  const al = i => ease(clamp((t - textAt(i)) / .7, 0, 1));
+  const tx = lay.tx, ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
+  const bs = LAND ? clamp(Math.round(H * .017), 12, 16) : 13, bh = bs + 26, gap = LAND ? 12 : 16;
+  const stack = ws + gap + 46 + 22 + 6 + 3 * bh;
+  let y = LAND ? Math.max(16, (H - stack) / 2) : lay.ty;
+  ctx.save(); ctx.textBaseline = 'middle';
+  ctx.globalAlpha = al(0); title('SCALAR', y + ws / 2, ws, TIERS[0].col, { x: tx });
+  y += ws + gap;
+  ctx.globalAlpha = al(1);
+  const dx = LAND ? Math.min(80, W * .09) : Math.min(80, W * .2);
+  caption('TIME', tx - dx, y + 6, .45, 9); caption('SCORE', tx + dx, y + 6, .45, 9);
+  ctx.fillStyle = '#fff'; ctx.font = `300 22px ${SANS}`; numText(fmtT(runT), tx - dx, y + 30); numText(fmtN(score), tx + dx, y + 30);
+  y += 46;
+  caption('QUARK  →  GALAXY', tx, y + 8, .5, 9);
+  y += 22 + 6;
+  ctx.globalAlpha = al(2);
+  const mo = { w: LAND ? 240 : 220, size: bs, gap: 0, col: COL.wht };
+  y = btn('GO BEYOND', tx, y, goBeyond, mo);
+  y = btn('BEGIN AGAIN', tx, y, () => { fin = null; start(0); }, mo);
+  btn('MENU', tx, y, () => { fin = null; go('title'); }, mo);
+  ctx.restore();
+  if (t < FIN.READY) ui = []; else if (focus >= ui.length) focus = 0;
 }
 
 function renderWarp(u) {
@@ -1948,8 +2024,9 @@ function js_release() { ms.id = as.id = null; ms.dx = ms.dy = as.dx = as.dy = 0;
 function go(st) { state = st; focus = 0; }
 // the run card ignores input for a moment, so a thumb still tapping from play doesn't skip it
 const cardLock = () => state === 'over' && runCard && performance.now() - runCard.wall < 800;
-function uiTap(x, y) { if (cardLock()) return; for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
+function uiTap(x, y) { if (cardLock() || finaleTap()) return; for (const b of ui) if (x > b.x && x < b.x + b.w && y > b.y && y < b.y + b.h) { Mus.init(); b.act(); return; } }
 function menuKey(k) {
+  if (finaleTap()) return;   // (any key skips the ending ahead)
   const n = ui.length; if (!n || cardLock()) return;
   if (k === 'arrowdown' || k === 's' || k === 'arrowright' || k === 'd') focus = (focus + 1) % n;
   else if (k === 'arrowup' || k === 'w' || k === 'arrowleft' || k === 'a') focus = (focus - 1 + n) % n;
@@ -2177,7 +2254,7 @@ function renderMenus(overGame = false) {
     title('SCALAR', TL.wordY, TL.ws, menuCol(), { x: tx });
     tagline(TL.tagY, tx);
     let y = TL.menuY;
-    if (canCont) y = btn(`CONTINUE · ${TIERS[run.tier].name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
+    if (canCont) y = btn(`CONTINUE · ${(TIERS[run.tier] || { name: 'BEYOND' }).name}${run.loop > 1 ? ' ' + run.loop + '×' : ''}`, tx, y, continueRun, mo);
     y = btn(canCont ? 'NEW GAME' : 'PLAY', tx, y, () => start(0), mo);
     y = btn(dailyLabel(), tx, y, startDaily, mo);
     const nCaught = bookStats(book).caught, spLabel = nCaught ? `SPECIES · ${nCaught}` : 'SPECIES', openBook = () => { bookPage = 0; go('book'); };
@@ -2580,6 +2657,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
+  finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
   hurt: () => { if (P) { P.inv = 0; hit({ x: P.x + 10, y: P.y }); } },   // test hook: take a hit
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
