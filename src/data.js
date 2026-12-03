@@ -101,7 +101,8 @@ export const CURVE = [
   { goal: 48, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
   { goal: 55, ne: 12, lo: 6,   hi: 26, spd: 1.3, lunge: 2.1, cd: 3.6, grav: 1.6, prey: 0, peak: 1 },  // GALAXY    peak 3
 ];
-CURVE.forEach(harden);   // (HARD above: hand-made rows here, generated ones in src/gen/scales.js)
+CURVE.forEach((c, i) => harden(c, i));   // (not forEach(harden): its third argument, the array, landed in k and made every speed NaN in v44)
+// (HARD above: hand-made rows here, generated ones in src/gen/scales.js)
 
 // stored power-ups: the middle button
 export const BOOSTS = {
