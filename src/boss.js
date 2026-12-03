@@ -37,6 +37,11 @@ export const HINT = {
 // (2026-12-02, Bob: "make the apex bigger on screen": ARRIVE_K 2 -> 3, so it came in 1.7x your width, not 1.4x; then "a little bigger": 3.6, 1.9x)
 export const ARRIVE_K = 3.6, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .4, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
 export const FED_K = .15;   // what it can put back on by eating hunters
+// growth limit (2026-12-03, Bob: "you have to shoot the boss instead of swimming away getting bigger and then eating
+// it ... we should eat it too, but just have a growth limit"): while it is alive you can't grow past CAP_K × your
+// arrival mass. It only fits inside that once all three weak points are broken (two broken: 1.53 + what it has eaten,
+// so you'd need 1.79), so you have to shoot it down before you can eat it. Chunks still heal you up to the cap.
+export const CAP_K = 1.5;
 const HPK = { spawner: 1.4, chaser: 1.7, turret: 1.8, devourer: 1.8 };     // × the old per-point hp
 const HP_K = .5;
 export const WEAK_HOT = 2.5, HOT_T = 1.8, CRACK_K = .6, BROOD_K = .34, CHOKE_K = 1.2;   // twist strengths (see the header)
@@ -85,7 +90,7 @@ export function makeBoss(G, land) {
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
     body: [{ gen: apexBody(ti, kind) }],   // its own body, not the scale's hunter
-    mass: mMax, mMax, a0: P.mass, extra: 0, fedM: 0, floor: P.mass * FLOOR_K, prey: false, snap: 0, shed: 0, hits: 0, regain: 0,
+    mass: mMax, mMax, a0: P.mass, extra: 0, fedM: 0, floor: P.mass * FLOOR_K, ceil: P.mass * CAP_K, prey: false, snap: 0, shed: 0, hits: 0, regain: 0,
     pts, S, L, ph: 'intro', pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
   };
 }
@@ -358,9 +363,11 @@ export function drawBoss(G, b) { drawBody(G, b); drawSize(G, b); }
 function drawSize(G, b) {
   const ctx = G.ctx, P = G.P, T = G.T, LW = R.LW, ba = G.A * ease(b.born), rr = P.r / 1.08, over = b.r - rr;
   if (over > 0) {
-    ctx.strokeStyle = rgba(COL.danger, .14 * ba); ctx.lineWidth = over; ctx.beginPath(); ctx.arc(b.x, b.y, (b.r + rr) / 2, 0, TAU); ctx.stroke();
-    const n = Math.min(96, Math.round(TAU * b.r / (12 * LW))), sk = Math.min(.14, over / b.r * .6);
-    ctx.strokeStyle = rgba(COL.danger, .55 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath();
+    // (2026-12-03, Bob: "make sure all levels are nice and clean": the hatch was every 12 px at .55 across the body,
+    // which buried it; now every 20 px, finer and lighter, so the body reads through the band)
+    ctx.strokeStyle = rgba(COL.danger, .1 * ba); ctx.lineWidth = over; ctx.beginPath(); ctx.arc(b.x, b.y, (b.r + rr) / 2, 0, TAU); ctx.stroke();
+    const n = Math.min(60, Math.round(TAU * b.r / (20 * LW))), sk = Math.min(.14, over / b.r * .6);
+    ctx.strokeStyle = rgba(COL.danger, .38 * ba); ctx.lineWidth = 1.2 * LW; ctx.beginPath();
     for (let k = 0; k < n; k++) { const q = k * TAU / n + T * .04; ctx.moveTo(b.x + Math.cos(q) * rr, b.y + Math.sin(q) * rr); ctx.lineTo(b.x + Math.cos(q + sk) * b.r, b.y + Math.sin(q + sk) * b.r); }
     ctx.stroke();
   }
@@ -380,7 +387,7 @@ function drawSize(G, b) {
 // danger halo (in your colour once you can eat it). On the 2D fallback it goes in the low-resolution glow layer
 // (game.js drawGlows, c = that layer), not here.
 export function apexHalo(G, b, c) {
-  const ba = G.A * ease(b.born), hc = b.prey ? TIERS[G.tier].col : COL.danger, g = c.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
+  const ba = G.A * ease(b.born), hc = b.prey ? TIERS[G.tier].col : COL.danger, g = c.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .08 * ba)); g.addColorStop(1, rgba(hc, 0));   // (.12 until 2026-12-03: a red fog over the body)
   c.fillStyle = g; c.beginPath(); c.arc(b.x, b.y, b.r * 2.2, 0, TAU); c.fill();
 }
 function drawBody(G, b) {
@@ -531,9 +538,11 @@ function drawBody(G, b) {
 
 function drawWeak(G, b, p, open, ba) {
   const ctx = G.ctx, T = G.T, LW = R.LW, [px, py] = wpPos(b, p), wr = wpR(b) * (1 + .12 * Math.sin(T * 6 + p.a)), hk = p.hitT > 0;
-  if (open) {
-    const g2 = ctx.createRadialGradient(px, py, 0, px, py, wr * 2); g2.addColorStop(0, rgba(hk ? COL.wht : [255, 240, 120], .9 * ba)); g2.addColorStop(.4, rgba([255, 120, 60], .6 * ba)); g2.addColorStop(1, rgba([255, 60, 40], 0));
-    ctx.fillStyle = g2; ctx.beginPath(); ctx.arc(px, py, wr * 2, 0, TAU); ctx.fill();
+  if (open) {   // clean (2026-12-03, Bob: no glass look on the boss; it was a white-hot gradient marble twice its size): a flat core, a crisp ring, a faint tint; white when hit
+    const c = hk ? COL.wht : [255, 222, 120];
+    ctx.fillStyle = rgba([255, 90, 50], .2 * ba); ctx.beginPath(); ctx.arc(px, py, wr * 1.05, 0, TAU); ctx.fill();
+    ctx.fillStyle = rgba(c, .95 * ba); ctx.beginPath(); ctx.arc(px, py, wr * .42, 0, TAU); ctx.fill();
+    ctx.strokeStyle = rgba(c, .9 * ba); ctx.lineWidth = 1.8 * LW; ctx.beginPath(); ctx.arc(px, py, wr * .82, 0, TAU); ctx.stroke();
     ctx.strokeStyle = rgba(COL.wht, .8 * ba); ctx.lineWidth = 1.5 * LW; ctx.beginPath(); ctx.arc(px, py, wr * 1.3, -PI / 2, -PI / 2 + TAU * p.hp / p.max); ctx.stroke();
   } else {   // shut: an iris, dim
     const a0 = T * .5 + p.a;
