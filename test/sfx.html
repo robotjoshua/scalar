@@ -68,6 +68,7 @@ import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
 import { Mus } from '../src/audio/music.js';
+Mus.outrun(false);   // this page plays and measures the calm sound effects (the game's default is now Outrun, where the game plays the notes: test/outrun.html)
 const OLD_URL = './_old_music.js', Old = await import(/* @vite-ignore */ OLD_URL).then(m => m.Mus).catch(() => null);
 const Tidy = await import(/* @vite-ignore */ './_tidy_music.js').then(m => m.Mus).catch(() => null);
 if (!Old) { document.getElementById('ab').style.display = 'none'; document.getElementById('abNote').style.display = 'none'; }

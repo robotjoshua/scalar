@@ -10,11 +10,19 @@
 // Mixed for a phone speaker: bass and kick go through a saturator so their harmonics carry where the
 // speaker can't play the fundamental, pads sit an octave higher, and a limiter brings the level up.
 // ------------------------------------------------------------------ generative music
+import { renderChords, renderKit, renderNotes, playBuf, bassNote, leadNote, fmNote } from './synth.js';
+import { makeStudio } from './fx.js';
+// OUTRUN (2026-12-03, Bob picked the Outrun sound world; plan: ../plans/sound-overhaul-outrun.md). Being built a step at
+// a time behind a switch: `?outrun` in the URL (or Mus.outrun(true)) plays a scale row's `ow` score where it has one
+// (step 1: CELL); without it the game sounds exactly as before.
+// The default since 2026-12-03 (Bob: "Make it default"); ?classic in the address plays the old score and the calm effects.
+const OW_URL = (() => { try { return !/[?&]classic\b/.test(location.search); } catch (e) { return true; } })();
 export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
   let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0, sfxIn = null, bed = null, sfxWet = false, bedLog = [];
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
+  let owOn = OW_URL, studio = null, owKit = null, owPend = [], owPrev = null;
   let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
@@ -139,6 +147,57 @@ export const Mus = (() => {
       lead: { w: 'sine', g: .065, att: .2, rel: 1.4, cut: 3000, reg: 76 },
       mix: { pad: 0, lead: 0, arp: 0, tex: .66, apex: .93, room: .86, sfx: .86 } },   // Bob's default mix
   ];
+  // OUTRUN · PLAY, all 14 scales (2026-12-03, Bob: "good beats for each level and the game elements become the notes",
+  // then "lets not have the soft chords under. all 14 scales"). One entry per scale: its beat, its bass line and the
+  // voices the game plays (see jam()). Patterns are 16ths: 16 long = a bar, 32 = two bars, another length cycles against the bar.
+  //  beat.k kick · s snare · h closed hat · o open hat:  x from the groove on · f from full on · c climax only · g a ghost (full on)
+  //  beat.b bass: r root · o its octave · h the chord's third · f its fifth · l a long root.  b0 / h0: the sparse section's
+  //  bass and hats.  kr / sr: kick and snare pitch.  gun: the FM pluck your weapon plays.  food: the FM bell food plays the
+  //  tune on.  riff: the steps held fire sounds on (see jamGun).  bpm: where the Outrun tempo is not the row's own.  hold: bars per chord (2 for the half-time scales, which
+  //  are written at double tempo so the grid the game's notes snap to stays fine).  noteG: the played notes' level, where
+  //  a sparse beat's trim would lift them too far.  vol / volPhone: level trims (dB),
+  //  measured against today's score by test/outrun.html (autolevel()).  chords / bass: only where written by hand (CELL);
+  //  otherwise they come from the row's own mode and bar roots (owHarm), so generated scales get them too.
+  const OW_LEAD = { w: 'sawtooth', w2: 'square', g: .06, cut: 3200, det: 7, glide: .05, vib: 12, reg: 74 };
+  const OW_DEF = { play: true, lead: OW_LEAD, duck: .5, b0: 'l...l...l...l...', h0: '..x...x...x...x.', gun: { ratio: 2, index: 1.6, len: .12 }, food: { ratio: 3.5, index: 1.5, len: .26 } };
+  const OW_RIFF = 'x.x...x.x.x...x.';   // the weapon's riff where a row has none
+  const OW_GEN = { vol: -.9, volPhone: -2.2 };   // generated scales: their template's trims plus this (measured on four; their tempo, mode and chord walk are their own)
+  const OW_ROWS = {
+    // Night drive: fast, tight, bright
+    QUARK: { vol: -2.6, volPhone: 5.6, riff: 'x.....x.x.....x.', beat: { k: 'x...x...x...x...', s: '....x.......x...', h: 'f.fgf.fgf.fgf.fg', o: '..x...x...x...x.', b: 'rrrorrrorrrorrro', kr: 1.15, sr: 1.25 },   // four on the floor, a 16th bass
+      gun: { ratio: 1, index: 2.2, len: .07 }, food: { ratio: 2, index: 1.4, len: .2 } },
+    NUCLEUS: { vol: -0.6, volPhone: 6.4, riff: 'x..x......x..x..', beat: { k: 'x...x...x...x...', s: '....x.......x...', h: '.f.f.f.f.f.f.f.f', o: '..x...x...x...x.', b: '..r...o...r...o.', sr: 1.1 },   // the bass on the offbeat: it pumps
+      gun: { ratio: .5, index: 2, len: .1 }, food: { ratio: 3.5, index: 1.3, len: .24 } },
+    ATOM: { vol: -0.9, volPhone: 8.4, riff: 'x..x..x.....x...', beat: { k: 'x..x..x.x..x..x.', s: '....x.......x...', h: 'f.f.f.f.f.f.f.f.', o: '..............x.', b: 'r..r..o.r..r..o.' },   // 3-3-2, the bass with the kick
+      gun: { ratio: 3.5, index: 1.4, len: .14 }, food: { ratio: 3.5, index: 1.8, len: .32 } },
+    PROTEIN: { vol: 1.5, volPhone: 6.8, riff: 'x..x..x..x..x...', beat: { k: 'x.......x.f.....', s: '....x.......x...', h: 'x..x..x..x..x..x', o: '', b: 'r..r..r..o..r..f' },   // 3 against 4: hats and bass in threes
+      gun: { ratio: 1.5, index: 1.8, len: .1 }, food: { ratio: 2, index: 1.5, len: .24 } },
+    // Neon city: warmer, groovier
+    CELL: { riff: 'x.x...x.x.x.....', bpm: 104, vol: 0, volPhone: 7, tune: { vol: -5, volPhone: 9 },   // D: Dmaj7 · Gmaj7 · Bm7 · A, as semitones over the tonic
+      chords: [[12, 16, 19, 23], [12, 16, 17, 21], [12, 16, 19, 21], [14, 19, 23, 26]], bass: [-12, -7, -15, -17],
+      beat: { k: 'x.......x.....c.x.....f.x.......', s: '....x.......x...', h: '.f.f.f.f.f.f.f.f', o: '..x...x...x...x.', b: 'r.o.r.o.r.o.r.o.' } },   // octave eighths
+    XENOBOT: { vol: -0.9, volPhone: 4.6, riff: 'x....x.', beat: { k: 'x.....x...x.....', s: '....x.......x..g', h: 'xfxfxfxfxfxfxfxf', o: '', b: 'r.or.fo', sr: 1.5 },   // a 7-step bass turning against the bar
+      gun: { ratio: 1, index: 3, len: .06 }, food: { ratio: 1.41, index: 1.2, len: .2 } },
+    SWARM: { vol: -1.2, volPhone: 5.6, riff: 'x..x..x.x.....x.', beat: { k: 'x..x......x.....', s: '....x.......x...', h: 'xxfxxxfxxxfxxxfx', o: '..........f.....', b: 'r.rr.r.or.rr.rof', kr: 1.08 },   // busy hats, a restless bass
+      gun: { ratio: 3, index: 2.5, len: .08 }, food: { ratio: 2, index: 1.8, len: .2 } },
+    ORGANISM: { vol: 2.5, volPhone: 6.8, riff: 'x...x.x...x.x...', beat: { k: 'x.........x.....', s: '....x.......x...', h: 'f.x.f.x.f.x.f.x.', o: '', b: 'r...h...f...h...r...h...f...o...' },   // a walking bass
+      gun: { ratio: 1, index: 1, len: .16 }, food: { ratio: 1, index: 1.2, len: .3 } },
+    // Highway: heavier, driving
+    LATTICE: { vol: 0, volPhone: 6.8, riff: 'x.x.....x.x.x...', beat: { k: 'x.....x.x.......', s: '....x.......x...', h: 'x.f.x.f.x.f.x.f.', o: '..............f.', b: 'r.r.o.r.r.r.o.r.' },
+      gun: { ratio: 4, index: 1.2, len: .15 }, food: { ratio: 5, index: 1, len: .3 } },
+    SERPENT: { vol: 1.2, volPhone: 7.4, riff: 'x..x....x..x.x..', beat: { k: 'x..x....x..x....', s: '....x.......x..g', h: 'f.f.f.f.f.f.f.f.', o: '......x.......x.', b: 'r..r..o.r..r..f.', kr: .92 },   // slinky
+      gun: { ratio: 2, index: 2.4, len: .12 }, food: { ratio: 3, index: 1.4, len: .28 } },
+    VORTEX: { vol: 0.9, volPhone: 5.6, riff: 'x...x.x.x...x.x.', beat: { k: 'x.......x.x.....', s: '....x.......x...', h: 'ffgfffgfffgfffgf', o: '..x...x...x...x.', b: 'r...r.o...r.r.o.', kr: .92 },
+      gun: { ratio: .5, index: 3, len: .12 }, food: { ratio: 3.5, index: 1.4, len: .28 } },
+    PLANET: { vol: 1.2, volPhone: 6.8, riff: 'x.....x.x.......', beat: { k: 'x.........x.x...', s: '........x.......', h: 'x.f.x.f.x.f.x.f.', o: '', b: 'l.......r.r.o...', kr: .82, sr: .85 }, b0: 'l.......l.......', h0: '....x.......x...',   // half time, the heaviest
+      gun: { ratio: 1, index: 2.6, len: .14 }, food: { ratio: 2, index: 1.5, len: .3 } },
+    // Sunset: slow and vast (half time, written at double tempo)
+    STAR: { vol: 2.2, volPhone: 9.4, riff: 'x...x...x.......x...x.....x.....', noteG: .8, bpm: 148, hold: 2, beat: { k: 'x...........x.......x...........', s: '................x...............', h: 'x.f.x.f.x.f.x.f.', o: '', b: 'l.......r...o...l.......r...f...', sr: .8 }, b0: 'l...............', h0: '....x.......x...',
+      gun: { ratio: 2, index: 1.2, len: .2 }, food: { ratio: 3.5, index: 1.3, len: .35 } },
+    GALAXY: { vol: 2.8, volPhone: 9.8, riff: 'x.....x.....x...x.......x.......', noteG: .75, bpm: 124, hold: 2, beat: { k: 'x.........x.....x...............', s: '................x...............', h: 'x...x...x...x...', o: '............f...', b: 'l...........r...l.......o.......', kr: .88, sr: .75 }, b0: 'l...............', h0: '....x.......x...',
+      gun: { ratio: 3.5, index: 1, len: .25 }, food: { ratio: 4, index: 1, len: .4 } },
+  };
+  SCALES.forEach(r => { if (OW_ROWS[r.name]) r.ow = { ...OW_DEF, ...OW_ROWS[r.name] }; });
   // the bass bus's overtones (see build). A phone or tablet speaker plays almost nothing under ~300 Hz, so there
   // the bass is driven hard into overtones and its sub is turned down; a laptop or headphones get a milder version
   const ON_PHONE = (() => { try { return /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)); } catch (e) { return false; } })();
@@ -164,10 +223,12 @@ export const Mus = (() => {
   const DEF_LEAD = { w: 'triangle', g: .06, att: .01, rel: 1, slide: 0, cut: 3000 };
   const DEF_THEME = '0 - . 2 . 4 - - 3 . 2 . 0 - - .   2 - . 4 . 5 - - 4 . 2 . 3 - - .';
   const S = () => SCALES[tier];
-  const trim = () => 10 ** (((S().vol || 0) + (PH.phone ? S().volPhone || 0 : 0)) / 20);   // volPhone: the phone setting's own correction   // per-scale level (dB), so scales sit at about the same loudness
+  const owRow = sp => owOn && sp && sp.ow ? sp.ow : null;   // a row's Outrun score (the default; off with ?classic or Mus.outrun(false))
+  const trim = () => { let r = owRow(S()); if (!r) r = S(); else if (r.tune && !r.play) r = r.tune; else if (tier >= HAND) r = { vol: (r.vol || 0) + OW_GEN.vol, volPhone: (r.volPhone || 0) + OW_GEN.volPhone }; return 10 ** (((r.vol || 0) + (PH.phone ? r.volPhone || 0 : 0)) / 20); };   // volPhone: the phone setting's own correction   // per-scale level (dB), so scales sit at about the same loudness
   const shift = () => ((loopN - 1) * 2) % 12;                                    // one whole step up per loop
   const base = () => S().root + shift() + key;                                   // the tonic right now
-  const spb = () => 60 / (S().bpm * (1 + .04 * Math.min(loopN - 1, 5))) / 4;     // one 16th; loops run a bit faster
+  const owBpm = () => { const sp = S(), O = owRow(sp); return (O && O.bpm && tier < HAND ? O.bpm : sp.bpm); };   // a row's Outrun tempo, or its own (generated scales: always their own)
+  const spb = () => 60 / (owBpm() * (1 + .04 * Math.min(loopN - 1, 5))) / 4;     // one 16th; loops run a bit faster
   const lcg = s => () => (s = (s * 9301 + 49297) % 233280) / 233280;
   const hashStr = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619); return h >>> 0; };
   // the first half of each phrase uses patA, the second patB, so 8 bars don't repeat one bar's dice
@@ -387,6 +448,7 @@ export const Mus = (() => {
       d[i] = (Math.sin(2 * Math.PI * 190 * t) * .55 + Math.sin(2 * Math.PI * 330 * t) * .25) * Math.exp(-t * 28) + lp * 1.6 * Math.exp(-t * 17);
     }
     fin(d, .0004); norm(d);
+    studio = null; owKit = null; if (owOn) owStudio();   // the Outrun studio and drum kit, only built while Outrun is on
     setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; bossT0 = -1; prey = false;
     trimNodes = {}; applyMix(.001);
   }
@@ -424,8 +486,51 @@ export const Mus = (() => {
     // the theme sits round MIDI 72 (L.reg), where a phone speaker is at its best
     const T = themeOf(sp, i), avg = T.notes.reduce((a, x) => a + deg(sp.mode, x.d), 0) / T.notes.length;
     const lo = Math.round(((L.reg || 72) - (sp.root + shift() + avg)) / 12) * 12;
-    return { sp, i, vg, f, arp, lf, L, T, lo, po, oscs, srcs };
+    const V = { sp, i, vg, f, arp, lf, L, T, lo, po, oscs, srcs };
+    const O = owRow(sp);
+    if (O) {   // Outrun: this scale's chords, bass notes and weapon plucks, rendered once
+      V.ow = O; V.owBase = base(); V.owCh = null; owPrev = null;
+      const H = V.owH = owHarm(sp, O, V.owBase), d = spb(), notes = [], seen = new Set(), B = O.beat || {};
+      const add = (key, len, play) => { if (!seen.has(key)) { seen.add(key); notes.push({ key, len, play }); } };
+      V.owArp = V.owBase + 24 >= 70 ? 0 : 12;   // the octave of the weapon's arp and the runs: the lowest note lands round 62-73
+      V.owLo = Math.round((((O.lead || OW_LEAD).reg || 74) - (sp.root + shift() + avg)) / 12) * 12;
+      studio.setTempo(owBpm() * (1 + .04 * Math.min(loopN - 1, 5)));
+      // the chords: a bar long each where they play as chords; in PLAY only the eat stab uses them, so a third of a second
+      owPend.push(renderChords(ac.sampleRate, H.chords.map(c => c.map(x => V.owBase + x)), O.play ? .35 : 16 * d, { g: O.padG ?? .03, cut: 5200 }).then(b => { V.owCh = b; }));
+      // the bass and the plucks in one offline pass: each bar's long root and the short notes its pattern uses, an FM
+      // pluck on every chord tone in two octaves (the bass's filter and the pluck's decay are baked in; levels at playback)
+      const letters = new Set(((B.b || OW_BASS) + (O.b0 || '')).split(''));
+      H.bass.forEach((r, i) => {
+        const m = V.owBase + r;
+        if (letters.has('l')) add('p' + m, d * 3 + .3, (c, out, t) => bassNote(c, out, t, m, d * 3, { g: 1, cut: 420, env: 2.5, q: 3 }));
+        [['r', 0], ['o', 12], ['h', H.third[i]], ['f', H.fifth[i]]].forEach(([c, o]) => { if (letters.has(c)) add('e' + (m + o), d * 1.6 + .3, (cx, out, t) => bassNote(cx, out, t, m + o, d * 1.6, { g: 1, cut: 950, env: 3.5, q: 4 })); });
+      });
+      const G = O.gun || OW_DEF.gun;
+      new Set(H.chords.flat().flatMap(x => [x + V.owArp, x + V.owArp + 12])).forEach(x => { const m = V.owBase + x; add('a' + m, Math.min(1.4, G.len * 6 + .15), (c, out, t) => fmNote(c, out, t, m, { g: 1, ratio: G.ratio, index: G.index, len: G.len })); });
+      owPend.push(renderNotes(ac.sampleRate, notes).then(mp => { V.owN = mp; }));
+    }
+    return V;
   }
+  // The four chords and bass roots of a row, from its own mode and bar roots (so a generated scale has them too): each
+  // bar's root with the mode's nearest third, fifth and seventh, voiced inside the octave above the tonic. A root from
+  // outside the mode (the generated scales' borrowed chords) gets a plain major chord with a ninth. b0: the tonic (MIDI)
+  const OW_BASS = 'r.o.r.o.r.o.r.o.';
+  function owHarm(sp, O, b0) {
+    const pcs = sp.mode.map(x => ((x % 12) + 12) % 12), dist = (a, x) => Math.abs(((a - x) % 12 + 18) % 12 - 6);
+    const near = x => pcs.reduce((a, c) => dist(c, x) < dist(a, x) - 1e-6 ? c : a, pcs[0]);
+    const own = SCALES.indexOf(sp) < HAND, hc = own && O.chords, hb = own && O.bass;   // hand-written chords stay with their own scale
+    const roots = hb || sp.prog, H = { chords: [], bass: [], third: [], fifth: [] };
+    for (let i = 0; i < 4; i++) {
+      const r = ((roots[i % roots.length] % 12) + 12) % 12, inM = pcs.includes(r);
+      const t3 = inM ? near(r + 3.6) : (r + 4) % 12, t5 = inM ? near(r + 7.1) : (r + 7) % 12, t7 = inM ? near(r + 10.4) : (r + 14) % 12;
+      H.chords.push(hc ? hc[i] : [...new Set([r, t3, t5, t7])].map(x => 12 + x).sort((a, c) => a - c));
+      let m = b0 + r; while (m > 42) m -= 12; while (m < 31) m += 12;   // the bass between G1 and F#2
+      H.bass.push(hb ? hb[i] : m - b0); H.third.push((t3 - r + 12) % 12 || 4); H.fifth.push((t5 - r + 12) % 12 || 7);
+    }
+    return H;
+  }
+  const owCi = p => (voice.ow.hold === 2 ? p >> 1 : p) % 4;   // which of the four chords a bar is on
+  function owStudio() { if (studio || !ac) return; studio = makeStudio(ac, musG, { phone: PH.phone, playOut: mix }); studio.setPlay(sOn); owPend.push(renderKit(ac.sampleRate).then(k => { owKit = k; })); }
   function swapVoice() {   // crossfade: the old pad fades out over ~2 s under a riser; the new beat lands one bar later
     if (!ac) return;
     const t = ac.currentTime, had = !!voice;
@@ -588,6 +693,7 @@ export const Mus = (() => {
     if (bossLive && bossT0 < 0) bossT0 = t;
     if (!bossLive) bossT0 = -1;
     const bt = bossT0 < 0 ? 0 : t - bossT0, stage = !bossLive ? -1 : prey ? 3 : bt < 6 ? 0 : bt < 20 ? 1 : 2;
+    if (voice.ow && !bossLive) return owStep(s, t, q, p, d);   // Outrun (the apex fight keeps the old layer until step 3)
     // theme
     const on = k => level(k) > 0;
     const v = on('lead') ? plan(sec, p) : null, T = voice.T;
@@ -642,6 +748,131 @@ export const Mus = (() => {
     // danger: a heartbeat through the bass bus, so it's felt on a phone too
     if (danger > .12 && !bossLive && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), LB.beatK, .85);
   }
+  // ---- OUTRUN score, one 16th step (plan ../plans/sound-overhaul-outrun.md). The same sections as the old score:
+  // SPARSE filtered chords, a bass pulse, the theme's head on an FM bell; GROOVE kick, gated snare, octave bass, an FM
+  // arp, the chords pumping on the kick; FULL the theme on the gliding saw lead with its echo, 16th hats, a crash a phrase,
+  // toms into the next; CLIMAX the lead an octave up with a harmony. Chords are buffers rendered in makeVoice and
+  // played at the right pitch (playbackRate follows key and loop changes); only bass, lead and plucks are live.
+  function owStep(s, t, q, p, d) {
+    const sp = S(), O = sp.ow, V = voice, st = studio, H = V.owH, bar = owCi(p), b = base(), k = sec, m = sp.mode, n = m.length, P = O.parts || {}, B = O.beat || {};
+    // PLAY (O.play): a beat and a bass only (Bob, 2026-12-03: "lets not have the soft chords under"); the game plays the
+    // rest (jam below). A part can still be forced on or off (parts: 1 / 0)
+    const play = !!O.play, on = x => P[x] != null ? P[x] !== 0 : !(play && (x === 'chords' || x === 'lead' || x === 'arp'));
+    const at = str => str ? str[(p * 16 + q) % str.length] : '.';   // this step of a pattern
+    const lv = c => c === 'x' ? 1 : c === 'f' ? (k >= 2 ? 1 : 0) : c === 'c' ? (k === 3 ? 1 : 0) : c === 'g' ? (k >= 2 ? .35 : 0) : 0;
+    if (q === 0 && V.owCh && on('chords') && (O.hold !== 2 || p % 2 === 0)) playBuf(ac, V.owCh[bar], st.chords, t, [.75, .9, 1, 1][k], 2 ** ((b - V.owBase) / 12));
+    // bass: long roots while the scale is sparse, then its own line
+    const rate = 2 ** ((b - V.owBase) / 12), N = V.owN, br = V.owBase + H.bass[bar], bc = at(k === 0 ? O.b0 || OW_DEF.b0 : B.b || OW_BASS);
+    if (bc !== '.' && on('bass') && N) playBuf(ac, N.get(bc === 'l' ? 'p' + br : 'e' + (br + (bc === 'o' ? 12 : bc === 'h' ? H.third[bar] : bc === 'f' ? H.fifth[bar] : 0))), st.bass, t, (O.bassG ?? .065) * (k ? .9 + inten * .2 : 1), rate);
+    // drums: the scale's own patterns
+    if (on('drums')) {
+      const kc = at(B.k || 'x.......x.......'), kr = B.kr || 1;
+      if (k === 0) {   // PLAY: never without a beat, even at the start of a scale
+        if (play && kc === 'x' && q % 8 === 0) { kick(t, .22, st.drums, kr); if (owKit) playBuf(ac, owKit.click, st.drums, t, .3); }
+        if (play && at(O.h0 || OW_DEF.h0) === 'x') hat(t, .05, st.drums);
+      } else {
+        let g = lv(kc);
+        if (g) { kick(t, (k === 1 ? .28 : .34) * g, st.drums, kr); if (owKit) playBuf(ac, owKit.click, st.drums, t, (O.clickG ?? .5) * g); st.duck(t, O.duck ?? .5, d * 3); }
+        g = lv(at(B.s || '....x.......x...')); if (g && owKit) playBuf(ac, owKit.snare, st.drums, t, (O.snareG ?? .85) * (k === 1 ? .8 : 1) * g, B.sr || 1);
+        g = lv(at(B.o)); if (g) hat(t, (.08 + .04 * inten) * g, st.drums, 2);
+        g = lv(at(B.h)); if (g) hat(t, .04 * g, st.drums);
+        if (k >= 2 && p === 0 && q === 0) crash(t, .07, st.drums);
+        if (p === 7 && q >= 12 && owKit) { if (k >= 2) playBuf(ac, owKit.toms[[0, 1, 1, 2][q - 12]], st.drums, t, .28); else if (q === 14) playBuf(ac, owKit.snare, st.drums, t, .05); }
+        if (k >= 2 && p === 7 && q === 0) swell(t, 16 * d, .025, 500, 4000, .95, st.drums);
+      }
+    }
+    // the theme
+    const v = plan(k, p), T = V.T;
+    if (v && t >= stingUntil && on('lead')) {
+      const x = T.slots[(p % 2) * 16 + q];
+      if (x && (v !== 'head' || T.heads.has(x))) {
+        let dd = x.d, o = V.owLo;
+        if (v === 'seq') dd += n > 6 ? 2 : 1;
+        if (v === 'answer' && x === T.last) dd = n * Math.round(dd / n);
+        if (v === 'high') o += 12;
+        const mm = b + o + deg(m, dd), len = Math.max(.1, x.len * d * .95);
+        if (v === 'head') fmNote(ac, st.bell, t, mm + 12, { g: O.bellG ?? .035, ratio: 3.5, index: 2.2, len: .35 });
+        else {
+          leadNote(ac, st.lead, t, mm, len, { ...O.lead, lfo: st.vib }, owPrev); owPrev = mm;
+          if (v === 'high' && p >= 4) leadNote(ac, st.lead, t, b + o + deg(m, dd - (n > 6 ? 2 : 1)), len, { ...O.lead, g: O.lead.g * .5, glide: 0, lfo: st.vib });
+        }
+      }
+    }
+    // the arp: FM plucks on the chord, eighths in the groove, sixteenths after; thinner under the theme
+    const ch = H.chords[bar];
+    if (k >= 1 && on('arp') && t >= stingUntil && (k >= 2 || q % 2 === 0) && (p < 4 ? patA : patB)[q] < (.6 + inten * .35) * (v ? .55 : 1)) {
+      const i = k >= 2 ? q : q >> 1;
+      if (N) playBuf(ac, N.get('a' + (V.owBase + ch[i % ch.length] + V.owArp + (k >= 2 && i % 8 >= 4 ? 12 : 0))), st.arp, t, O.arpG ?? .14, rate, i % 2 ? .35 : -.35);
+    }
+    if (danger > .12 && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), st.drums, .85);
+  }
+  // PLAY (2026-12-03, Bob: "can we just have good beats for each level and the game elements become the notes?").
+  // A row with ow.play has a beat and a bass and nothing else: the game plays the rest, on the beat's grid.
+  //  food = the scale's tune, one note a food, on an FM bell (a pause starts the tune again)
+  //  your weapon = the scale's riff up the bar's chord; held fire sounds only on the riff's steps (jamGun)
+  //  a shot landing = a hi-hat tick · eating = the bar's chord as a gated stab over a thump
+  //  recipe piece / power-up / species caught = a run up the bar's chord, in 16ths
+  // You-hit, apex attacks, weak points, dash, bump and the stingers stay as they are, and instant.
+  const JAM = { snap: true };   // test hook (Mus._jam): snap off plays every note the moment it happens
+  let jamLast = {};
+  const jam = () => voice && voice.ow && voice.ow.play && studio && voice.owN && (offline || ac.state === 'running') ? voice : null;
+  // the first place on the grid (32nds: at most ~70 ms away) at or after now. One `name` sound per `per` 16ths: if its
+  // place is taken it moves to the next free 16th, and is dropped (null) if that is more than a 16th and a half away
+  function slot(name, per = 1) {
+    const d = spb(), g = d / 2, t = now(), ok = JAM.snap && nextT > t - .5;
+    let ts = ok ? nextT - Math.floor((nextT - t) / g) * g : t;
+    const min = (jamLast[name] ?? -9) + d * per - .002;
+    if (ts < min) { ts = ok ? nextT - Math.floor((nextT - min) / d) * d : min + .002; if (ts - t > d * 1.5) return null; }
+    jamLast[name] = ts; viaN++; return ts;
+  }
+  // the bar and 16th a moment falls in
+  function where(ts) { const back = Math.ceil((nextT - ts) / spb() - 1e-3), s = ((step - back) % 128 + 128) % 128; return { q: s % 16, p: (s / 16 | 0) % 8 }; }
+  const jamRate = J => 2 ** ((base() - J.owBase) / 12);
+  function jamFood(J) {
+    const ts = slot('food'); if (ts == null) return;
+    if (ts - pickLast > 2.2) pickRun = 0; pickLast = ts;
+    const T = J.T, x = T.notes[pickRun++ % T.notes.length];
+    const F = J.ow.food || OW_DEF.food;
+    fmNote(ac, studio.pBell, ts, base() + J.owLo + deg(J.sp.mode, x.d), { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: pickRun % 2 ? -.25 : .25 });
+  }
+  // Your weapon (2026-12-03, Bob: the weapons need to be "less constant"): held fire no longer sounds every shot. It plays
+  // the scale's riff (ow.riff, 16ths like the beat's patterns): a shot sounds on the next step the riff marks, if that is
+  // within two 16ths and free; the rest are silent. A first shot after a pause, and a charged shot, always sound at once.
+  // The notes climb the bar's chord in the order the riff's steps come, so each scale's riff is the same little figure.
+  function jamGun(J, strong) {
+    const O = J.ow, d = spb(), t = now(), pat = O.riff || OW_RIFF, fresh = strong || t - (jamLast.gunTry ?? -9) > .4;
+    jamLast.gunTry = t; let ts;
+    if (fresh || !JAM.snap || !(nextT > t - .5)) { ts = slot('gun'); if (ts == null) return; }
+    else {
+      const t16 = nextT - Math.floor((nextT - t) / d) * d, w0 = where(t16), i = w0.p * 16 + w0.q; let k = 0;
+      while (k < 3 && pat[(i + k) % pat.length] !== 'x') k++;
+      if (k === 3) return; ts = t16 + k * d; if (ts <= (jamLast.gun ?? -9) + .002) return;
+      jamLast.gun = ts; viaN++;
+    }
+    const w = where(ts), ch = J.owH.chords[owCi(w.p)], pos = (w.p * 16 + w.q) % pat.length, L = ch.length; let ord = 0;
+    for (let j = 0; j < pos; j++) if (pat[j] === 'x') ord++;
+    playBuf(ac, J.owN.get('a' + (J.owBase + ch[ord % L] + J.owArp + (ord % (L * 2) >= L ? 12 : 0))), studio.pArp, ts, (O.gunG ?? .125) * (O.noteG ?? 1) * (strong ? 1.3 : 1), jamRate(J) * (strong ? 2 : 1), ord % 2 ? .3 : -.3);
+  }
+  function jamZap(J, ally) { const ts = slot(ally ? 'zapA' : 'zap', ally ? 2 : 1); if (ts != null) hat(ts, ally ? .03 : .055, studio.pPerc); }
+  function jamEat(J) {
+    const ts = slot('eat', 2); if (ts == null) return;
+    const buf = J.owCh && J.owCh[owCi(where(ts).p)], g = (J.ow.stabG ?? 1.1) * (J.ow.noteG ?? 1);
+    if (buf) [[1, 1], [2, .45]].forEach(([r, k]) => {   // the chord and its octave, cut dead after a fifth of a second
+      const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = buf; s.playbackRate.value = jamRate(J) * r;
+      e.gain.setValueAtTime(0, ts); e.gain.linearRampToValueAtTime(g * k, ts + .004); e.gain.setValueAtTime(g * k, ts + .17); e.gain.linearRampToValueAtTime(0, ts + .2);
+      s.connect(e); e.connect(studio.pStab); s.start(ts, .04); s.stop(ts + .22);
+    });
+    kick(ts, .3, studio.pPerc);
+  }
+  function jamRun(J, name, n, bell) {
+    const ts = slot(name, 4); if (ts == null) return;
+    const O = J.ow, d = spb(), ch = J.owH.chords[owCi(where(ts).p)], b = base(), L = O.lead || OW_LEAD;
+    for (let i = 0; i < n; i++) {
+      const m = b + ch[i % ch.length] + 12 * (i / ch.length | 0) + J.owArp, t = ts + i * d;
+      if (bell) fmNote(ac, studio.pBell, t, m, { g: .05 * (O.noteG ?? 1), ratio: 3.5, index: 2, len: .3, pan: i % 2 ? .3 : -.3 });
+      else leadNote(ac, studio.pLead, t, m, d * .9, { ...L, g: L.g * .9 * (O.noteG ?? 1), glide: 0, lfo: studio.vib });
+    }
+  }
   // the apex predator: 0 heartbeat and a low drone, 1 the drive comes in, 2 the ostinato ratchets up a
   // semitone every 4 bars, 3 (you outgrew it) a hunt: back to the tonic, everything open, the theme on top
   function bossStep(s, t, q, p, root, bt, stage, m, n, d) {
@@ -674,11 +905,12 @@ export const Mus = (() => {
     // After a stall (background tab, suspended context, a slow frame) the clock has run ahead.
     // Catching up would fire every missed note at once as one loud burst: skip them instead.
     if (nextT < t) nextT = t + .05;
-    while (nextT < t + .12) { playStep(step, nextT + (step % 2 ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 128; }
+    while (nextT < t + .12) { playStep(step, nextT + (step % 2 && !voice.ow ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 128; }
     voice.f.frequency.setTargetAtTime(P.cut + inten * P.open * (1 - danger * .6), t, .3);
     voice.lf.frequency.setTargetAtTime(voice.L.cut * (.7 + .15 * sec), t, .5);
     // the level grows with the section too (the limiter would otherwise flatten the build), trimmed per scale
     mix.gain.setTargetAtTime(trim() * (bossLive ? 1 : [.6, .75, .9, 1][sec]), t, 1.2);
+    if (voice.ow) studio.chordF.frequency.setTargetAtTime([900, 1700, 2800, 4200][sec] * (1 + inten * .3) * (1 - danger * .5), t, .4);   // Outrun chords open with the section
     const bt = bossT0 < 0 ? 0 : t - bossT0;
     // the scale steps back while the apex is here: hushed on arrival, half under the drive, full again for the hunt
     const vv = !bossLive || prey ? 1 : bt < 6 ? .35 : bt < 20 ? .6 : .5;
@@ -713,7 +945,7 @@ export const Mus = (() => {
     scales: SCALES, modes: MODE,
     toggle() { this.setMusic(!mOn); },
     setMusic(v) { mOn = v; if (musG) { musG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); mSend.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); } },
-    setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); },
+    setSfx(v) { sOn = v; if (sfxG) sfxG.gain.setTargetAtTime(v ? 1 : 0, ac.currentTime, .05); if (studio) studio.setPlay(v); },
     // new scale (and loop): crossfade to its voice. Same scale again (a reset after dying) keeps playing.
     setTier(i, lp = loopN) { const nt = i < SCALES.length ? i : i % HAND; if (nt >= HAND) triumph(SCALES[nt]); const change = nt !== tier || lp !== loopN; tier = nt; loopN = Math.max(1, lp); key = 0; bossOn = false; prey = false; if (change) swapVoice(); },
     setLoop(n) { if (n !== loopN) { loopN = Math.max(1, n); swapVoice(); } },
@@ -726,8 +958,13 @@ export const Mus = (() => {
     flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) duck(-10, .8), via('flip', SFX_DB.flip, flipSting); },
     boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) duck(-10, .8), via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
-    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
+    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; jamLast = {}; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(), _n: () => viaN,
+    _ready: () => Promise.all(owPend.splice(0)),   // test hook: wait for the Outrun chords and kit to finish rendering
+    outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
+    get outrunOn() { return owOn; },
+    _jam: JAM,   // test hook: { snap } (see jam())
+    _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
     _triumph: triumph,   // test hook: dress a generated row now (setTier does it on arrival)
@@ -736,13 +973,14 @@ export const Mus = (() => {
     // dozens at a time in a bloom): a soft round blip in the scale's own key. The combo walks up the mode and wraps within
     // one octave, there is no click, and a run of pickups gets quieter instead of piling up
     pickup(n) {
+      const J = jam(); if (J) return jamFood(J);
       if (!bedGate('pickup', 0.15)) return;   // CALM: the combo climbs the triad and wraps (it walked the whole mode), runs fade faster
       const t = now(), k = chord(n % 4)[0];
       pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
       via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + k), .38 / (1 + pickRun * .9), .08, 0, 1.2, .008), bed);
     },
-    eat() { if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
-    build() { if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
+    eat() { const J = jam(); if (J) return jamEat(J); if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
+    build() { const J = jam(); if (J) return jamRun(J, 'build', 4); if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
     hit() { if (!gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
     boom() { if (!gate('boom', 0.15)) return; duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
     clank() { if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
@@ -752,6 +990,7 @@ export const Mus = (() => {
     // weapon shots on the chip (see chip()): short, dry, every step in the key. i: the hand-made weapon (a generated
     // scale passes the one its weapon was made from). strong: a charged shot, a little louder and one step higher
     weapon(i, strong) {
+      const J = jam(); if (J) return jamGun(J, strong);
       if (!gate('weapon', 0.13)) return; bedNote(); const t = now(), g = strong ? 1.25 : 1, s = strong ? 1 : 0, w = shotN++;
       i = ((i % 14) + 14) % 14;
       via('weapon', (WEAPON_DB[i] || 0) + WEAPON_ALL, () => { switch (i) {
@@ -774,11 +1013,11 @@ export const Mus = (() => {
         case 13: [0, 4].forEach((d, j) => chip(t + j * 3 * FR, 1, keyRun(d + s, -7, 2, 79), .22 * g * (1 - j * .2), .72, 4)); break;   // STELLAR SPIRAL: two sparks round the chord, each falling an octave
       } }, bed);
     },
-    zap(ally) { if (!bedGate(ally ? 'zapA' : 'zap', ally ? .45 : .2)) return;   // CALM: at most 5 a second of yours, 2 of the escorts'
+    zap(ally) { const J = jam(); if (J) return jamZap(J, ally); if (!bedGate(ally ? 'zapA' : 'zap', ally ? .45 : .2)) return;   // CALM: at most 5 a second of yours, 2 of the escorts'
       via(ally ? 'zapA' : 'zap', ally ? SFX_DB.zapA : SFX_DB.zap, () => zapSnd(now(), ally), bed); },   // a shot lands on something (ally: an escort's)
-    power() { if (!gate('power', 0.2)) return; duck(-6, .25); via('power', SFX_DB.power, () => { const t = now(); chord(0, 1, 2, 3, 4).forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'triangle')); }); },   // triangles since CALM (they were squares)
+    power() { const J = jam(); if (J) return jamRun(J, 'power', 6); if (!gate('power', 0.2)) return; duck(-6, .25); via('power', SFX_DB.power, () => { const t = now(); chord(0, 1, 2, 3, 4).forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'triangle')); }); },   // triangles since CALM (they were squares)
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
-    catch(rare) { if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
+    catch(rare) { const J = jam(); if (J) return jamRun(J, 'catch', rare ? 8 : 6, true); if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
     bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // an octave up since 2026-12-03 (it sat round 200 Hz, under a phone)
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
     rise() { if (!gate('rise', 0.5)) return; duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },

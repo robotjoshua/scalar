@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR outrun</title>
+<script>try { if (localStorage.getItem('sfx_theme') === 'light') document.documentElement.classList.add('light'); } catch (e) {}</script>
+<style>
+  html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  :root { --bg: #000; --fg: #fff; --mid: #808080; }
+  html.light { --bg: #fff; --fg: #000; --mid: #777; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px 'IBM Plex Sans', Arial, sans-serif; font-variant-numeric: tabular-nums; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 12px; }
+  h2 { font-size: 11px; letter-spacing: .25em; font-weight: 500; margin: 24px 0 10px; color: var(--mid); }
+  p { color: var(--mid); font-size: 12px; max-width: 640px; line-height: 1.5; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; max-width: 900px; }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 14px 10px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
+  button.on { background: var(--fg); color: var(--bg); }
+  #theme { padding: 6px 10px; }
+  small { display: block; opacity: .55; letter-spacing: .05em; text-transform: none; margin-top: 4px; }
+  label { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; display: inline-flex; gap: 8px; align-items: center; margin: 0 18px 8px 0; }
+  #stat { font-size: 11px; letter-spacing: .08em; color: var(--mid); margin-top: 14px; min-height: 1.2em; }
+  @media (min-width: 900px) { body { padding: 32px 48px; } }
+</style></head>
+<body>
+<header><h1>SCALAR · YOU PLAY THE NOTES · ALL 14 SCALES</h1><button id="theme">LIGHT / DARK</button></header>
+<p>Every scale has its own beat and bass line and nothing else: the game plays the rest. Food plays the scale's tune, one note a food. Your weapon is the arpeggio. A shot landing ticks the hi-hat. Eating is a chord hit. In the apex fight the apex brings its own beat, its weak points ring up the chord and its attacks are the low drums. Everything lands on the beat. Pick a scale, then a scene. The scenes are the same moves each time, so YOU PLAY and BEFORE can be compared. This is the game's sound now; <b>?classic</b> in the game's address plays the old one.</p>
+<label><input type="checkbox" id="phone"> phone speaker</label><label><input type="checkbox" id="phset"> phone mix</label><label><input type="checkbox" id="snap" checked> snap to the beat</label>
+<h2>SCALE</h2><div class="grid" id="tiers"></div>
+<h2>YOU PLAY THE NOTES</h2><div class="grid" id="play"></div>
+<h2>BEFORE (?CLASSIC)</h2><div class="grid" id="old"></div>
+<div id="stat"></div>
+<script type="module">
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+const { Mus } = await import(/[?&]next(&|$)/.test(location.search) ? './_next_music.js' : '../src/audio/music.js');   // ?next: a working copy, while one exists
+window.Mus = Mus;
+const $ = id => document.getElementById(id), SR = 44100;
+$('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
+// live oscillators started by the score (the offline renders of chords and notes don't count)
+let oscCtx = null, oscN = 0; const BAC = window.BaseAudioContext || window.AudioContext, co = BAC.prototype.createOscillator;
+BAC.prototype.createOscillator = function () { if (this === oscCtx) oscN++; return co.call(this); };
+const PH0 = { ...Mus._ph }, PHONE = { phone: true, dry: .25, drive: 9, body: 2.5, bite: .4, out: .44, dbl: 1 };
+// the same moves every time: food, shots, shots landing, eats, a recipe piece, a power-up, a catch, a hit
+function scene(kind, secs, w) {
+  let z = 7; const r = () => (z = (z * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const ev = [], add = (t, f, ...a) => { if (t < secs - .5) ev.push({ t, f, a }); };
+  const fire = (t0, t1, gap) => { for (let t = t0; t < t1; t += gap * (.9 + r() * .2)) { add(t, 'weapon', w, false); if (r() < .6) add(t + .12 + r() * .1, 'zap', false); } };
+  const graze = (t0, n, a = .1, b = .3) => { let t = t0; for (let i = 0; i < n; i++) { add(t, 'pickup', i); t += a + r() * (b - a); } return t; };
+  if (kind === 'roam') { let t = 1.2; while (t < secs) t = graze(t, 2 + (r() * 4 | 0)) + 1.2 + r() * 1.8; fire(5, 7.5, .22); fire(13, 16, .22); add(9.3, 'eat'); add(17.1, 'eat'); add(11.6, 'build'); }
+  if (kind === 'bloom') { let t = graze(1, 14, .1, .28); t = graze(t + 1.1, 22, .07, .22); graze(t + .9, 10, .12, .3); fire(9, 11, .22); add(12.4, 'eat'); }
+  if (kind === 'fight') { fire(1, 8.6, .2); fire(9.8, secs, .2); [3.1, 6.4, 11.2, 14.9].forEach(t => add(t, 'eat')); add(8.9, 'hit'); graze(4.2, 4); graze(12.1, 5); add(16.2, 'power'); add(18.3, 'catch', false); for (let t = 2; t < secs; t += 1.9 + r()) add(t, 'zap', true); }
+  // the apex fight: it arrives, you shoot its weak points (two break), it attacks, you outgrow it at 33 s and eat it at 40
+  if (kind === 'apex') {
+    add(.6, 'rise'); add(.6, 'boss', true); fire(1.5, 32.6, .2); fire(34.6, 40, .2);
+    for (let t = 7.5; t < 32; t += 2.6 + r()) for (let i = 0; i < 4 + (r() * 3 | 0); i++) add(t + i * (.13 + r() * .08), 'clank');
+    [14.2, 25.8].forEach(t => add(t, 'crack')); for (let t = 4.5; t < 32; t += 3 + r() * 1.5) add(t, 'boom');
+    add(17.4, 'hit'); graze(10.3, 3); graze(22.1, 4); add(33, 'flip'); graze(35.5, 5);
+    add(40.4, 'boss', false); add(40.4, 'eat'); add(40.4, 'build');
+  }
+  return ev.sort((x, y) => x.t - y.t);
+}
+// spec: { tier, ow, snap, secs, from, to, scene, parts, phone }
+async function render(spec) {
+  Object.assign(Mus._ph, spec.phone ? PHONE : PH0);
+  const tier = spec.tier ?? 4, secs = spec.secs || 32, ctx = new OfflineAudioContext(2, SR * secs, SR), dt = .05, O = Mus.scales[tier].ow;
+  if (O) O.parts = spec.parts || {}; Mus._jam.snap = spec.snap !== false;
+  Mus.outrun(!!spec.ow); Mus._attach(ctx, tier, 1); await Mus._ready();
+  oscCtx = ctx; oscN = 0;
+  const ev = spec.scene ? scene(spec.scene, secs, tier % 14) : []; let e = 0;
+  const tick = t => { const i = spec.from + (spec.to - spec.from) * t / secs; Mus.set(i, 0); Mus._tick(); while (e < ev.length && ev[e].t <= t) { const x = ev[e++]; Mus[x.f](...x.a); } };
+  tick(0);
+  for (let k = 1; k * dt < secs - .2; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(() => { tick(t); ctx.resume(); }); }
+  const buf = await ctx.startRendering(); oscCtx = null;
+  return { buf, osc: +(oscN / secs).toFixed(1) };
+}
+// RMS (dBFS, of the mono sum, as test/audio.html measures), peak, phone share (energy above ~350 Hz)
+function stats(buf, t0 = 0, t1 = 1e9) {
+  const L = buf.getChannelData(0), R = buf.getChannelData(1), a = Math.exp(-2 * Math.PI * 350 / SR);
+  let pk = 0, e = 0, eh = 0, x1 = 0, y1 = 0, y2 = 0, x2 = 0;
+  const i0 = Math.max(0, t0 * SR | 0), i1 = Math.min(L.length, t1 * SR | 0), N = i1 - i0;
+  for (let i = i0; i < i1; i++) {
+    const x = (L[i] + R[i]) / 2; pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
+    const y = a * (y1 + x - x1); const z = a * (y2 + y - x2); x1 = x; y1 = y; x2 = y; y2 = z;   // two one-pole highpasses
+    e += x * x; eh += z * z;
+  }
+  return { rms: +(10 * Math.log10(e / N + 1e-12)).toFixed(1), peak: +(20 * Math.log10(pk + 1e-9)).toFixed(1), phone: Math.round(100 * eh / (e || 1)), hi: +(10 * Math.log10(eh / N + 1e-12)).toFixed(1) };
+}
+window.renderStats = async spec => { const r = await render(spec); return { ...stats(r.buf), osc: r.osc }; };
+// the same, in windows of seconds: wins = [[from, to], ...] → [rms, phone-band level] per window
+window.renderWins = async (spec, wins) => { const r = await render(spec); return wins.map(([a, b]) => { const x = stats(r.buf, a, b); return [x.rms, x.hi]; }); };
+const SCENES = [
+  ['Roaming', 'food here and there, a few shots', { scene: 'roam', from: .15, to: .5, secs: 20 }],
+  ['Feeding', 'a bloom of food', { scene: 'bloom', from: .35, to: .6, secs: 16 }],
+  ['Fight', 'shooting, eating, a hit', { scene: 'fight', from: .6, to: .95, secs: 20 }],
+  ['Beat alone', 'no one playing: sparse → climax', { from: 0, to: 1, secs: 32 }],
+  ['Apex fight', 'it arrives → drive → ratchet → you hunt it → eaten', { scene: 'apex', from: .55, to: .95, secs: 44 }],
+];
+window.SCENES = SCENES;
+const NAMES = Mus.scales.slice(0, 14).map(r => r.name);
+let tier = 4, live = null, playing = null;
+NAMES.forEach((n, i) => {
+  const b = document.createElement('button'); b.innerHTML = `${n}<small>${Mus.scales[i].ow.bpm || Mus.scales[i].bpm} bpm${Mus.scales[i].ow.hold === 2 ? ', half time' : ''}</small>`; if (i === tier) b.classList.add('on'); $('tiers').appendChild(b);
+  b.onclick = () => { tier = i; [...$('tiers').children].forEach((c, j) => c.classList.toggle('on', j === i)); };
+});
+for (const [host, name, base] of [['play', 'YOU PLAY', { ow: true }], ['old', 'BEFORE', { ow: false }]]) for (const [label, sub, spec] of SCENES) {
+  const b = document.createElement('button'); b.innerHTML = `${label}<small>${sub}</small>`; $(host).appendChild(b);
+  b.onclick = async () => {
+    live = live || new AudioContext();
+    if (playing) { playing.src.stop(); playing.b.classList.remove('on'); if (playing.b === b) { playing = null; return; } }
+    b.classList.add('on'); $('stat').textContent = 'RENDERING…';
+    const r = await render({ ...spec, ...base, tier, phone: $('phset').checked, snap: $('snap').checked }), s = stats(r.buf);
+    $('stat').textContent = `${NAMES[tier]} · ${name} · ${label.toUpperCase()} · RMS ${s.rms} dBFS · PEAK ${s.peak} · ${s.phone}% PHONE · ${r.osc} OSCILLATORS/S`;
+    const src = live.createBufferSource(); src.buffer = r.buf; let out = src;
+    if ($('phone').checked) { const h = live.createBiquadFilter(), h2 = live.createBiquadFilter(); h.type = h2.type = 'highpass'; h.frequency.value = h2.frequency.value = 350; out.connect(h); h.connect(h2); out = h2; }
+    out.connect(live.destination); src.start(); playing = { src, b };
+    src.onended = () => { b.classList.remove('on'); if (playing && playing.src === src) playing = null; };
+  };
+}
+// Level each scale's PLAY score to today's: the 0 → 1 run with no one playing, desktop then phone. Nudges the row's
+// ow.vol / ow.volPhone in place (a trim moves the level by less than its size: the limiter) and returns them to paste
+// into OW_ROWS in music.js.
+window.autolevel = async (tiers, passes = 3, secs = 20) => {
+  const out = {}, run = (t, ow, phone) => renderStats({ tier: t, ow, phone, from: 0, to: 1, secs });
+  for (const t of tiers) {
+    const O = Mus.scales[t].ow, key = t < 14 || !Mus._gen ? O : Mus._gen, now = (await run(t, false, false)).rms, nowP = (await run(t, false, true)).rms; let a, b;
+    for (let i = 0; i < passes; i++) { a = (await run(t, true, false)).rms; if (Math.abs(now - a) < .25) break; key.vol = +((key.vol || 0) + (now - a) * 1.5).toFixed(1); }
+    for (let i = 0; i < passes; i++) { b = (await run(t, true, true)).rms; if (Math.abs(nowP - b) < .25) break; key.volPhone = +((key.volPhone || 0) + (nowP - b) * 2).toFixed(1); }
+    out[Mus.scales[t].name] = { vol: key.vol || 0, volPhone: key.volPhone || 0, now, play: a, nowPhone: nowP, playPhone: b };
+  }
+  return out;
+};
+</script>
+</body></html>
