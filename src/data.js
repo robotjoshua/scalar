@@ -76,6 +76,15 @@ export const NT = TIERS.length;
 //   prey   small edible enemies spawned close to you at the start
 //   hz     terrain pieces (overrides HZ[i].n)
 // Three peaks (CELL, VORTEX, GALAXY), each followed by a breather (XENOBOT, PLANET, and the loop back to QUARK).
+// Difficulty (2026-12-03, Bob: "we need to increase our difficulty, it was too easy", everywhere, "noticeably": about a
+// third harder). Applied on top of the CURVE rows below (and the generated ones, src/gen/scales.js) by harden():
+// hunters a little faster, lunging more often, one more on the field from NUCLEUS on, and they notice you from further;
+// a hit takes more of you and spills less back; the bottom of a scale is a wider danger zone; the apex has more health,
+// keeps more hunters round it, its shots fly faster, and a hit at its floor now costs a life.
+export const HARD = { spd: 1.08, cd: .82, ne: 1, range: 540, hitK: .28, spill: 5, lifeAt: 1.4, floorLife: true, apexHp: 1.3, bullet: 1.12 };
+// k: how much of it (generated scales take half: they already run on loop 2's faster, fuller field, and at full
+// strength their peak scales stalled the bot for 300 s; their peaks also skip the extra hunter)
+export const harden = (c, i, k = 1) => Object.assign(c, { spd: c.spd * (1 + (HARD.spd - 1) * k), cd: c.cd * (1 - (1 - HARD.cd) * k), ne: c.ne + (i > 0 && !(k < 1 && c.peak) ? HARD.ne : 0) });
 export const CURVE = [
   { goal: 20, ne: 4,  lo: 2.5, hi: 8,  spd: .85, lunge: 1.7, cd: 4.6, grav: 1,   prey: 2, hz: 3 },  // QUARK     onboarding
   { goal: 20, ne: 5,  lo: 3,   hi: 10, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1, hz: 4 },  // NUCLEUS
@@ -92,6 +101,7 @@ export const CURVE = [
   { goal: 48, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
   { goal: 55, ne: 12, lo: 6,   hi: 26, spd: 1.3, lunge: 2.1, cd: 3.6, grav: 1.6, prey: 0, peak: 1 },  // GALAXY    peak 3
 ];
+CURVE.forEach(harden);   // (HARD above: hand-made rows here, generated ones in src/gen/scales.js)
 
 // stored power-ups: the middle button
 export const BOOSTS = {
