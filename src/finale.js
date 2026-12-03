@@ -12,14 +12,14 @@ import { R, drawForm } from './render/forms.js';
 export const FIN = {
   HOLD: .5,     // the frozen world, before the camera moves
   WEB: 3.0,     // galaxies start to fade in round the arena
-  FOLD: 10.0,   // the web contracts into three strings
-  QUARK: 12.6,  // ...and is the quark (flash, Mus.rise)
-  TEXT: 13.4,   // THE UNIVERSE
-  READY: 17.1,  // the buttons take input
+  FOLD: 10.0,   // the web stops receding and contracts, twisting (slow, 2026-12-03, Bob: "so the web contracting reads better")
+  QUARK: 15.0,  // ...its filaments have become three strings, and they are the quark (flash, Mus.rise)
+  TEXT: 15.8,   // the wordmark
+  READY: 17.4,  // the buttons take input
   LOCK: 1.2,    // taps before this are ignored (a thumb still tapping from play)
 };
 const FOLD_D = FIN.QUARK - FIN.FOLD;
-export const textAt = i => FIN.TEXT + [0, 1.2, 2.3, 2.9, 3.4][i];   // the universe / is a quark / wordmark / run / buttons
+export const textAt = i => FIN.TEXT + [0, .6, 1.1][i];   // wordmark / run / buttons
 
 // the zoom: 1 at the swallow, then an exponential pull-back that eases in, and eases out once the web folds
 function zt(t) { return t < FIN.FOLD ? t : FIN.FOLD + .9 * (1 - Math.exp(-(t - FIN.FOLD) / .9)); }
@@ -79,7 +79,7 @@ function pickFold(web, a0, W, H) {
   }
   out.sort((p, q) => p.ang - q.ang);
   const per = Math.ceil(out.length / 3), dMax = Math.max(1, ...out.map(o => o.d));
-  out.forEach((o, i) => { const c = Math.min(2, i / per | 0), j = i - c * per, n = Math.min(per, out.length - c * per); o.c = c; o.th0 = j / n * TAU; o.th1 = (j + 1) / n * TAU; o.dl = o.d / dMax * .45; });
+  out.forEach((o, i) => { const c = Math.min(2, i / per | 0), j = i - c * per, n = Math.min(per, out.length - c * per); o.c = c; o.th0 = j / n * TAU; o.th1 = (j + 1) / n * TAU; o.dl = o.d / dMax * .12; });
   web.sel = out; web.selFor = a0 + ':' + W + ':' + H;
 }
 
@@ -89,8 +89,8 @@ export function drawCosmos(ctx, web, st) {
   const { t, T, a0, ox, oy, W, H } = st, sc = a0 * zoomAt(t), apx = sc;
   R.LW = 1; ctx.lineCap = 'round';
   const fold = clamp((t - FIN.FOLD) / FOLD_D, 0, 1), q = ease(clamp((t - (FIN.QUARK - .35)) / .55, 0, 1));
-  const wa = ease(clamp((t - FIN.WEB) / 2.4, 0, 1)) * (1 - ease(clamp((fold - .15) / .75, 0, 1)));
-  const fk = ease(fold), pull = 1 - .9 * fk, sw = fk * 1.3, cs = Math.cos(sw), sn = Math.sin(sw);   // the fold pulls the whole web in, twisting
+  const wa = ease(clamp((t - FIN.WEB) / 2.4, 0, 1)) * (1 - ease(clamp((fold - .45) / .5, 0, 1)));   // the web goes once the strings have formed
+  const fk = ease(clamp(fold / .8, 0, 1)), pull = 1 - .9 * fk, sw = fk * 1.3, cs = Math.cos(sw), sn = Math.sin(sw);   // the fold pulls the whole web in, twisting
   const Rm = Math.hypot(W, H) / 2 + 40, mx = W / 2, my = H / 2;
   // what is visible of a point d arena radii out: nothing inside the centre glow, fading at the screen's edge
   const vis = (sx, sy, ds) => clamp((ds - 5) / 26, 0, 1) * clamp((Rm - Math.hypot(sx - mx, sy - my)) / 90, 0, 1);
@@ -146,7 +146,7 @@ export function drawCosmos(ctx, web, st) {
     const qr = Math.min(W, H) * .2, cx = W / 2, cy = H / 2, N = web.nodes, P = [];
     for (let c = 0; c < 3; c++) {
       const bk = [[], [], [], []];
-      for (const o of web.sel) if (o.c === c) { const m = ease(clamp((t - FIN.FOLD - o.dl) / (FOLD_D - .5), 0, 1)); bk[Math.min(3, m * 4 | 0)].push([o, m]); }
+      for (const o of web.sel) if (o.c === c) { const m = ease(clamp(((t - FIN.FOLD) / FOLD_D - .3 - o.dl) / .55, 0, 1)); bk[Math.min(3, m * 4 | 0)].push([o, m]); }   // (the strings start to form 30% in, while the web is still closing)
       for (let k = 0; k < 4; k++) {
         if (!bk[k].length) continue;
         const mk = (k + .5) / 4;
@@ -184,7 +184,7 @@ export function drawQuark(ctx, st) {
   { const u = clamp((t - FIN.QUARK + .1) / .9, 0, 1); if (u > 0 && u < 1) { const g = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, qr * 2.2); g.addColorStop(0, rgba(COL.wht, .5 * (1 - u))); g.addColorStop(1, rgba(COL.wht, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(W / 2, H / 2, qr * 2.2, 0, TAU); ctx.fill(); } }
   drawForm(FORMS[0], hx, hy, hr, T * .6, -PI / 2 + T * .15, 0, q);
   // the run as a ring of forms round it
-  const t0 = textAt(3) - .4;
+  const t0 = textAt(1) - .4;
   if (t < t0) return;
   const { ring, fr } = lay, step = .085, pos = i => [hx + Math.cos(ringAng(i)) * ring, hy + Math.sin(ringAng(i)) * ring];
   ctx.strokeStyle = rgba(COL.wht, .08 * clamp((t - t0) / .4, 0, 1)); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(hx, hy, ring, 0, TAU); ctx.stroke();

@@ -1479,29 +1479,26 @@ function renderFinale() {
   gfx.end({ glow: SET.glow, vig: true });
   overlay(); finaleText(st.lay);
 }
-// the words, the wordmark, the run and the buttons, in a column beside the quark (under it on a phone held upright)
+// the wordmark, the run and the buttons, in a column beside the quark (under it on a phone held upright)
 function finaleText(lay) {
   ui = [];
   const t = fin.t; if (t < FIN.TEXT - .1) return;
   const al = i => ease(clamp((t - textAt(i)) / .7, 0, 1));
-  const tx = lay.tx, s1 = LAND ? clamp(H * .05, 15, 26) : clamp(W * .055, 16, 24), ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
+  const tx = lay.tx, ws = LAND ? Math.min(66, H * .1, W * .055) : Math.min(44, W * .105);
   const bs = LAND ? clamp(Math.round(H * .017), 12, 16) : 13, bh = bs + 26, gap = LAND ? 12 : 16;
-  const stack = s1 * 3 + gap + ws + gap + 46 + 22 + 6 + 3 * bh;
+  const stack = ws + gap + 46 + 22 + 6 + 3 * bh;
   let y = LAND ? Math.max(16, (H - stack) / 2) : lay.ty;
   ctx.save(); ctx.textBaseline = 'middle';
-  ctx.globalAlpha = al(0); title('THE UNIVERSE', y + s1 * .7, s1, COL.nebula, { x: tx });
-  ctx.globalAlpha = al(1); title('IS A QUARK', y + s1 * 2.2, s1, COL.red, { x: tx });
-  y += s1 * 3 + gap;
-  ctx.globalAlpha = al(2); title('SCALAR', y + ws / 2, ws, TIERS[0].col, { x: tx });
+  ctx.globalAlpha = al(0); title('SCALAR', y + ws / 2, ws, TIERS[0].col, { x: tx });
   y += ws + gap;
-  ctx.globalAlpha = al(3);
+  ctx.globalAlpha = al(1);
   const dx = LAND ? Math.min(80, W * .09) : Math.min(80, W * .2);
   caption('TIME', tx - dx, y + 6, .45, 9); caption('SCORE', tx + dx, y + 6, .45, 9);
   ctx.fillStyle = '#fff'; ctx.font = `300 22px ${SANS}`; numText(fmtT(runT), tx - dx, y + 30); numText(fmtN(score), tx + dx, y + 30);
   y += 46;
   caption('QUARK  →  GALAXY', tx, y + 8, .5, 9);
   y += 22 + 6;
-  ctx.globalAlpha = al(4);
+  ctx.globalAlpha = al(2);
   const mo = { w: LAND ? 240 : 220, size: bs, gap: 0, col: COL.wht };
   y = btn('GO BEYOND', tx, y, goBeyond, mo);
   y = btn('BEGIN AGAIN', tx, y, () => { fin = null; start(0); }, mo);
