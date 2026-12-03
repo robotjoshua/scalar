@@ -19,6 +19,7 @@
 // Renders Mus on an OfflineAudioContext by ticking its scheduler by hand, so clips are exact and
 // don't depend on the page being focused. window.renderClip(spec) is also used by the WAV export script.
 import { Mus } from '../src/audio/music.js';
+Mus.outrun(false);   // this page plays and measures the classic score (the game's default is now Outrun: test/outrun.html)
 Mus._attach(new OfflineAudioContext(1, 128, 44100));
 window.Mus = Mus;   // offline from the start, so taps here never start the live score
 let oscCount = 0;

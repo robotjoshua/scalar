@@ -1,0 +1,125 @@
+// OUTRUN voices (2026-12-03, Bob picked the Outrun sound world; plan: ../plans/sound-overhaul-outrun.md).
+// One 1984 studio: wide detuned-saw chords, an octave bass, a gated snare, a gliding saw lead, FM bells and electric piano.
+// The expensive parts (a chord is 4 notes × 7 saws) are rendered once into buffers on an OfflineAudioContext when a
+// scale loads (renderChords, renderKit) and played back as buffers; only the bass, lead and FM plucks run live.
+const mtof = m => 440 * 2 ** ((m - 69) / 12);
+const OAC = typeof OfflineAudioContext !== 'undefined' ? OfflineAudioContext : (typeof webkitOfflineAudioContext !== 'undefined' ? webkitOfflineAudioContext : null);
+
+// a chord of detuned saws spread across the stereo field, through a lowpass, with a soft attack and release
+function sawChord(c, out, notes, dur, o) {
+  const f = c.createBiquadFilter(), a = c.createGain(), n = o.voices || 7, sp = o.spread || 16, rel = o.rel ?? .35;
+  f.type = 'lowpass'; f.frequency.value = o.cut || 5200; f.Q.value = .6;
+  a.gain.setValueAtTime(0, 0); a.gain.linearRampToValueAtTime(o.g || .1, o.att ?? .03); a.gain.setValueAtTime(o.g || .1, dur); a.gain.setTargetAtTime(0, dur, rel);
+  notes.forEach((m, j) => {
+    for (let k = 0; k < n; k++) {
+      const os = c.createOscillator(), p = c.createStereoPanner(), x = n > 1 ? k / (n - 1) * 2 - 1 : 0;
+      os.type = 'sawtooth'; os.frequency.value = mtof(m); os.detune.value = x * sp + ((j * 7 + k * 13) % 5 - 2);   // fixed tiny offsets: the same chord every render
+      p.pan.value = x * (o.width ?? .85);
+      os.connect(p); p.connect(f); os.start(0, ((j * 3 + k * 5) % 11) / 11 / mtof(m)); os.stop(dur + rel * 6);
+    }
+  });
+  f.connect(a); a.connect(out);
+}
+// render chords (arrays of MIDI notes), each `dur` seconds long plus its release, into stereo buffers
+export function renderChords(sr, chords, dur, o = {}) {
+  if (!OAC) return Promise.resolve(chords.map(() => null));
+  return Promise.all(chords.map(notes => {
+    const c = new OAC(2, Math.ceil(sr * (dur + (o.rel ?? .35) * 6 + .05)), sr);
+    sawChord(c, c.destination, notes, dur, o);
+    return c.startRendering();
+  }));
+}
+// the drum machine, rendered once: a gated snare (the reverb cut dead after a quarter second), three toms, the kick's click
+export function renderKit(sr) {
+  if (!OAC) return Promise.resolve({});
+  const noise = c => { const b = c.createBuffer(1, c.sampleRate | 0, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return b; };
+  const irBuf = (c, len, dec) => { const b = c.createBuffer(2, c.sampleRate * len | 0, c.sampleRate); for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / c.sampleRate * dec); } return b; };
+  const snare = () => {
+    const c = new OAC(2, sr * .55 | 0, sr), n = c.createBufferSource(), bp = c.createBiquadFilter(), e = c.createGain(), b = c.createOscillator(), be = c.createGain(), mix = c.createGain();
+    n.buffer = noise(c); bp.type = 'bandpass'; bp.frequency.value = 1900; bp.Q.value = .7;
+    e.gain.setValueAtTime(.8, 0); e.gain.exponentialRampToValueAtTime(.001, .2);
+    b.type = 'triangle'; b.frequency.setValueAtTime(230, 0); b.frequency.exponentialRampToValueAtTime(170, .08); be.gain.setValueAtTime(.7, 0); be.gain.exponentialRampToValueAtTime(.001, .12);
+    n.connect(bp); bp.connect(e); e.connect(mix); b.connect(be); be.connect(mix); mix.connect(c.destination);
+    const cv = c.createConvolver(), gate = c.createGain(); cv.buffer = irBuf(c, .9, 2.5); gate.gain.setValueAtTime(1.5, 0); gate.gain.setValueAtTime(1.5, .24); gate.gain.linearRampToValueAtTime(0, .27);
+    mix.connect(cv); cv.connect(gate); gate.connect(c.destination);
+    n.start(0); n.stop(.3); b.start(0); b.stop(.15);
+    return c.startRendering();
+  };
+  const tom = f => {
+    const c = new OAC(2, sr * .5 | 0, sr), o = c.createOscillator(), e = c.createGain(), n = c.createBufferSource(), nf = c.createBiquadFilter(), ne = c.createGain();
+    o.frequency.setValueAtTime(f * 1.7, 0); o.frequency.exponentialRampToValueAtTime(f, .09); e.gain.setValueAtTime(.9, 0); e.gain.exponentialRampToValueAtTime(.001, .45);
+    n.buffer = noise(c); nf.type = 'bandpass'; nf.frequency.value = 1200; ne.gain.setValueAtTime(.25, 0); ne.gain.exponentialRampToValueAtTime(.001, .04);
+    // a second partial a phone can play
+    const o2 = c.createOscillator(), e2 = c.createGain(); o2.frequency.setValueAtTime(f * 3.4, 0); o2.frequency.exponentialRampToValueAtTime(f * 2.1, .09); e2.gain.setValueAtTime(.25, 0); e2.gain.exponentialRampToValueAtTime(.001, .2);
+    o.connect(e); e.connect(c.destination); o2.connect(e2); e2.connect(c.destination); n.connect(nf); nf.connect(ne); ne.connect(c.destination);
+    o.start(0); o.stop(.5); o2.start(0); o2.stop(.3); n.start(0); n.stop(.05);
+    return c.startRendering();
+  };
+  // the kick's beater click: what a phone hears of an 808-style kick (laid over the score's own kick)
+  const click = () => {
+    const c = new OAC(1, sr * .06 | 0, sr), o = c.createOscillator(), e = c.createGain(), n = c.createBufferSource(), nf = c.createBiquadFilter(), ne = c.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(1400, 0); o.frequency.exponentialRampToValueAtTime(600, .02); e.gain.setValueAtTime(.8, 0); e.gain.exponentialRampToValueAtTime(.001, .035);
+    n.buffer = noise(c); nf.type = 'bandpass'; nf.frequency.value = 3200; nf.Q.value = .8; ne.gain.setValueAtTime(.5, 0); ne.gain.exponentialRampToValueAtTime(.001, .012);
+    o.connect(e); e.connect(c.destination); n.connect(nf); nf.connect(ne); ne.connect(c.destination);
+    o.start(0); o.stop(.05); n.start(0); n.stop(.02);
+    return c.startRendering();
+  };
+  return Promise.all([snare(), tom(196), tom(147), tom(110), click()]).then(([snareB, t1, t2, t3, cl]) => ({ snare: snareB, toms: [t1, t2, t3], click: cl }));
+}
+export function playBuf(ac, buf, out, t, g = 1, rate = 1, pan = 0) {
+  if (!buf) return;
+  const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = buf; s.playbackRate.value = rate; e.gain.value = g;
+  s.connect(e);
+  if (pan) { const p = ac.createStereoPanner(); p.pan.value = pan; e.connect(p); p.connect(out); } else e.connect(out);
+  s.start(t);
+}
+// render many short notes in one offline pass (one context is far cheaper than one per note), then cut them apart.
+// notes: [{ key, len, play(ctx, out, t) }] → Map(key → mono AudioBuffer)
+export function renderNotes(sr, notes) {
+  const map = new Map();
+  if (!OAC || !notes.length) return Promise.resolve(map);
+  const slots = notes.map(x => Math.ceil(sr * x.len)), total = slots.reduce((a, b) => a + b, 0), c = new OAC(1, total, sr);
+  let at = 0; notes.forEach((x, i) => { x.play(c, c.destination, at / sr); at += slots[i]; });
+  return c.startRendering().then(buf => {
+    const d = buf.getChannelData(0); let a = 0;
+    notes.forEach((x, i) => { const b = new AudioBuffer({ length: slots[i], sampleRate: sr, numberOfChannels: 1 }), q = d.subarray(a, a + slots[i]); for (let j = 0, m = 64; j < m; j++) q[q.length - 1 - j] *= j / m; b.copyToChannel(q, 0); map.set(x.key, b); a += slots[i]; });
+    return map;
+  });
+}
+// the octave bass: a saw through a resonant lowpass that snaps shut, a sine an octave under it
+export function bassNote(ac, out, t, m, dur, o = {}) {
+  const os = ac.createOscillator(), f = ac.createBiquadFilter(), a = ac.createGain(), sub = ac.createOscillator(), sg = ac.createGain(), cut = o.cut || 600;
+  os.type = o.w || 'sawtooth'; os.frequency.value = mtof(m); f.type = 'lowpass'; f.Q.value = o.q || 3;
+  f.frequency.setValueAtTime(cut * (o.env || 4), t); f.frequency.setTargetAtTime(cut, t + .003, o.envT || .06);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(o.g || .15, t + .004); a.gain.setTargetAtTime((o.g || .15) * .7, t + .004, .1);
+  a.gain.setValueAtTime((o.g || .15) * .7, t + dur); a.gain.setTargetAtTime(0, t + dur, .03);
+  sub.type = 'sine'; sub.frequency.value = mtof(m - 12); sg.gain.value = o.sub ?? .45;
+  os.connect(f); f.connect(a); sub.connect(sg); sg.connect(a); a.connect(out);
+  os.start(t); sub.start(t); os.stop(t + dur + .25); sub.stop(t + dur + .25);
+}
+// the lead: two saws a few cents apart (or a saw and a square), gliding from the last note, with a vibrato that comes in
+export function leadNote(ac, out, t, m, dur, o = {}, prev = null) {
+  // o.lfo: a shared, always-running vibrato oscillator (the studio's), so a note costs two oscillators, not three
+  const f = ac.createBiquadFilter(), a = ac.createGain(), vib = o.lfo || ac.createOscillator(), vg = ac.createGain(), g = o.g || .05, rel = o.rel || .15;
+  f.type = 'lowpass'; f.frequency.value = o.cut || 3400; f.Q.value = o.q || 1;
+  if (!o.lfo) vib.frequency.value = 5.4; vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(o.vib ?? 14, t + Math.min(dur, .45)); vib.connect(vg);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + (o.att || .012)); a.gain.setTargetAtTime(g * .85, t + .02, .2);
+  a.gain.setValueAtTime(g * .85, t + dur); a.gain.setTargetAtTime(0, t + dur, rel);
+  [-(o.det || 7), o.det || 7].forEach((d, k) => {
+    const os = ac.createOscillator(); os.type = k && o.w2 ? o.w2 : (o.w || 'sawtooth'); os.detune.value = d;
+    if (prev != null && o.glide && prev !== m) { os.frequency.setValueAtTime(mtof(prev), t); os.frequency.exponentialRampToValueAtTime(mtof(m), t + o.glide); } else os.frequency.value = mtof(m);
+    vg.connect(os.detune); os.connect(f); os.start(t); os.stop(t + dur + rel * 6);
+  });
+  if (!o.lfo) { vib.start(t); vib.stop(t + dur + rel * 6); } else setTimeout(() => { try { vib.disconnect(vg); } catch (e) {} }, (dur + rel * 6 + 1) * 1000);
+  f.connect(a); a.connect(out);
+}
+// FM: an electric piano (ratio 1) or a bell (ratio 3.5): two oscillators, the modulation dying away
+export function fmNote(ac, out, t, m, o = {}) {
+  const car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain(), a = ac.createGain(), f = mtof(m), len = o.len || .3;
+  car.frequency.value = f; mod.frequency.value = f * (o.ratio || 1);
+  mg.gain.setValueAtTime(f * (o.index ?? 1.5), t); mg.gain.setTargetAtTime(f * (o.indexEnd ?? .2), t, o.modT || .12);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(o.g || .03, t + .003); a.gain.setTargetAtTime(0, t + .003, len);
+  mod.connect(mg); mg.connect(car.frequency); car.connect(a);
+  if (o.pan) { const p = ac.createStereoPanner(); p.pan.value = o.pan; a.connect(p); p.connect(out); } else a.connect(out);
+  car.start(t); mod.start(t); car.stop(t + len * 6 + .05); mod.stop(t + len * 6 + .05);
+}

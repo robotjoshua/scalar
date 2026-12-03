@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR sound worlds</title>
+<script>try { if (localStorage.getItem('sfx_theme') === 'light') document.documentElement.classList.add('light'); } catch (e) {}</script>
+<style>
+  html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  :root { --bg: #000; --fg: #fff; --mid: #808080; --lo: #2a2a2a; }
+  html.light { --bg: #fff; --fg: #000; --mid: #777; --lo: #ddd; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px 'IBM Plex Sans', Arial, sans-serif; font-variant-numeric: tabular-nums; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 12px; }
+  p { color: var(--mid); font-size: 12px; max-width: 640px; line-height: 1.5; }
+  .worlds { display: grid; grid-template-columns: 1fr; gap: 16px; margin-top: 16px; }
+  .w { border: 1px solid var(--fg); padding: 16px; }
+  .w h2 { font-size: 20px; font-weight: 300; letter-spacing: .12em; margin: 0 0 4px; text-transform: uppercase; }
+  .w .tag { font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--mid); }
+  .w p { margin: 10px 0 14px; color: var(--fg); opacity: .8; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 12px 14px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; min-width: 130px; }
+  button.on { background: var(--fg); color: var(--bg); }
+  #theme { min-width: 0; padding: 6px 10px; }
+  label { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; display: inline-flex; gap: 8px; align-items: center; }
+  .stat { font-size: 10px; letter-spacing: .1em; color: var(--mid); margin-top: 10px; min-height: 1em; }
+  @media (min-width: 900px) {
+    body { padding: 32px 48px; }
+    .worlds { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 1280px; }
+    .row button { min-width: 0; flex: 0 0 auto; }
+  }
+</style></head>
+<body>
+<header><h1>SCALAR · SOUND WORLDS</h1><button id="theme">LIGHT / DARK</button></header>
+<p>Three takes on a neon / synthwave SCALAR. Each has the music on its own, the music with the game's sounds over it (shots, food, an eat, a hit, a dash, a level-up), and the sound effects on their own. Rough sketches to choose a direction, not finished sounds.</p>
+<label><input type="checkbox" id="phone"> phone speaker</label>
+<div class="worlds" id="worlds"></div>
+<script type="module">
+import '@fontsource/ibm-plex-sans/latin-300.css';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+const $ = id => document.getElementById(id);
+$('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
+const SR = 44100, mtof = m => 440 * 2 ** ((m - 69) / 12);
+
+// ------------------------------------------------------------------ the engine: one per render
+function engine(ctx, W) {
+  const E = { ctx, W };
+  const lim = ctx.createDynamicsCompressor(); lim.threshold.value = -1.5; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = .001; lim.release.value = .08;
+  const glue = ctx.createDynamicsCompressor(); glue.threshold.value = -16; glue.knee.value = 8; glue.ratio.value = 3; glue.attack.value = .01; glue.release.value = .2;
+  const master = ctx.createGain(); master.gain.value = W.master;
+  master.connect(glue); glue.connect(lim); lim.connect(ctx.destination);
+  E.master = master;
+  // noise
+  const nb = ctx.createBuffer(1, SR * 2, SR), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1; E.nb = nb;
+  // reverb (stereo, decorrelated noise IR)
+  const ir = (len, dec, pre = 0) => { const b = ctx.createBuffer(2, SR * len | 0, SR); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) { const t = i / SR; d[i] = t < pre ? 0 : (Math.random() * 2 - 1) * Math.exp(-(t - pre) * dec); } } return b; };
+  const rev = ctx.createConvolver(); rev.buffer = ir(W.revLen, W.revDec, .012); E.rev = ctx.createGain(); const rg = ctx.createGain(); rg.gain.value = W.rev;
+  const rhp = ctx.createBiquadFilter(); rhp.type = 'highpass'; rhp.frequency.value = 250;
+  E.rev.connect(rhp); rhp.connect(rev); rev.connect(rg); rg.connect(master);
+  // ping-pong delay, its repeats darkened
+  E.dly = ctx.createGain();
+  const dL = ctx.createDelay(2), dR = ctx.createDelay(2), fb = ctx.createGain(), dlp = ctx.createBiquadFilter(), pL = ctx.createStereoPanner(), pR = ctx.createStereoPanner(), dg = ctx.createGain();
+  dL.delayTime.value = dR.delayTime.value = W.delay; fb.gain.value = W.fb; dlp.type = 'lowpass'; dlp.frequency.value = W.dlyCut; pL.pan.value = -.8; pR.pan.value = .8; dg.gain.value = W.dlyMix;
+  E.dly.connect(dlp); dlp.connect(dL); dL.connect(pL); dL.connect(dR); dR.connect(pR); dR.connect(fb); fb.connect(dlp); pL.connect(dg); pR.connect(dg); dg.connect(master); dg.connect(E.rev);
+  // gated reverb for the snare (Outrun), else a plain send
+  const grev = ctx.createConvolver(); grev.buffer = ir(.9, 2.5); E.gate = ctx.createGain(); E.gate.gain.value = 0; const gIn = ctx.createGain(); gIn.connect(grev); grev.connect(E.gate); E.gate.connect(master); E.gIn = gIn;
+  // pad bus: chorus + sidechain duck on each kick
+  E.pad = ctx.createGain(); E.padIn = ctx.createGain(); E.padIn.connect(E.pad); E.pad.connect(master);
+  [[-.7, .55, .011], [.7, .8, .015]].forEach(([pan, rate, base]) => {
+    const d = ctx.createDelay(.05), l = ctx.createOscillator(), lg = ctx.createGain(), p = ctx.createStereoPanner();
+    d.delayTime.value = base; l.frequency.value = rate; lg.gain.value = .003; l.connect(lg); lg.connect(d.delayTime); l.start();
+    p.pan.value = pan; E.padIn.connect(d); d.connect(p); p.connect(E.pad);
+  });
+  E.padSend = (g, r) => { const s = ctx.createGain(); s.gain.value = r; E.pad.connect(s); s.connect(E.rev); };
+  E.padSend(0, W.padRev);
+  // tape wow (Dreamwave): one slow LFO on every pad / lead oscillator's detune
+  E.wow = null;
+  if (W.wow) { const l = ctx.createOscillator(), g = ctx.createGain(); l.frequency.value = .45; g.gain.value = W.wow; l.connect(g); l.start(); E.wow = g; }
+  E.beat = 60 / W.bpm; E.s16 = E.beat / 4;
+  return E;
+}
+// helpers
+function env(E, g, t, a, peak, d, sus, r, end) {   // ADSR to `end`
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.setTargetAtTime(peak * sus, t + a, d);
+  g.gain.setValueAtTime(peak * sus, Math.max(t + a, end)); g.gain.setTargetAtTime(0, Math.max(t + a, end), r);
+}
+function sends(E, node, rev = 0, dly = 0) { if (rev) { const g = E.ctx.createGain(); g.gain.value = rev; node.connect(g); g.connect(E.rev); } if (dly) { const g = E.ctx.createGain(); g.gain.value = dly; node.connect(g); g.connect(E.dly); } }
+function noiseSrc(E, t, dur) { const s = E.ctx.createBufferSource(); s.buffer = E.nb; s.loop = true; s.start(t, Math.random() * 1.5); s.stop(t + dur + .05); return s; }
+
+// ---- drums
+function kick(E, t, g = 1, o = {}) {
+  const c = E.ctx, os = c.createOscillator(), e = c.createGain(), f0 = o.f0 || 160, f1 = o.f1 || 46;
+  os.frequency.setValueAtTime(f0, t); os.frequency.exponentialRampToValueAtTime(f1, t + (o.sweep || .11));
+  e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + .002); e.gain.exponentialRampToValueAtTime(.001, t + (o.len || .42));
+  os.connect(e); e.connect(E.master); os.start(t); os.stop(t + .5);
+  // a click a phone can play
+  const n = noiseSrc(E, t, .02), hp = c.createBiquadFilter(), ne = c.createGain(); hp.type = 'bandpass'; hp.frequency.value = o.click || 2500; hp.Q.value = .8;
+  ne.gain.setValueAtTime(g * (o.clickG ?? .35), t); ne.gain.exponentialRampToValueAtTime(.001, t + .015); n.connect(hp); hp.connect(ne); ne.connect(E.master);
+  // a knock round 250 Hz so the kick reads on a phone
+  const k = c.createOscillator(), ke = c.createGain(); k.frequency.value = 240; ke.gain.setValueAtTime(g * .25, t); ke.gain.exponentialRampToValueAtTime(.001, t + .06); k.connect(ke); ke.connect(E.master); k.start(t); k.stop(t + .1);
+  // sidechain: the pad dips under the kick
+  if (E.W.duck) { const p = E.pad.gain; p.cancelScheduledValues(t); p.setValueAtTime(1 - E.W.duck, t); p.linearRampToValueAtTime(1, t + E.beat * .7); }
+}
+function snare(E, t, g = 1, o = {}) {
+  const c = E.ctx, n = noiseSrc(E, t, .3), bp = c.createBiquadFilter(), e = c.createGain();
+  bp.type = 'bandpass'; bp.frequency.value = o.f || 1900; bp.Q.value = .7;
+  e.gain.setValueAtTime(g * .8, t); e.gain.exponentialRampToValueAtTime(.001, t + (o.len || .2));
+  n.connect(bp); bp.connect(e); e.connect(E.master);
+  const b = c.createOscillator(), be = c.createGain(); b.type = 'triangle'; b.frequency.setValueAtTime(230, t); b.frequency.exponentialRampToValueAtTime(170, t + .08);
+  be.gain.setValueAtTime(g * .7, t); be.gain.exponentialRampToValueAtTime(.001, t + .12); b.connect(be); be.connect(E.master); b.start(t); b.stop(t + .15);
+  if (o.gated) { e.connect(E.gIn); be.connect(E.gIn); const G = E.gate.gain; G.setValueAtTime(1.6, t); G.setValueAtTime(1.6, t + .24); G.linearRampToValueAtTime(0, t + .27); }
+  else sends(E, e, o.rev ?? .4);
+}
+function hat(E, t, g = 1, open = 0, o = {}) {
+  const c = E.ctx, n = noiseSrc(E, t, .3), hp = c.createBiquadFilter(), e = c.createGain(), p = c.createStereoPanner();
+  hp.type = 'highpass'; hp.frequency.value = o.f || 8000; p.pan.value = o.pan ?? .25;
+  e.gain.setValueAtTime(g * .35, t); e.gain.exponentialRampToValueAtTime(.001, t + (open ? .22 : .045));
+  n.connect(hp); hp.connect(e); e.connect(p); p.connect(E.master); if (o.rev) sends(E, e, o.rev);
+}
+// ---- voices
+// a stack of detuned saws (or w) spread across the field, through a lowpass with its own envelope
+function stack(E, t, notes, dur, o) {
+  const c = E.ctx, f = c.createBiquadFilter(), a = c.createGain(), n = o.voices || 5, sp = o.spread || 14;
+  f.type = 'lowpass'; f.Q.value = o.q || .7;
+  const c0 = o.cut, c1 = o.cutPeak ?? o.cut;
+  f.frequency.setValueAtTime(c1, t); f.frequency.setTargetAtTime(c0, t + .005, o.cutT || .15);
+  env(E, a, t, o.att ?? .01, o.g, o.dec ?? .3, o.sus ?? .8, o.rel ?? .3, t + dur);
+  for (const m of notes) for (let k = 0; k < n; k++) {
+    const os = c.createOscillator(), p = c.createStereoPanner(), x = n > 1 ? k / (n - 1) * 2 - 1 : 0;
+    os.type = o.w || 'sawtooth'; os.frequency.value = mtof(m); os.detune.value = x * sp + (Math.random() - .5) * 3;
+    if (E.wow) E.wow.connect(os.detune);
+    p.pan.value = x * (o.width ?? .8);
+    os.connect(p); p.connect(f); os.start(t); os.stop(t + dur + (o.rel ?? .3) * 5 + .1);
+  }
+  f.connect(a); a.connect(o.out || E.master); sends(E, a, o.rev || 0, o.dly || 0);
+  return a;
+}
+function bass(E, t, m, dur, o) {
+  const c = E.ctx, f = c.createBiquadFilter(), a = c.createGain();
+  f.type = 'lowpass'; f.Q.value = o.q || 4; f.frequency.setValueAtTime(o.cut * (o.envAmt || 4), t); f.frequency.setTargetAtTime(o.cut, t + .003, o.cutT || .06);
+  env(E, a, t, .004, o.g, .12, o.sus ?? .7, .04, t + dur);
+  const os = c.createOscillator(); os.type = o.w || 'sawtooth'; os.frequency.value = mtof(m); os.connect(f);
+  const sub = c.createOscillator(), sg = c.createGain(); sub.type = 'sine'; sub.frequency.value = mtof(m - 12); sg.gain.value = o.sub ?? .5; sub.connect(sg); sg.connect(a);
+  f.connect(a);
+  // a saturated copy an octave up so a phone hears the bass line
+  if (o.drive) { const ws = c.createWaveShaper(), cv = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; cv[i] = Math.tanh(x * 3); } ws.curve = cv; const hp = c.createBiquadFilter(), dg = c.createGain(); hp.type = 'highpass'; hp.frequency.value = 400; dg.gain.value = o.drive; f.connect(ws); ws.connect(hp); hp.connect(dg); dg.connect(a); }
+  a.connect(E.master);
+  [os, sub].forEach(x => { x.start(t); x.stop(t + dur + .3); });
+}
+function pluck(E, t, m, o) {
+  const c = E.ctx, os = c.createOscillator(), f = c.createBiquadFilter(), a = c.createGain(), p = c.createStereoPanner();
+  os.type = o.w || 'square'; os.frequency.value = mtof(m); f.type = 'lowpass'; f.Q.value = o.q || 2;
+  f.frequency.setValueAtTime(o.cutPeak || 5000, t); f.frequency.setTargetAtTime(o.cut || 900, t + .002, o.cutT || .05);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(o.g, t + .003); a.gain.setTargetAtTime(0, t + .003, o.len || .08);
+  p.pan.value = o.pan ?? 0;
+  os.connect(f); f.connect(a); a.connect(p); p.connect(E.master); sends(E, a, o.rev || 0, o.dly || 0);
+  os.start(t); os.stop(t + (o.len || .08) * 6 + .05);
+}
+// FM: a bell or an electric piano (ratio 1)
+function fm(E, t, m, o) {
+  const c = E.ctx, car = c.createOscillator(), mod = c.createOscillator(), mg = c.createGain(), a = c.createGain(), f = mtof(m);
+  car.frequency.value = f; mod.frequency.value = f * (o.ratio || 3.5);
+  mg.gain.setValueAtTime(f * (o.index || 3), t); mg.gain.setTargetAtTime(f * (o.indexEnd ?? .3), t, o.modT || .15);
+  if (E.wow) E.wow.connect(car.detune);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(o.g, t + (o.att || .003)); a.gain.setTargetAtTime(0, t + .003, o.len || .4);
+  mod.connect(mg); mg.connect(car.frequency); car.connect(a);
+  const p = c.createStereoPanner(); p.pan.value = o.pan ?? 0; a.connect(p); p.connect(o.out || E.master); sends(E, a, o.rev || 0, o.dly || 0);
+  [car, mod].forEach(x => { x.start(t); x.stop(t + (o.len || .4) * 6 + .05); });
+}
+function lead(E, t, m, dur, o, prev) {   // two saws (or w), glide from prev, delayed vibrato
+  const c = E.ctx, f = c.createBiquadFilter(), a = c.createGain(), vib = c.createOscillator(), vg = c.createGain();
+  f.type = 'lowpass'; f.frequency.value = o.cut; f.Q.value = o.q || 1;
+  vib.frequency.value = 5.4; vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(o.vib ?? 14, t + Math.min(dur, .5)); vib.connect(vg);
+  env(E, a, t, o.att || .015, o.g, .2, .85, o.rel || .12, t + dur);
+  [-o.det || -7, o.det || 7].forEach((d, k) => {
+    const os = c.createOscillator(); os.type = k && o.w2 ? o.w2 : (o.w || 'sawtooth'); os.detune.value = d;
+    if (prev != null && o.glide) { os.frequency.setValueAtTime(mtof(prev), t); os.frequency.exponentialRampToValueAtTime(mtof(m), t + o.glide); } else os.frequency.value = mtof(m);
+    vg.connect(os.detune); if (E.wow) E.wow.connect(os.detune);
+    os.connect(f); os.start(t); os.stop(t + dur + (o.rel || .12) * 6 + .05);
+  });
+  vib.start(t); vib.stop(t + dur + 1);
+  f.connect(a); a.connect(E.master); sends(E, a, o.rev || 0, o.dly || 0);
+}
+function sweep(E, t, dur, f0, f1, g, o = {}) {   // a noise band sweeping f0 → f1
+  const c = E.ctx, n = noiseSrc(E, t, dur), bp = c.createBiquadFilter(), a = c.createGain();
+  bp.type = 'bandpass'; bp.Q.value = o.q || 2; bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + dur * (o.peak ?? .5)); a.gain.linearRampToValueAtTime(0, t + dur);
+  n.connect(bp); bp.connect(a); a.connect(E.master); sends(E, a, o.rev || 0, o.dly || 0);
+}
+function zapOsc(E, t, f0, f1, dur, g, o = {}) {   // a pitch drop: the laser
+  const c = E.ctx, a = c.createGain(), f = c.createBiquadFilter();
+  f.type = o.ft || 'lowpass'; f.frequency.value = o.cut || 6000; f.Q.value = o.q || 1;
+  (o.ratios || [1]).forEach((r, k) => {
+    const os = c.createOscillator(); os.type = o.w || 'square'; os.frequency.setValueAtTime(f0 * r, t); os.frequency.exponentialRampToValueAtTime(f1 * r, t + dur);
+    os.connect(f); os.start(t); os.stop(t + dur + .05);
+  });
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + .002); a.gain.exponentialRampToValueAtTime(.001, t + dur);
+  f.connect(a); a.connect(E.master); sends(E, a, o.rev || 0, o.dly || 0);
+}
+
+// ------------------------------------------------------------------ the three worlds
+const WORLDS = [
+  {
+    id: 'outrun', name: 'Outrun', tag: '108 BPM · A MINOR · 1984',
+    text: 'Classic 80s synthwave. Wide detuned-saw chords that pump with the kick, an octave bass, a gated-reverb snare, a bright lead with long echoes. Nostalgic, sunset, the glow on screen turned into sound. Sound effects are lasers with tails, bell-like food, big chord stabs when you eat.',
+    bpm: 108, master: .39, rev: .5, revLen: 2.6, revDec: 2.2, delay: 60 / 108 * .75, fb: .38, dlyCut: 3200, dlyMix: .55, duck: .55, padRev: .25, wow: 0,
+    key: 57,
+    chords: [[57, 60, 64], [57, 60, 65], [55, 60, 64], [55, 59, 62]], roots: [33, 29, 36, 31],
+    lead: [[0, 76, 1.5], [1.5, 74, .5], [2, 72, 1], [3, 74, 1], [4, 72, 1.5], [5.5, 69, .5], [6, 72, 2], [8, 67, 1], [9, 72, 1], [10, 76, 1.5], [11.5, 79, .5], [12, 79, 1], [13, 76, 1], [14, 74, 2]],
+    bar(E, t, b, full) {
+      const W = this, B = E.beat, s = E.s16, ch = W.chords[b % 4], r = W.roots[b % 4];
+      stack(E, t, ch.map(x => x), 4 * B - .02, { g: .05, cut: 1800, cutPeak: 2600, voices: 5, spread: 16, att: .04, rel: .35, out: E.padIn });
+      for (let i = 0; i < 8; i++) bass(E, t + i * 2 * s, r + 12 + (i % 2 ? 12 : 0), s * 1.6, { g: .2, cut: 700, q: 3, drive: .5, sub: .45 });
+      if (full) for (let i = 0; i < 16; i++) pluck(E, t + i * s, ch[i % 3] + 12 + (i % 6 > 2 ? 12 : 0), { g: .035, w: 'square', cut: 1400, cutPeak: 4500, dly: .5, rev: .2, pan: (i % 2 ? .4 : -.4) });
+      [0, 2].forEach(k => kick(E, t + k * B, .9));
+      [1, 3].forEach(k => snare(E, t + k * B, .55, { gated: true }));
+      for (let i = 0; i < 8; i++) hat(E, t + i * 2 * s, i % 2 ? .5 : .25);
+      if (full) W.lead.filter(x => x[0] >= (b % 4) * 4 && x[0] < (b % 4) * 4 + 4).forEach(([bt, m, d], j, arr) => lead(E, t + (bt - (b % 4) * 4) * B, m, d * B * .95, { g: .06, cut: 3600, glide: .05, dly: .6, rev: .35, det: 8 }, j ? arr[j - 1][1] : null));
+    },
+    sfx: {
+      shot(E, t) { zapOsc(E, t, 1900, 380, .11, .09, { w: 'square', ratios: [1, 1.007], cut: 5000, dly: .45, rev: .15 }); },
+      pickup(E, t, n) { const m = [76, 79, 81, 84, 88][n % 5]; fm(E, t, m, { g: .07, ratio: 3.5, index: 2.5, len: .18, dly: .35, rev: .2 }); },
+      eat(E, t) { kick(E, t, .7, { f0: 120, f1: 50 }); stack(E, t, [69, 72, 76], .18, { g: .07, cut: 900, cutPeak: 5000, cutT: .08, voices: 5, att: .003, rel: .15, rev: .3, dly: .3 }); },
+      hit(E, t) { sweep(E, t, .35, 4000, 300, .25, { peak: .05, q: .8 }); zapOsc(E, t, 330, 80, .4, .14, { w: 'sawtooth', ratios: [1, 1.06], cut: 1800, rev: .3 }); },
+      dash(E, t) { sweep(E, t, .3, 600, 5000, .12, { peak: .7, q: 1.5, rev: .4, dly: .3 }); },
+      levelUp(E, t) { [57, 60, 64, 69, 72, 76, 81].forEach((m, i) => pluck(E, t + i * .07, m, { g: .06, w: 'sawtooth', cut: 2500, cutPeak: 6000, len: .25, dly: .4, rev: .4 })); stack(E, t + .5, [69, 72, 76, 81], 1.2, { g: .06, cut: 3000, voices: 7, att: .05, rel: .8, rev: .5 }); sweep(E, t - .1, .7, 1000, 9000, .06, { peak: .95, rev: .5 }); },
+      apex(E, t) { zapOsc(E, t, 220, 40, 1.2, .2, { w: 'sawtooth', ratios: [1, 1.03, .5], cut: 1200, q: 4, rev: .5 }); sweep(E, t, 1.2, 200, 2000, .08, { peak: .9, rev: .5 }); },
+    },
+  },
+  {
+    id: 'grid', name: 'Grid', tag: '122 BPM · D MINOR · THE MACHINE',
+    text: 'Colder and more driving, like racing inside a circuit. A resonant 16th-note bass that opens up as the tension builds, four-on-the-floor, brassy synth stabs, metallic hats, short rooms. Sound effects are sharp digital zaps, glitchy hits, power-up hums.',
+    bpm: 122, master: .39, rev: .35, revLen: 1.4, revDec: 3.5, delay: 60 / 122 * .5, fb: .3, dlyCut: 4500, dlyMix: .45, duck: .35, padRev: .15, wow: 0,
+    key: 62,
+    chords: [[62, 65, 69], [62, 65, 69], [62, 65, 70], [64, 67, 72]], roots: [38, 38, 34, 36],
+    lead: [[0, 74, 3], [3, 72, 1], [4, 77, 2], [6, 76, 2], [8, 74, 3], [11, 70, 1], [12, 72, 2], [14, 69, 2]],
+    bar(E, t, b, full) {
+      const W = this, B = E.beat, s = E.s16, ch = W.chords[b % 4], r = W.roots[b % 4], open = 350 + 220 * b;
+      const pat = [0, 0, 12, 0, 0, 12, 0, 7, 0, 0, 12, 0, 10, 0, 12, 7];
+      for (let i = 0; i < 16; i++) bass(E, t + i * s, r + 12 + pat[i], s * .8, { g: .17, cut: open, q: 7, envAmt: 3, cutT: .04, drive: .6, sub: .3 });
+      [.5, 1.75, 2.5, 3.5].forEach((k, j) => { if (full || j < 2) stack(E, t + k * B, ch.map(x => x + 12), s * 1.2, { g: .05, cut: 700, cutPeak: 4200, cutT: .06, voices: 3, spread: 9, att: .004, rel: .08, q: 2, out: E.padIn, rev: .15 }); });
+      [0, 1, 2, 3].forEach(k => kick(E, t + k * B, .95, { f0: 140, f1: 48, len: .3 }));
+      [1, 3].forEach(k => snare(E, t + k * B, .45, { f: 2600, len: .12, rev: .2 }));
+      for (let i = 0; i < 16; i++) hat(E, t + i * s, i % 4 === 2 ? .55 : .2, 0, { f: 9500, pan: i % 2 ? .3 : -.3 });
+      if (full) for (let i = 0; i < 16; i += 2) pluck(E, t + i * s, ch[(i / 2) % 3] + 24, { g: .025, w: 'square', cut: 2500, cutPeak: 7000, q: 6, len: .05, dly: .5, pan: .5 });
+      if (full) W.lead.filter(x => x[0] >= (b % 4) * 4 && x[0] < (b % 4) * 4 + 4).forEach(([bt, m, d], j, arr) => lead(E, t + (bt - (b % 4) * 4) * B, m - 12, d * B * .97, { g: .07, cut: 1400, q: 3, glide: .08, rev: .3, dly: .25, det: 5, w2: 'square', vib: 6 }, j ? arr[j - 1][1] - 12 : null));
+    },
+    sfx: {
+      shot(E, t) { zapOsc(E, t, 2600, 700, .06, .08, { w: 'sawtooth', ratios: [1, 1.5], ft: 'bandpass', cut: 2400, q: 3 }); hat(E, t, .5, 0, { f: 6000, pan: 0 }); },
+      pickup(E, t, n) { const m = [74, 77, 81, 86][n % 4]; pluck(E, t, m, { g: .07, w: 'square', cut: 3000, cutPeak: 8000, len: .04 }); pluck(E, t + .04, m + 12, { g: .05, w: 'square', cut: 3000, cutPeak: 8000, len: .05, dly: .2 }); },
+      eat(E, t) { kick(E, t, .8, { f0: 110, f1: 40 }); bass(E, t, 50, .22, { g: .25, cut: 300, q: 12, envAmt: 12, cutT: .07, drive: .8, w: 'sawtooth' }); },
+      hit(E, t) { for (let k = 0; k < 3; k++) zapOsc(E, t + k * .05, 900 - k * 200, 120, .05, .12, { w: 'square', ratios: [1, 1.41], cut: 3000 }); sweep(E, t, .2, 3000, 400, .2, { peak: .05, q: .6 }); },
+      dash(E, t) { sweep(E, t, .18, 800, 7000, .12, { peak: .8, q: 3, dly: .2 }); },
+      levelUp(E, t) { for (let i = 0; i < 12; i++) pluck(E, t + i * .045, [62, 65, 69, 74][i % 4] + 12 * Math.floor(i / 4), { g: .05, w: 'square', cut: 3500, cutPeak: 8000, q: 5, len: .06, dly: .3 }); stack(E, t + .55, [74, 77, 81], .8, { g: .07, cut: 900, cutPeak: 5000, cutT: .3, voices: 3, att: .005, rel: .4, q: 3, rev: .3 }); },
+      apex(E, t) { for (let k = 0; k < 4; k++) zapOsc(E, t + k * .3, 600, 520, .25, .09, { w: 'square', ratios: [1, 1.06], cut: 2000 }); bass(E, t, 38, 1.2, { g: .22, cut: 200, q: 10, envAmt: 8, cutT: .5, drive: .7 }); },
+    },
+  },
+  {
+    id: 'dream', name: 'Dreamwave', tag: '86 BPM · E MAJOR 7 · HAZE',
+    text: 'Hazy and warm, slower: lush seventh chords that waver like an old tape, a soft electric piano, a round bass, a snare in a big hall. Still neon, but calm and beautiful, like floating through the glow. Sound effects are soft, warm and in key.',
+    bpm: 86, master: .42, rev: .6, revLen: 3.6, revDec: 1.6, delay: 60 / 86 * .75, fb: .42, dlyCut: 2400, dlyMix: .5, duck: .3, padRev: .45, wow: 9,
+    key: 64,
+    chords: [[64, 68, 71, 75], [61, 64, 68, 71], [57, 61, 64, 68], [59, 63, 66, 68]], roots: [40, 37, 33, 35],
+    lead: [[0, 80, 2], [2, 78, 1], [3, 75, 1], [4, 76, 3], [7, 73, 1], [8, 73, 2], [10, 76, 1], [11, 80, 1], [12, 78, 4]],
+    bar(E, t, b, full) {
+      const W = this, B = E.beat, ch = W.chords[b % 4], r = W.roots[b % 4];
+      stack(E, t, ch, 4 * B - .02, { g: .035, cut: 1500, cutPeak: 1500, voices: 4, spread: 12, att: .35, rel: .8, out: E.padIn, w: 'sawtooth' });
+      [0, 1.5, 2.5, 3].forEach((k, j) => { if (full || j % 2 === 0) ch.forEach((m, i) => fm(E, t + k * B + i * .012, m, { g: .028, ratio: 1, index: 1.6, indexEnd: .2, modT: .25, len: .6, rev: .3, pan: (i - 1.5) * .3 })); });
+      bass(E, t, r + 12, 1.9 * B, { g: .2, w: 'triangle', cut: 900, q: 1, envAmt: 2, sus: .8, drive: .35, sub: .6 });
+      bass(E, t + 2.5 * B, r + 12 + (b % 2 ? 7 : 12), 1.4 * B, { g: .17, w: 'triangle', cut: 900, q: 1, envAmt: 2, sus: .8, drive: .35, sub: .6 });
+      [0, 2.5].forEach(k => kick(E, t + k * B, .7, { f0: 120, f1: 45, clickG: .15 }));
+      [1, 3].forEach(k => snare(E, t + k * B, .35, { f: 1500, len: .25, rev: .9 }));
+      for (let i = 0; i < 8; i++) hat(E, t + i * B / 2, i % 2 ? .3 : .15, 0, { f: 7000, rev: .2 });
+      if (full) W.lead.filter(x => x[0] >= (b % 4) * 4 && x[0] < (b % 4) * 4 + 4).forEach(([bt, m, d], j, arr) => lead(E, t + (bt - (b % 4) * 4) * B, m, d * B * .9, { g: .045, w: 'triangle', w2: 'square', cut: 2600, glide: .12, det: 4, dly: .7, rev: .5, att: .04, rel: .3, vib: 18 }, j ? arr[j - 1][1] : null));
+    },
+    sfx: {
+      shot(E, t) { zapOsc(E, t, 1320, 990, .09, .07, { w: 'triangle', ratios: [1, 2], cut: 4000, dly: .4, rev: .3 }); },
+      pickup(E, t, n) { const m = [80, 83, 87, 88, 92][n % 5]; fm(E, t, m, { g: .06, ratio: 1, index: 1.2, len: .3, rev: .4, dly: .3 }); },
+      eat(E, t) { kick(E, t, .5, { f0: 100, f1: 45, clickG: .1 }); [64, 68, 71, 75].forEach((m, i) => fm(E, t + i * .02, m + 12, { g: .045, ratio: 1, index: 1.5, len: .35, rev: .4 })); },
+      hit(E, t) { zapOsc(E, t, 300, 150, .5, .12, { w: 'sawtooth', ratios: [1, 1.06, 1.414], cut: 900, rev: .4 }); kick(E, t, .6, { f0: 90, f1: 40 }); },
+      dash(E, t) { sweep(E, t, .5, 400, 3000, .09, { peak: .6, q: 1, rev: .6 }); },
+      levelUp(E, t) { [64, 68, 71, 75, 76, 80, 83, 87].forEach((m, i) => fm(E, t + i * .09, m, { g: .045, ratio: 1, index: 1.4, len: .6, rev: .5, dly: .3 })); stack(E, t + .3, [76, 80, 83, 87], 1.8, { g: .04, cut: 2200, voices: 5, att: .5, rel: 1, rev: .6 }); },
+      apex(E, t) { stack(E, t, [40, 47, 52], 1.6, { g: .07, cut: 600, cutPeak: 300, cutT: .6, voices: 5, att: .4, rel: .6, rev: .5, q: 3 }); sweep(E, t, 1.6, 150, 1500, .06, { peak: .8, rev: .6 }); },
+    },
+  },
+];
+
+// ------------------------------------------------------------------ clips
+const BARS = { music: 8, play: 6 };
+async function render(W, kind) {
+  const B = 60 / W.bpm, barT = 4 * B;
+  const secs = kind === 'sfx' ? 11 : (kind === 'music' ? BARS.music : BARS.play) * barT + 2.5;
+  const ctx = new OfflineAudioContext(2, SR * secs | 0, SR), E = engine(ctx, W);
+  if (kind !== 'sfx') {
+    const n = kind === 'music' ? BARS.music : BARS.play;
+    for (let b = 0; b < n; b++) W.bar(E, .05 + b * barT, b, kind === 'play' || b >= 4);
+  }
+  const F = W.sfx;
+  if (kind === 'play') {   // the game over the music: firing in bursts, food, an eat, a hit, a dash, a level-up at the end
+    const end = BARS.play * barT;
+    for (let t = .6; t < end - 1; t += .28) if ((t % 3) < 1.9) F.shot(E, t);
+    let k = 0; for (let t = .9; t < end - 1; t += .35 + ((t * 7) % 1) * .4) F.pickup(E, t, k++ % 6);
+    F.eat(E, 2.6); F.eat(E, end * .62); F.hit(E, end * .45); F.dash(E, end * .3); F.dash(E, end * .75);
+    F.levelUp(E, end - .6);
+  }
+  if (kind === 'sfx') {
+    let t = .2;
+    for (let i = 0; i < 4; i++) F.shot(E, t + i * .22); t += 1.3;
+    for (let i = 0; i < 5; i++) F.pickup(E, t + i * .16, i); t += 1.4;
+    F.eat(E, t); t += 1.2; F.hit(E, t); t += 1.3; F.dash(E, t); t += 1.1; F.apex(E, t); t += 2.2; F.levelUp(E, t);
+  }
+  return ctx.startRendering();
+}
+// level and the share a phone plays (above ~350 Hz), for the stat line
+function stats(buf) {
+  const L = buf.getChannelData(0), R = buf.getChannelData(1); let pk = 0, e = 0, eh = 0, x1 = 0, y1 = 0;
+  const a = Math.exp(-2 * Math.PI * 350 / SR);   // one-pole highpass split, rough
+  for (let i = 0; i < L.length; i++) { const x = (L[i] + R[i]) / 2; pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i])); const y = a * (y1 + x - x1); x1 = x; y1 = y; e += x * x; eh += y * y; }
+  return { peak: +(20 * Math.log10(pk + 1e-9)).toFixed(1), rms: +(10 * Math.log10(e / L.length + 1e-12)).toFixed(1), phone: Math.round(100 * eh / (e || 1)) };
+}
+window.WORLDS = WORLDS; window.renderWorld = async (i, kind) => stats(await render(WORLDS[i], kind));
+
+let live = null, playing = null;
+const host = $('worlds');
+WORLDS.forEach((W, i) => {
+  const d = document.createElement('div'); d.className = 'w';
+  d.innerHTML = `<div class="tag">${String.fromCharCode(65 + i)} · ${W.tag}</div><h2>${W.name}</h2><p>${W.text}</p><div class="row"></div><div class="stat"></div>`;
+  host.appendChild(d);
+  for (const [kind, label] of [['music', 'Music'], ['play', 'In play'], ['sfx', 'Sound effects']]) {
+    const b = document.createElement('button'); b.textContent = label; d.querySelector('.row').appendChild(b);
+    b.onclick = async () => {
+      live = live || new AudioContext();
+      if (playing) { playing.src.stop(); playing.b.classList.remove('on'); if (playing.b === b) { playing = null; return; } }
+      b.classList.add('on'); const buf = await render(W, kind), s = stats(buf);
+      d.querySelector('.stat').textContent = `${label.toUpperCase()} · PEAK ${s.peak} dB · RMS ${s.rms} dB · ${s.phone}% PHONE`;
+      const src = live.createBufferSource(); src.buffer = buf; let out = src;
+      if ($('phone').checked) { const h = live.createBiquadFilter(), h2 = live.createBiquadFilter(); h.type = h2.type = 'highpass'; h.frequency.value = h2.frequency.value = 350; out.connect(h); h.connect(h2); out = h2; }
+      out.connect(live.destination); src.start(); playing = { src, b };
+      src.onended = () => { b.classList.remove('on'); if (playing && playing.src === src) playing = null; };
+    };
+  }
+});
+</script>
+</body></html>
