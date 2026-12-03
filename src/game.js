@@ -12,6 +12,7 @@ import * as BS from './boss.js';
 import { speciesFor, drawSpecies } from './render/species.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
+import * as AX from './access.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
 const gfx = createGfx(cv, uiCv);
@@ -62,18 +63,29 @@ let gulps = [];
 let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
 // loop 1: one species per scale, mixed in with the scale's own creature; loop 2 on: three, and most enemies are them
 const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8, FIRST_LOOP_SHARE = .4;
-const SET = { music: true, sfx: true, shake: true, swap: false, glow: true };
+const SET = { music: true, sfx: true, shake: true, swap: false, glow: true, thumb: false, marks: true, assist: 0 };   // thumb, marks, assist: src/access.js
 try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '{}')); unlocked = +localStorage.getItem('scalar_unlock') || 0; } catch (e) {}
+const AS = () => AX.assistOf(SET.assist);   // the assist level in force (src/access.js)
+let runAssist = 0;   // the highest assist used this run: the run card says so
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
 const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick home positions (swap for left-handed)
 // DASH and BOOST sit in a small arc around the aim stick, opening toward the middle of the screen,
 // so the move thumb never has to leave its stick: the aim thumb rolls over to them.
 function placeBtns() {
+  if (SET.thumb) { thumbBtns(); return; }
   const ax = aH(), d = JR + DR + (LAND ? 16 : 12), flip = SET.swap;
   const at = a => flip ? -PI - a : a;   // mirror the arc when the aim stick is on the left
   const a1 = at(LAND ? -2.75 : -2.6), a2 = at(LAND ? -1.95 : -1.85);   // dash lower and further in, boost above the stick
   DX = ax + Math.cos(a1) * d; DY = JY + Math.sin(a1) * d; BX = ax + Math.cos(a2) * d; BY = JY + Math.sin(a2) * d;
 }
+// ONE THUMB (src/access.js): no aim stick and no DASH button. BOOST sits just above the move stick, toward the
+// middle; a quick tap anywhere (or a second finger) dashes.
+function thumbBtns() {
+  const a = SET.swap ? -PI + .95 : -.95, d = JR + DR + (LAND ? 18 : 14);
+  BX = mH() + Math.cos(a) * d; BY = JY + Math.sin(a) * d; DX = DY = -1e4;
+}
+const TAP_MS = 220;   // one thumb: a touch shorter than this is a dash
+let autoT = null;     // one thumb: what the auto-aim is on (drawn as a lock)
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
 let wsI = 0, wsCap = 0, wsAcc = 0, wsN = 0, wsGood = 0, wsUpAt = -1e9;   // adaptive world resolution (adaptRes)
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
@@ -182,24 +194,24 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   Mus.init(); Mus.setMusic(SET.music); Mus.setSfx(SET.sfx);
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
-  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = daily ? dailyStats(daily).best : best;
+  overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = daily ? dailyStats(daily).best : best; runAssist = Math.max(SET.assist, run.assist | 0); AX.resetAuto();
   setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
 function saveRun() {
   if (practice || noSave) return;
-  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed };
+  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed, assist: runAssist };
   if (daily) return saveDailyRun(daily, r);   // a daily run never touches the regular save
   try { localStorage.setItem('scalar_run', JSON.stringify(r)); } catch (e) {}
 }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed }); else start(0); }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed, assist: r.assist }); else start(0); }
 // DAILY on the title: today's run in progress, or a new one from today's seed
 function startDaily() {
   const d = today(), r = loadDailyRun(d);
-  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d });
+  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d, assist: r.assist });
   else start(0, 1, 0, [], {}, { daily: d });
 }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
@@ -244,6 +256,10 @@ uiCv.addEventListener('pointerdown', e => {
   const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
   if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
   if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
+  if (SET.thumb) {   // one thumb: the stick comes to wherever you touch; a second finger dashes
+    if (ms.id !== null && ms.id !== e.pointerId) { wantDash = true; return; }
+    grab(ms, mH(), e); ms.t0 = performance.now(); return;
+  }
   if (moveSide) grab(ms, mH(), e);   // always: if iOS lost the last release, the new touch takes the stick over
   else grab(as, aH(), e);
 });
@@ -253,6 +269,7 @@ uiCv.addEventListener('pointermove', e => {
   ptr.x = X(e); ptr.y = Y(e);
 });
 const up = e => {
+  if (e.pointerId === ms.id && SET.thumb && state === 'play' && e.type === 'pointerup' && performance.now() - ms.t0 < TAP_MS) wantDash = true;   // one thumb: a tap or a flick dashes
   if (e.pointerId === ms.id) { ms.id = null; ms.dx = ms.dy = 0; ms.cx = mH(); ms.cy = JY; }
   else if (e.pointerId === as.id) { as.id = null; as.dx = as.dy = 0; as.cx = aH(); as.cy = JY; }
   if (e.pointerType === 'mouse') mouseFire = false;
@@ -324,7 +341,7 @@ function update(rdt) {
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
   if (state !== 'play') return;
-  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt);
+  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt); if (SET.assist > runAssist) runAssist = SET.assist;
   if (overT > 0 && (overT -= rdt) <= 0) { gameOver(); return; }   // the last life: a beat of slow motion, then the run card
   if (freeze > 0) { freeze -= rdt; return; }
   if (slow > 0) slow -= rdt;
@@ -354,6 +371,12 @@ function update(rdt) {
   else if (pad.am > .2) { const want = Math.atan2(pad.ay, pad.ax); P.aim = P.aim === undefined ? want : P.aim + angDiff(want, P.aim) * (1 - Math.exp(-dt * 18)); aim = P.aim; }
   else if (mouseFire) aim = Math.atan2((ptr.y - H / 2) / VS + cam.y - P.y, (ptr.x - W / 2) / VS + cam.x - P.x);
   else if (keys.f || keys.j || pad.trigger) aim = P.h;
+  autoT = null;
+  if (aim === null && SET.thumb && !trans && overT <= 0 && clearT <= 0) {   // one thumb: the game aims and fires (src/access.js)
+    const Wp = WEAPONS[tier], sc = P.r / R0;
+    autoT = AX.autoTarget({ P, boss, enemies, wpPos, wpOpen, lastPoint: BS.lastPoint, range: AX.weaponRange(Wp, sc) * .92, shotSp: Wp.beam ? 1e4 : Wp.sp * sc ** .35, dt });
+    if (autoT) { const want = Math.atan2(autoT.y - P.y, autoT.x - P.x); P.aim = AX.turnAim(P.aim, want, dt, 14); if (Math.abs(angDiff(want, P.aim)) < .3) aim = P.aim; }
+  }
   if (blasterT > 0) {
     let bd = 1e9;
     for (const e of enemies) { const d = Math.hypot(e.x - P.x, e.y - P.y) - e.r; const w = d - (e.chase ? 250 : 0); if (d < 650 * (P.r / R0) ** .5 && w < bd) { bd = w; target = e; } }
@@ -553,7 +576,7 @@ function update(rdt) {
     let sp = e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : lured ? .75 : .45);
     e.cd -= dt;
     if (e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
-    if (e.lunge > 0) { e.lunge -= dt; sp *= C.lunge; }
+    if (e.lunge > 0) { e.lunge -= dt; sp *= 1 + (C.lunge - 1) * AS().lunge; }   // (ASSIST softens the burst)
     const [fx, fy] = flow(e.x, e.y);
     e.vx += (Math.cos(e.h) * sp - e.vx) * (1 - Math.exp(-dt * 3)) + fx * dt * .5; e.vy += (Math.sin(e.h) * sp - e.vy) * (1 - Math.exp(-dt * 3)) + fy * dt * .5;
     e.x += e.vx * dt; e.y += e.vy * dt;
@@ -761,6 +784,7 @@ const G = {
   get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c),
   hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
+  get marks() { return SET.marks; }, get assist() { return AX.assistOf(SET.assist); },   // src/access.js
   hit: e => hit(e), burst, ring: r => rings.push(r), eR,
   get species() { return species; }, get busy() { return !!trans || bossDead > 0 || clearT > 0 || overT > 0; },
   spawnFood, hurt: (x, y) => hazardHit(x, y, .1),
@@ -849,10 +873,10 @@ const zoneOn = z => !z.pulse || ((T + z.ph) % 5) < 3;
 function segDist(px, py, h) { const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L2 = dx * dx + dy * dy, t = clamp(((px - h.x1) * dx + (py - h.y1) * dy) / L2, 0, 1); const qx = h.x1 + dx * t, qy = h.y1 + dy * t; return [Math.hypot(px - qx, py - qy), qx, qy]; }
 function hazardHit(fx, fy, frac) {
   if (P.inv > 0) return;
-  P.inv = 1; shake = .7; hurt = .7; Mus.hit(); buzz(.6, .4, 160);
+  P.inv = AS().inv; shake = .7; hurt = .7; Mus.hit(); buzz(.6, .4, 160);
   const a = Math.atan2(P.y - fy, P.x - fx); P.vx += Math.cos(a) * 420; P.vy += Math.sin(a) * 420;
   burst(P.x, P.y, COL.danger, 16, 240, .5);
-  if (P.mass > 1.2) shrink(Math.max(.3, P.mass * frac * (.7 ** mu('skin'))));
+  if (P.mass > 1.2) shrink(Math.max(.3, P.mass * frac * (.7 ** mu('skin'))) * AS().loss);
 }
 function updateHazards(dt) {
   for (const h of hazards) {
@@ -865,7 +889,7 @@ function updateHazards(dt) {
     if (h.vx || h.vy) { h.x += h.vx * dt; h.y += h.vy * dt; const r = Math.hypot(h.x, h.y); if (r > ARENA - (h.r || 40)) { h.vx *= -1; h.vy *= -1; h.x *= (ARENA - (h.r || 40)) / r; h.y *= (ARENA - (h.r || 40)) / r; } }
     const d = Math.hypot(P.x - h.x, P.y - h.y);
     if (h.kind === 'rock') { h.spin += dt; if (d < h.r + P.r * .6) hazardHit(h.x, h.y, .12); continue; }
-    if (h.kind === 'drain' && zoneOn(h) && d < h.r) { if (P.mass > 1.3) shrink(.35 * dt * Math.sqrt(P.mass) * (.7 ** mu('skin'))); if (Math.random() < .3) burst(P.x, P.y, h.col, 1, 90, .4); }
+    if (h.kind === 'drain' && zoneOn(h) && d < h.r) { if (P.mass > 1.3) shrink(.35 * dt * Math.sqrt(P.mass) * (.7 ** mu('skin')) * AS().loss); if (Math.random() < .3) burst(P.x, P.y, h.col, 1, 90, .4); }
     if (h.kind === 'pull' && d < h.r && d > 1) { const g = (h.core ? 420 : 300) * (1 - d / h.r) ** 1.4; P.vx += (h.x - P.x) / d * g * dt; P.vy += (h.y - P.y) / d * g * dt; if (h.core && d < h.r * .16) hazardHit(h.x, h.y, .15); }
   }
 }
@@ -998,7 +1022,7 @@ function damage(e, dmg, kx, ky, hx, hy) {
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function hit(e) {
-  P.inv = 1.5; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
+  P.inv = 1.5 * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
   const a = Math.atan2(P.y - e.y, P.x - e.x);
   P.vx += Math.cos(a) * 560; P.vy += Math.sin(a) * 560;
   burst(P.x, P.y, COL.danger, 26, 300, .6);
@@ -1008,10 +1032,10 @@ function hit(e) {
   if (boss && P.mass <= boss.floor + .05) rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht });   // at the floor: knocked back, nothing lost
   else if (P.mass <= 1.15) loseLife();
   else if (boss) {   // apex fight: a chunk of you tears off; get it back before it does
-    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin')))); boss.hits++;
+    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss); boss.hits++;
     if (m0 - P.mass > .05) addChunk({ x: P.x, y: P.y, a: a + rnd(-.5, .5), sp: 460 * (P.r / R0) ** .35, m: (m0 - P.mass) * .7 / GROW, own: 'you' });
   } else {
-    shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))));
+    shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss);
     for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
 }
@@ -1036,7 +1060,7 @@ function gameOver() {
   saveBest();
   const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
   if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
-  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now() };
+  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist };
   if (daily) dailyCard(runCard);
   state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
@@ -1255,12 +1279,14 @@ function tentacle(bx, by, px, py, pr, att, wrapS, ext, wrap, w0, col, a, ph, u) 
     if (w * .3 > R.LW * .5) { ctx.beginPath(); ctx.arc(qx, qy, w * .3, 0, TAU); ctx.fill(); }
   }
 }
-let bSpr = null;
-function bulletSprite() {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback)
-  if (bSpr) return bSpr;
-  bSpr = document.createElement('canvas'); bSpr.width = bSpr.height = 64; const c = bSpr.getContext('2d');
+let bSpr = null, bSprM = null;
+function bulletSprite(marks) {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback); marks: with spikes
+  if (marks ? bSprM : bSpr) return marks ? bSprM : bSpr;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
   const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, rgba([255, 255, 230], 1)); g.addColorStop(.35, rgba([255, 80, 60], .85)); g.addColorStop(1, rgba([255, 40, 40], 0));
-  c.fillStyle = g; c.fillRect(0, 0, 64, 64); return bSpr;
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  if (marks) { AX.spikeSprite(c, 64); bSprM = cv; } else bSpr = cv;
+  return cv;
 }
 function drawWorld(ti, playerA = 1) {
   drawBackground(ti);
@@ -1334,14 +1360,16 @@ function drawWorld(ti, playerA = 1) {
     (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(ti), e.x, e.y, e.r, T, e.h, e.seed, A * (edible ? .55 : 1) * e.born, e.hitT > 0 ? COL.wht : e.chase ? COL.danger : null, e.hitT > 0 ? .8 : tk);
     if (e === target) { const q = e.r * 1.45, L = q * .3; ctx.strokeStyle = rgba(COL.wht, .55 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(e.x + sx * q, e.y + sy * q - sy * L); ctx.lineTo(e.x + sx * q, e.y + sy * q); ctx.lineTo(e.x + sx * q - sx * L, e.y + sy * q); } ctx.stroke(); }
     const rr = e.r * 1.25;
-    if (e.chase) {
+    if (SET.marks && e.r > P.r * 1.05) { if (Math.abs(e.x - cam.x) < vx + rr * 1.4 && Math.abs(e.y - cam.y) < vy + rr * 1.4) AX.teeth(ctx, e.x, e.y, rr, R.LW, T, A * e.born, e.lunge > 0 ? 1 : e.chase ? .5 : 0, e.seed); }   // danger marks: teeth on what can eat you
+    else if (e.chase) {
       ctx.setLineDash([10 * R.LW, 8 * R.LW]); ctx.lineDashOffset = -T * 40 * R.LW;
       ctx.strokeStyle = rgba(COL.danger, (e.lunge > 0 ? .9 : .5) * A); ctx.lineWidth = 1.4 * R.LW; ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-    } else if (edible) {
-      ctx.setLineDash([4 * R.LW, 6 * R.LW]); ctx.strokeStyle = rgba(TI.col, (.45 + .3 * Math.sin(T * 6)) * A); ctx.lineWidth = 1.2 * R.LW;
+    } else if (edible) {   // (danger marks: whiter and steadier, so the dashes read on any scale's colour)
+      ctx.setLineDash([4 * R.LW, 6 * R.LW]); ctx.strokeStyle = SET.marks ? rgba(mix(TI.col, COL.wht, .55), (.62 + .15 * Math.sin(T * 6)) * A) : rgba(TI.col, (.45 + .3 * Math.sin(T * 6)) * A); ctx.lineWidth = (SET.marks ? 1.5 : 1.2) * R.LW;
       ctx.beginPath(); ctx.arc(e.x, e.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
     }
   }
+  if (autoT) AX.drawLock(ctx, autoT, R.LW, T, TI.col, A);   // one thumb: what it is shooting at
   // allies
   for (const g of gulps) {
     const u = clamp(g.t / g.dur, 0, 1), k = u * u * (1.6 - .6 * u), tw = u * 1.4;   // eases in, then rushes the last stretch
@@ -1363,9 +1391,10 @@ function drawWorld(ti, playerA = 1) {
   if (boss) BS.drawBoss(G, boss);
   for (const q of bBullets) {
     const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
-    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
+    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(SET.marks), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
     const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
     ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
+    if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
   }
   held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA;
@@ -1445,6 +1474,7 @@ function render() {
   if (trans && trans.kind === 'warp') renderWarp(trans.t / trans.dur);
   gfx.end({ glow: SET.glow, vig: true, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
+  if (SET.marks && hurt > 0) AX.hurtEdge(ctx, W, H, hurt);   // danger marks: a hit hatches the screen edge
   renderHUD();
   if (state !== 'play') renderMenus(true);
 }
@@ -1505,7 +1535,8 @@ function renderHUD() {
     const prog = clamp((P.mass - 1) / (APEX() - 1), 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
     ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
-    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { ctx.fillStyle = P.r > e.r * 1.08 ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)'; ctx.fillRect(W * fm - 1, 0, 2, 7); } }
+    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { const ok = P.r > e.r * 1.08; ctx.fillStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)';
+      if (SET.marks && !ok) { const x = W * fm; ctx.beginPath(); ctx.moveTo(x - 3.5, 3); ctx.lineTo(x + 3.5, 3); ctx.lineTo(x, 10); ctx.closePath(); ctx.fill(); } else ctx.fillRect(W * fm - 1, 0, 2, 7); } }   // danger marks: a hunter still bigger than you is a tooth
   }
   // off-screen arrows: the apex (red while it can eat you) and the current event
   if (boss) edgeArrow(boss.x, boss.y, boss.r, boss.prey ? TI.col : [255, 70, 60]);
@@ -1535,6 +1566,7 @@ function renderHUD() {
       if (fl) { ctx.strokeStyle = rgba(COL.wht, fl * .8); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7 + (1 - fl) * 14, 0, TAU); ctx.stroke(); }
     }
   }
+  if (SET.assist) { ctx.globalCompositeOperation = 'source-over'; caption('ASSIST ' + AX.ASSIST_NAMES[SET.assist], m, 56, .38, 8, 'left'); }   // src/access.js
   ctx.restore();
   // active boosts: tiny timer arcs after the lives
   let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
@@ -1707,13 +1739,25 @@ function drawStickUI(st, hx, col, icon) {
   if (icon === 'aim' && on) { ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(kx, ky, 1.6, 0, TAU); ctx.fill(); }
   ctx.restore();
 }
+// one thumb: dash lives on the move stick: an outer ring that is lit when ready and fills back in while it recharges
+function thumbDash(c) {
+  const on = ms.id !== null, cx = on ? ms.cx : mH(), cy = on ? ms.cy : JY, rr = JR * 1.2, ready = !P || P.dash <= 0, pale = mix(c, [255, 255, 255], .5);
+  ctx.save(); ctx.lineCap = 'round';
+  if (ready) { ctx.shadowColor = rgba(c, 1); ctx.shadowBlur = 8; }
+  ctx.strokeStyle = ready ? rgba(pale, .55) : 'rgba(255,255,255,.12)'; ctx.lineWidth = ready ? 1.6 : 1;
+  ctx.setLineDash(ready ? [] : [2, 5]); ctx.beginPath(); ctx.arc(cx, cy, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.shadowBlur = 0;
+  if (P && P.dash > 0) { ctx.strokeStyle = rgba(pale, .8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, rr, -PI / 2, -PI / 2 + TAU * (1 - P.dash / (1.4 * (.7 ** mu('reflex'))))); ctx.stroke(); }
+  if (!pad.active && !on) { ctx.textBaseline = 'middle'; caption('TAP · DASH', cx, cy + rr + 12, ready ? .42 : .2, 7); }
+  ctx.restore();
+}
 function drawControls() {
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
   const c = TIERS[tier].col;
   placeBtns();
   if (!pad.active) {
     drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
-    drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
+    if (SET.thumb) thumbDash(c);
+    else drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
   } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, BY - DR - 12, 'X'); }
   // BOOST: the stored power-up turning in its ring, with the queue as pips; an empty slot otherwise
   if (P && inv.length) {
@@ -1738,7 +1782,7 @@ function drawControls() {
     ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.arc(BX, BY, 2, 0, TAU); ctx.fill();
   }
   // DASH: two chevrons; a ring fills back in while it recharges
-  {
+  if (!SET.thumb) {
     const ready = !P || P.dash <= 0, pale = mix(c, [255, 255, 255], .5);
     const g = ctx.createRadialGradient(DX, DY, DR * .2, DX, DY, DR * 1.2);
     g.addColorStop(0, ready ? rgba(c, .14) : 'rgba(0,0,0,.18)'); g.addColorStop(1, ready ? rgba(c, 0) : 'rgba(0,0,0,0)');
@@ -1753,8 +1797,8 @@ function drawControls() {
   }
   // small captions under the two buttons
   if (!pad.active) {   // captions on the outer side of each button, away from the stick
-    const ax = aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
-    ctx.textBaseline = 'middle'; lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
+    const ax = SET.thumb ? mH() : aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
+    ctx.textBaseline = 'middle'; if (!SET.thumb) lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
   }
   ctx.restore();
 }
@@ -2020,6 +2064,7 @@ function renderRunCard() {
   if (rc.daily) caption(`DAILY  #${rc.daily.n}  ·  ${rc.daily.long}`, cx, L.titleY + (LAND ? 30 : 36) * UIS, .55, LAND ? 9 : 10);
   const bestL = rc.daily ? 'TODAY' : 'BEST';
   caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
+  if (rc.assist) tag('ASSIST ' + AX.ASSIST_NAMES[rc.assist], cx, L.reachY + (LAND ? 18 : 22), 8);   // played with assist: same scoring, said out loud
   const count = Math.min(1, age / .9), sc = rc.score * ease(count);
   if (L.across && LAND) {
     // landscape: TIME | SCORE | BEST in one row
@@ -2110,18 +2155,7 @@ function renderMenus(overGame = false) {
     y = btn('RESTART LEVEL', cx, y, () => restartLevel(), { w: 240 });
     y = btn('SETTINGS', cx, y, () => go('settings'), { w: 240 });
     y = btn('QUIT TO TITLE', cx, y, () => { saveBest(); saveRun(); inGameMenu = false; go('title'); }, { w: 240 });
-  } else if (state === 'settings') {
-    const sT = LAND ? H * .12 : H * .22;
-    title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
-    let y = sT + 40 * UIS;
-    const tog = (label, key, after) => btn(`${label}   ${SET[key] ? 'ON' : 'OFF'}`, cx, y, () => { SET[key] = !SET[key]; saveSet(); after && after(); }, { w: 300 });
-    y = tog('MUSIC', 'music', () => Mus.setMusic(SET.music));
-    y = tog('SOUND FX', 'sfx', () => Mus.setSfx(SET.sfx));
-    y = tog('SCREEN SHAKE', 'shake');
-    y = tog('GLOW', 'glow');
-    y = btn(`STICKS   ${SET.swap ? 'AIM LEFT' : 'AIM RIGHT'}`, cx, y, () => { SET.swap = !SET.swap; saveSet(); js_release(); if (ms) { ms.cx = mH(); as.cx = aH(); } }, { w: 300 });
-    y = btn('BACK', cx, y + (LAND ? 4 : 14), () => go(menuFrom), { w: 300 });
-  } else if (state === 'levels') {
+  } else if (state === 'settings') renderSettings(); else if (state === 'levels') {
     title('LEVELS', LAND ? H * .1 : H * .14, Math.min(40, W * .085) * UIS);
     ctx.textBaseline = 'middle'; caption('PRACTICE  ·  NO LIVES  ·  NO BEST', W / 2, LAND ? H * .1 + 20 : H * .14 + 26, .4, 9);
     const cols = W < 560 ? 2 : LAND ? 4 : 3, cw = Math.min(220, (W - 40) / cols), ch = LAND ? 40 : 44, x0 = W / 2 - cols * cw / 2;
@@ -2143,7 +2177,8 @@ function renderMenus(overGame = false) {
   else if (state === 'specimen') renderSpecimen();
   else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
-    const lines = [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost'], ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
+    const lines = [...(SET.thumb ? [['ONE THUMB', 'steer anywhere · aim & fire are automatic'], ['TAP', 'dash · the button by the stick uses a boost']]
+      : [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost']]), ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
       ['SMALLER', 'is food'], ['BIGGER', 'hunts you · outgrow it, then eat it'], ['RECIPE', 'collect the pieces shown up top'], ['TOP LINE', 'fill it to grow into the next scale']];
     let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
     const step = LAND ? 31 : 40;
@@ -2156,6 +2191,59 @@ function renderMenus(overGame = false) {
     btn('BACK', cx, y + 10, () => go(menuFrom === 'paused' ? 'paused' : 'title'), { w: 220 });
   }
   if (focus >= ui.length) focus = 0;
+}
+
+// SETTINGS: sound & screen, then play & access (src/access.js). Sideways and desktop: two columns; upright: one.
+// The line at the bottom says what the chosen row does (on a touch screen, the row last tapped).
+const SET_HINT = {
+  thumb: ['TWO STICKS: LEFT MOVES · RIGHT AIMS AND FIRES', 'ONE THUMB: STEER ANYWHERE · AIM AND FIRE ARE AUTOMATIC · TAP TO DASH'],
+  side: ['WHICH SIDE THE MOVE STICK LIVES ON'],
+  marks: ['THREATS ARE SHOWN BY COLOUR ONLY', 'TEETH ON WHAT CAN EAT YOU · DASHES ON WHAT YOU CAN EAT'],
+  assist: ['THE GAME AS MADE', 'SOFTER HITS · SLOWER LUNGES AND SHOTS · LONGER RECOVERY · MARKED ON THE RUN CARD', 'MUCH SOFTER HITS · MUCH SLOWER LUNGES AND SHOTS · MARKED ON THE RUN CARD'],
+};
+let setHint = null;
+function renderSettings() {
+  const two = LAND || W >= 720, sT = LAND ? H * .1 : H * .16, cw = two ? Math.min(300, W * .34) : Math.min(300, W - 64), gx = two ? cw / 2 + 36 : 0;
+  title('SETTINGS', sT, Math.min(40, W * .085) * UIS);
+  const head = (t, x, y) => { ctx.textBaseline = 'middle'; caption(t, x - cw / 2, y, .35, 9, 'left'); return y + 12; };
+  const row = (label, val, x, y, act, hint, steps) => {
+    const i = ui.length, sel = focus === i, size = 15 * UIS, h = size + 26, x0 = x - cw / 2, x1 = x + cw / 2, my = y + h / 2 + 1;
+    if (sel) setHint = hint;
+    ctx.font = `500 ${size}px ${SANS}`; ctx.textBaseline = 'middle'; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${Math.round(size * .26)}px`;
+    ctx.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.6)'; ctx.textAlign = 'left'; ctx.fillText(label, x0, my);
+    ctx.textAlign = 'right'; ctx.fillStyle = sel ? '#fff' : 'rgba(255,255,255,.45)'; ctx.fillText(val, x1 - (steps !== undefined ? 30 : 0), my);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    if (steps !== undefined) for (let k = 0; k < 2; k++) { const bx = x1 - 16 + k * 9, bh = 6 + k * 5; ctx.fillStyle = k < steps ? (sel ? '#fff' : 'rgba(255,255,255,.7)') : 'rgba(255,255,255,.16)'; ctx.fillRect(bx, my + 6 - bh, 5, bh); }   // a little 3-step slider
+    if (sel) { ctx.strokeStyle = rgba(mix(menuCol(), [255, 255, 255], .25), 1); ctx.lineWidth = 1.4; ctx.lineCap = 'round'; const ax = x0 - 12; ctx.beginPath(); ctx.moveTo(ax - 13, my); ctx.lineTo(ax, my); ctx.moveTo(ax - 4, my - 4); ctx.lineTo(ax, my); ctx.lineTo(ax - 4, my + 4); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,255,255,.07)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x0, y + h + .5); ctx.lineTo(x1, y + h + .5); ctx.stroke();
+    ui.push({ x: x0 - 20, y, w: cw + 40, h, act: () => { act(); saveSet(); focus = i; setHint = hint; } });
+    return y + h + (LAND ? 0 : 4);
+  };
+  const tog = (label, key, x, y, after) => row(label, SET[key] ? 'ON' : 'OFF', x, y, () => { SET[key] = !SET[key]; after && after(); }, null);
+  const y0 = sT + 34 * UIS;
+  let y = head('SOUND & SCREEN', W / 2 - gx, y0);
+  y = tog('MUSIC', 'music', W / 2 - gx, y, () => Mus.setMusic(SET.music));
+  y = tog('SOUND FX', 'sfx', W / 2 - gx, y, () => Mus.setSfx(SET.sfx));
+  y = tog('SCREEN SHAKE', 'shake', W / 2 - gx, y);
+  y = tog('GLOW', 'glow', W / 2 - gx, y);
+  const yL = y;
+  y = head('PLAY & ACCESS', W / 2 + gx, two ? y0 : y + 10);
+  const px = W / 2 + gx;
+  y = row('CONTROLS', SET.thumb ? 'ONE THUMB' : 'TWO STICKS', px, y, () => { SET.thumb = !SET.thumb; js_release(); }, SET_HINT.thumb[SET.thumb ? 1 : 0]);
+  y = row(SET.thumb ? 'STICK' : 'STICKS', SET.thumb ? (SET.swap ? 'RIGHT' : 'LEFT') : (SET.swap ? 'AIM LEFT' : 'AIM RIGHT'), px, y, () => { SET.swap = !SET.swap; js_release(); if (ms) { ms.cx = mH(); as.cx = aH(); } }, SET_HINT.side[0]);
+  y = row('DANGER MARKS', SET.marks ? 'ON' : 'OFF', px, y, () => { SET.marks = !SET.marks; }, SET_HINT.marks[SET.marks ? 1 : 0]);
+  y = row('ASSIST', AX.ASSIST_NAMES[SET.assist], px, y, () => { SET.assist = (SET.assist + 1) % 3; }, SET_HINT.assist[SET.assist], SET.assist);
+  y = Math.max(y, yL);
+  const by = btn('BACK', W / 2, y + (LAND ? 6 : 14), () => go(menuFrom), { w: 200 });
+  // what the chosen row does
+  if (setHint) {   // one line, or two halves at a ' · ' when it doesn't fit
+    const sz = LAND ? 8 : 9, yh = Math.min(H - (LAND ? 14 : 24), by + 10); ctx.textBaseline = 'middle';
+    ctx.font = `500 ${sz}px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = `${Math.round(sz * .32)}px`;
+    const wide = ctx.measureText(setHint).width > W - 32; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+    if (!wide) caption(setHint, W / 2, yh, .5, sz);
+    else { const p = setHint.split(' · '), k = Math.ceil(p.length / 2); caption(p.slice(0, k).join(' · '), W / 2, yh - 7, .5, sz); caption(p.slice(k).join(' · '), W / 2, yh + 8, .5, sz); }
+  }
+  if (focus >= ui.length) setHint = null;
 }
 
 // ------------------------------------------------------------------ main loop

@@ -6,6 +6,7 @@
 // game.js hands in G (live getters plus spawnFood / spawnFish / hurt) and keeps one state object per scale.
 import { TAU, PI, ARENA, rnd, clamp, ease, rgba, mix } from './util.js';
 import { COL, TIERS, FORMS } from './data.js';
+import { teeth } from './access.js';
 import { R, drawForm } from './render/forms.js';
 
 export const EVENTS = {
@@ -132,4 +133,5 @@ export function drawEvents(G, S) {
   drawForm(e.form, e.x, e.y, e.R, T * .35, e.dir, e.seed, a * .24, [40, 40, 60], .35);   // dim and cooled: it belongs to a bigger world
   ctx.setLineDash([10 * LW, 10 * LW]); ctx.lineDashOffset = T * 30 * LW; ctx.strokeStyle = rgba(COL.danger, .35 * a); ctx.lineWidth = 1.5 * LW;
   ctx.beginPath(); ctx.arc(e.x, e.y, hw, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  if (G.marks) teeth(ctx, e.x, e.y, hw, LW, T, a, .5, e.seed);   // danger marks: its body hurts
 }

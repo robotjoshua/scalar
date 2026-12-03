@@ -22,6 +22,7 @@ import { COL, TIERS } from './data.js';
 import { MESH, mat } from './geom/meshes.js';
 import { R, drawForm, drawMesh } from './render/forms.js';
 import { apexBody } from './render/species.js';
+import { teeth } from './access.js';
 import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
@@ -58,6 +59,7 @@ function wallT(b, a) { const ux = Math.cos(a), uy = Math.sin(a), pu = b.x * ux +
 const GEST = b => Math.max(2.2, 2.8 - .3 * b.L), OPEN_T = 6, FIRE_T = 3.4;
 const hyp = Math.hypot;
 const LUNGE_T = .5;
+const lungeT = G => LUNGE_T / (G.assist ? G.assist.lunge : 1);   // ASSIST (src/access.js): the same lane, covered more slowly
 
 export const bossKind = ti => TIERS[ti].boss || 'chaser';
 
@@ -117,7 +119,7 @@ export function onWeakHit(G, b, p) {
 
 // ------------------------------------------------------------------ update
 function shoot(G, b, x, y, a, k = 1, life = 5) {
-  const sp = 230 * b.S ** .35 * (1 + .12 * b.L) * k, r = 10 * b.S ** .5;
+  const sp = 230 * b.S ** .35 * (1 + .12 * b.L) * k * (G.assist ? G.assist.bullet : 1), r = 10 * b.S ** .5;   // (ASSIST slows them)
   G.bBullets.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, life });
 }
 const live = b => b.pts.filter(p => p.hp > 0);
@@ -236,8 +238,8 @@ const UPDATE = {
       b.lx = b.x; b.ly = b.y;
       if (b.pt >= Math.max(.75, 1.1 - .15 * b.L)) { b.ph = 'lunge'; b.pt = 0; Mus.dash(); G.shake = Math.max(G.shake, .35); }
     } else if (b.ph === 'lunge') {
-      const sp = b.len / LUNGE_T; b.vx = Math.cos(b.dir) * sp; b.vy = Math.sin(b.dir) * sp;
-      if (b.pt >= LUNGE_T) { b.ph = 'recover'; b.pt = 0; b.vx *= .35; b.vy *= .35; }
+      const sp = b.len / lungeT(G); b.vx = Math.cos(b.dir) * sp; b.vy = Math.sin(b.dir) * sp;
+      if (b.pt >= lungeT(G)) { b.ph = 'recover'; b.pt = 0; b.vx *= .35; b.vy *= .35; }
     } else {   // recover / stun: it turns slowly, so its back stays open to you
       const damp = Math.exp(-dt * 3); b.vx *= damp; b.vy *= damp;
       if (b.pt > 1) b.h += clamp(angDiff(aP, b.h), -dt * .45, dt * .45);   // skids first, then turns back to you
@@ -366,6 +368,7 @@ function drawSize(G, b) {
   ctx.setLineDash(prey ? [] : [11 * LW, 7 * LW]); ctx.lineDashOffset = -T * 18 * LW;
   ctx.strokeStyle = rgba(COL.wht, (prey ? 1 : .85) * pulse * ba); ctx.lineWidth = (prey ? 4 : 2.6) * LW;
   ctx.beginPath(); ctx.arc(b.x, b.y, rr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+  if (G.marks && !prey) teeth(ctx, b.x, b.y, b.r * 1.02, LW, T, ba, b.kind === 'chaser' && b.ph === 'lunge' ? 1 : .5, b.seed);   // danger marks: it can eat you
   const nb = broken(b), np = b.pts.length, step = Math.min(.4, 17 * LW / rr), s = 6 * LW;
   ctx.lineWidth = 1.5 * LW; ctx.strokeStyle = rgba(COL.wht, .95 * ba); ctx.fillStyle = rgba(COL.wht, ba);
   for (let i = 0; i < np; i++) {
@@ -421,7 +424,7 @@ function drawBody(G, b) {
     if (b.ph === 'wind' || b.ph === 'lunge') {
       // the lane it will lunge down: locked, drawn, filling up as it winds
       const ux = Math.cos(b.dir), uy = Math.sin(b.dir), nx = -uy, ny = ux, hw = b.r * .8, x0 = b.lx, y0 = b.ly, L = b.len;
-      const la = (b.ph === 'lunge' ? 1 - b.pt / LUNGE_T : .35 + .65 * wind) * ba;
+      const la = (b.ph === 'lunge' ? 1 - b.pt / lungeT(G) : .35 + .65 * wind) * ba;
       ctx.setLineDash([18 * LW, 9 * LW]); ctx.lineDashOffset = -T * 160 * LW; ctx.lineWidth = 2.6 * LW; ctx.strokeStyle = rgba(COL.danger, la);
       ctx.beginPath(); for (const s of [-1, 1]) { ctx.moveTo(x0 + nx * hw * s, y0 + ny * hw * s); ctx.lineTo(x0 + ux * L + nx * hw * s, y0 + uy * L + ny * hw * s); } ctx.stroke(); ctx.setLineDash([]);
       const Lf = L * (b.ph === 'lunge' ? 1 : wind);   // the lane fills up as it winds (flat quad: the GPU context has no linear gradients)
