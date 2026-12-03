@@ -254,7 +254,7 @@ export const Mus = (() => {
   // Measured alone (loudness over the sound's own length, music at about -21 dBFS): shots, zap, dash, bump about -32,
   // pickup -36 (Bob: food was overwhelming everything; it fires constantly), weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
   // the flip and kill stingers -22. test/audio.html re-measures with Mus._sfx / Mus._weapon.
-  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: 6.5, dash: 21.5, shot: 19, zap: 26.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1 };
+  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: -2, dash: 21.5, shot: 19, zap: 1.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1, clank: 5, crack: 4, boom: -2.8 };
   const WEAPON_DB = [13.5, 21.5, 18.5, 12.5, 17, 11, 19.5, 1.5, 12, 13, 9, -4, 15.5, 14];
   function via(name, db, f) {
     const k = name + ':' + db; let n = trimNodes[k];
@@ -418,6 +418,37 @@ export const Mus = (() => {
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + att); e.gain.exponentialRampToValueAtTime(.0001, t + dur);
     o.connect(e); e.connect(cur); o.start(t); o.stop(t + dur + .02);
     if (click) noise(t, .012, g * click, 6000, noiseBuf, .7);
+  }
+  // Hits (2026-12-02, Bob: "hit sounds need to be improved"). The old hit was a 90 Hz saw under a 400 Hz hiss, which a
+  // phone speaker barely plays, and it also stood for every boss attack; shots landing were a 60 ms hiss. Now each hit
+  // says what happened, pitched in the scale's key and up where a phone is loud. hi(n): that note of the key, lifted
+  // into octaves at or above MIDI lo.
+  const hi = (n, lo = 64) => { let m = base() + n; while (m < lo) m += 12; return mtof(m); };
+  function hurtSnd(t) {   // you were hit: a crack, a thud that falls, a sour interval sliding down, grit
+    noise(t, .035, .55, 2600, noiseBuf, .9);
+    pop(t, hi(0, 55), .6, .16, 0, 3.4, .002);
+    pluck(hi(0, 66), t + .012, .24, .26, 'square', false, .5, .003);
+    pluck(hi(6, 66), t + .012, .24, .16, 'square', false, .5, .003);   // a tritone above: it sounds wrong on purpose
+    noise(t + .01, .2, .16, 1100, noiseBuf, 1.3);
+  }
+  function zapSnd(t) {   // your shot lands: a crisp tick, a step of the key that wanders a little so rapid fire isn't a machine
+    const m = S().mode, n = deg(m, (Math.random() * 3 | 0) * 2);
+    pop(t, hi(n, 76), .4, .045, .7, 1.8, .001);
+  }
+  function clankSnd(t) {   // a weak point takes a hit: armour, two bright partials that don't agree, and a click
+    const f = hi(0, 79);
+    pluck(f, t, .12, .22, 'triangle', false, 0, .001); pluck(f * 2.76, t, .07, .12, 'triangle', false, 0, .001);
+    noise(t, .015, .35, 4500, noiseBuf, .8);
+  }
+  function crackSnd(t) {   // a weak point breaks: a shatter, debris, a pop that falls two octaves, a bright fifth
+    noise(t, .09, .6, 3200, noiseBuf, .8); noise(t + .02, .35, .22, 800, noiseBuf, 1);
+    pop(t, hi(0, 55), .8, .25, .4, 4, .002);
+    pluck(hi(12, 72), t + .05, .3, .2, 'triangle', true); pluck(hi(19, 72), t + .05, .3, .15, 'triangle', true);
+  }
+  function boomSnd(t) {   // the apex attacks (slams, bursts, fires, spits): deep and wide, nothing sour, not you
+    pop(t, hi(0, 52), .7, .32, .3, 3);
+    pluck(hi(0, 60), t, .3, .24, 'square', false, .5, .004); pluck(hi(7, 60), t, .26, .14, 'square', false, .5, .004);
+    noise(t, .38, .24, 950, noiseBuf, .8);
   }
   function drum(buf, t, g, hp, out, rate = 1) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -625,7 +656,10 @@ export const Mus = (() => {
     },
     eat() { if (!gate('eat', 0.06)) return; via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); }); },   // pop-pop
     build() { if (!gate('build', 0.15)) return; via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
-    hit() { if (!gate('hit', 0.12)) return; via('hit', SFX_DB.hit, () => { const t = now(); pluck(90, t, .4, .25, 'sawtooth', false); noise(t, .3, .12, 400); }); },
+    hit() { if (!gate('hit', 0.12)) return; via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
+    boom() { if (!gate('boom', 0.15)) return; via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
+    clank() { if (!gate('clank', 0.05)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
+    crack() { if (!gate('crack', 0.2)) return; via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
     dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .18, .06, 3000); }); },
     shot() { if (!gate('shot', 0.05)) return; via('shot', SFX_DB.shot, () => { const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); }); },
     // weapon shots: short and dry. Long pitch sweeps through the echo stacked into a siren under rapid fire
@@ -648,7 +682,7 @@ export const Mus = (() => {
         case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
       } });
     },
-    zap() { if (!gate('zap', 0.04)) return; via('zap', SFX_DB.zap, () => { noise(now(), .06, .04, 5000); }); },
+    zap() { if (!gate('zap', 0.04)) return; via('zap', SFX_DB.zap, () => zapSnd(now())); },   // a shot lands on something
     power() { if (!gate('power', 0.2)) return; via('power', SFX_DB.power, () => { const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); }); },
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
     catch(rare) { if (!gate('catch', 0.3)) return; via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },

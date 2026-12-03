@@ -25,11 +25,13 @@ export function updateEvents(G, S, dt) {
   if (G.busy || (S.next -= dt) > 0) return;
   startEvent(G, S);
 }
-// k: force one (test hook); otherwise the next from a shuffled bag, skipping the shadow while the apex is alive
+// k: force one (test hook); otherwise the next from a shuffled bag. While the apex is alive only the bloom (food) may
+// start: a migration dropped 9 fish into the fight and the shadow is too much on top of it (2026-12-02, Bob: "too many
+// enemies are spawning during boss fight")
 export function startEvent(G, S, k) {
   if (!k) {
     if (!S.bag.length) { S.bag = KINDS.slice(); for (let i = S.bag.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [S.bag[i], S.bag[j]] = [S.bag[j], S.bag[i]]; } }
-    const i = S.bag.findIndex(q => !(q === 'shadow' && G.boss));
+    const i = S.bag.findIndex(q => !G.boss || q === 'bloom');
     if (i < 0) { S.next = 6; return; }
     k = S.bag.splice(i, 1)[0];
   }
