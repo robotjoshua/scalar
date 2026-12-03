@@ -18,7 +18,7 @@
 // Every boss keeps the shared weak-point list (pts) and the HUD health bar (sum of hp).
 // game.js hands in G: live getters for the state this module reads, plus hit/burst/ring/eR.
 import { TAU, PI, ARENA, R0, rnd, clamp, ease, angDiff, rgba, mix } from './util.js';
-import { COL, TIERS } from './data.js';
+import { COL, TIERS, HARD } from './data.js';
 import { MESH, mat } from './geom/meshes.js';
 import { R, drawForm, drawMesh } from './render/forms.js';
 import { apexBody } from './render/species.js';
@@ -80,7 +80,7 @@ export function makeBoss(G, land) {
   }
   const n = NPTS;   // three weak points, three chunks: the ring shows a notch for each
   // generated scales (past GALAXY) keep their bosses short: GALAXY-level health at most, scaled by bossK
-  const hp = 10 * (1 + .3 * L) * (1 + Math.min(ti, 13) * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1) * (TIERS[ti].bossK || 1) * HP_K;
+  const hp = 10 * (1 + .3 * L) * (1 + Math.min(ti, 13) * .06) * HPK[kind] * (kind === 'turret' ? 4 / n : 1) * (TIERS[ti].bossK || 1) * HP_K * HARD.apexHp;
   const pts = Array.from({ length: n }, (_, i) => ({ a: kind === 'chaser' ? (n > 1 ? (i / (n - 1) - .5) * 1.25 : 0) : i * TAU / n, hp, max: hp, hitT: 0 }));
   return {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
@@ -119,7 +119,7 @@ export function onWeakHit(G, b, p) {
 
 // ------------------------------------------------------------------ update
 function shoot(G, b, x, y, a, k = 1, life = 5) {
-  const sp = 230 * b.S ** .35 * (1 + .12 * b.L) * k * (G.assist ? G.assist.bullet : 1), r = 10 * b.S ** .5;   // (ASSIST slows them)
+  const sp = 230 * HARD.bullet * b.S ** .35 * (1 + .12 * b.L) * k * (G.assist ? G.assist.bullet : 1), r = 10 * b.S ** .5;   // (ASSIST slows them)
   G.bBullets.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, life });
 }
 const live = b => b.pts.filter(p => p.hp > 0);

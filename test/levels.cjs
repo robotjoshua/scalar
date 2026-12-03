@@ -50,7 +50,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   // 2. deep generated scales, on both renderers
   let okDeep = true;
-  for (const t of (process.env.DEEP || '14,50,200,999').split(',').map(Number)) for (const seed of [1, 4242]) for (const r of ['', '&canvas2d']) {
+  // (LEVELS_ONLY=1 skips this part)
+  for (const t of (process.env.DEEP || (process.env.LEVELS_ONLY ? '' : '14,50,200,999')).split(',').filter(Boolean).map(Number)) for (const seed of [1, 4242]) for (const r of ['', '&canvas2d']) {
     const q = await page(`/?tier=${t}&seed=${seed}${r}`); await sleep(1200);
     const i0 = await info(q);
     await apex(q);

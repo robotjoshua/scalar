@@ -5,7 +5,7 @@
 // one LAW: a rule of that reality that changes how you move or eat.
 // Generated scales are appended to the same tables the hand-made ones live in (TIERS, CURVE, HZ,
 // WEAPONS, FORMS, BOSS_NAMES, PIECE, Mus.scales), so the rest of the game reads them by index as usual.
-import { PIECE, FORMS, SPECIAL_ENEMY, TIERS, NT, CURVE, HZ, WEAPONS, BOSS_NAMES } from '../data.js';
+import { PIECE, FORMS, SPECIAL_ENEMY, TIERS, NT, CURVE, HZ, WEAPONS, BOSS_NAMES, harden } from '../data.js';
 import { makeSpecies, hash } from '../render/species.js';
 import { Mus } from '../audio/music.js';
 
@@ -97,8 +97,8 @@ function grow() {
   // difficulty: a gentle climb, a peak every fourth scale and a breather after it
   // (BEYOND is loop 2 or later, which already adds +6 goal, +1 hunter and faster enemies)
   const peak = k % 4 === 3, rest = k > 0 && k % 4 === 0, d = Math.min(k, 10);
-  CURVE.push({ goal: 34 + 2 * Math.min(k, 6) + (peak ? 6 : 0) - (rest ? 4 : 0), ne: 6 + (peak ? 2 : 0) - (rest ? 1 : 0), lo: 4.5, hi: 14 + d + (peak ? 4 : 0),
-    spd: (.86 + .012 * d) * (peak ? 1.1 : 1) * (rest ? .92 : 1), lunge: peak ? 2.4 : 2.1, cd: peak ? 3.2 : 3.9, grav: 1, prey: rest || k === 0 ? 2 : 1, peak: peak ? 1 : 0 });
+  CURVE.push(harden({ goal: 34 + 2 * Math.min(k, 6) + (peak ? 6 : 0) - (rest ? 4 : 0), ne: 6 + (peak ? 2 : 0) - (rest ? 1 : 0), lo: 4.5, hi: 14 + d + (peak ? 4 : 0),
+    spd: (.86 + .012 * d) * (peak ? 1.1 : 1) * (rest ? .92 : 1), lunge: peak ? 2.4 : 2.1, cd: peak ? 3.2 : 3.9, grav: 1, prey: rest || k === 0 ? 2 : 1, peak: peak ? 1 : 0 }, i, .5));
 
   // terrain
   const hk = pick(HZK);

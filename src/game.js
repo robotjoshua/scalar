@@ -1,6 +1,6 @@
 // SCALAR: game state, rules, input, and the frame. Rendering goes through ./engine/gl.js.
 import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix } from './util.js';
-import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, CURVE, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS } from './data.js';
+import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, CURVE, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS, HARD } from './data.js';
 import { resetGen, ensureScale, LAWS } from './gen/scales.js';
 import { EVENTS, newEvents, updateEvents, startEvent, fishHeading, eventMark, drawEvents } from './events.js';
 import { MESH, mat } from './geom/meshes.js';
@@ -172,7 +172,7 @@ function spawnEnemy(mass, at) {
 // plus one per loop); during the apex fight that count is FIGHT_POP of it, so the arena thins out round the apex.
 // Brood and school fish never earn a replacement, and in the fight replacements are sized from your mass when the
 // apex arrived (boss.a0), not your current mass, so growing can't feed itself.
-const FIGHT_POP = .6;
+const FIGHT_POP = .75;   // (.6 until 2026-12-03, Bob: "we need to increase our difficulty, it was too easy")
 const popWant = () => { const n = CURVE[tier].ne + (loop - 1); return boss ? Math.ceil(n * FIGHT_POP) : n; };
 const popNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.brood && !e.school) n++; return n; };
 function refill(k) { if (bossDead || popNow() >= popWant()) return; spawnEnemy((boss ? boss.a0 : P.mass) * k); }
@@ -568,7 +568,7 @@ function update(rdt) {
 
   // --- enemies
   const C = CURVE[tier], base = (130 + 10 * Math.min(tier, 7)) * C.spd * (1 + .22 * (loop - 1)) * (TIERS[tier].gravity ? .45 : 1);
-  const range = 460 + 80 * (loop - 1), lure = EV.cur && EV.cur.k === 'bloom' && EV.cur.t > 3 && EV.cur.t < EV.cur.dur * .8 ? EV.cur : null;   // (you get a head start)
+  const range = HARD.range + 80 * (loop - 1), lure = EV.cur && EV.cur.k === 'bloom' && EV.cur.t > 3 && EV.cur.t < EV.cur.dur * .8 ? EV.cur : null;   // (you get a head start)
   for (const e of enemies) {
     if (e.dead) continue;
     const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
@@ -1044,14 +1044,14 @@ function hit(e) {
   for (const h of held) pieces.push({ type: h.type, x: P.x + Math.cos(h.a) * 50, y: P.y + Math.sin(h.a) * 50, vx: Math.cos(h.a) * 180, vy: Math.sin(h.a) * 180, r: 20, seed: rnd(0, 9), born: 1 });
   held = []; combo = 0;
   if (TIERS[tier].ordered) recipe = TIERS[tier].recipe(loop);
-  if (boss && P.mass <= boss.floor + .05) rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht });   // at the floor: knocked back, nothing lost
-  else if (P.mass <= 1.15) loseLife();
+  if (boss && P.mass <= boss.floor + .05) { if (HARD.floorLife && !SET.assist) loseLife(); else rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht }); }   // at the apex's floor: since 2026-12-03 a hit there costs a life (it used to cost nothing; still nothing with ASSIST on)
+  else if (P.mass <= HARD.lifeAt) loseLife();
   else if (boss) {   // apex fight: a chunk of you tears off; get it back before it does
-    const m0 = P.mass; shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss); boss.hits++;
+    const m0 = P.mass; shrink(Math.max(.6, P.mass * HARD.hitK * (.7 ** mu('skin'))) * AS().loss); boss.hits++;
     if (m0 - P.mass > .05) addChunk({ x: P.x, y: P.y, a: a + rnd(-.5, .5), sp: 460 * (P.r / R0) ** .35, m: (m0 - P.mass) * .7 / GROW, own: 'you' });
   } else {
-    shrink(Math.max(.6, P.mass * .22 * (.7 ** mu('skin'))) * AS().loss);
-    for (let i = 0; i < 8; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
+    shrink(Math.max(.6, P.mass * HARD.hitK * (.7 ** mu('skin'))) * AS().loss);
+    for (let i = 0; i < HARD.spill; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
 }
 // eaten at minimum size: a life is gone and the scale starts over (with the score it started with)
