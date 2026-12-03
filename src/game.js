@@ -82,6 +82,7 @@ let EV = newEvents();   // level events (src/events.js): bloom, migration, shado
 let boss = null, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
+let zoom = null, speck = null, orbs = [];   // the zoom between scales, the old world as a speck, mutation orbs (scale zoom, below)
 // first-run tutorial: three in-world labels (EAT, AVOID, COLLECT), each shown once ever
 let tutSeen = {}, tutL = null;
 try { tutSeen = JSON.parse(localStorage.getItem('scalar_tut') || '{}') || {}; } catch (e) {}
@@ -177,7 +178,7 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
   tier = from; loop = lp; score = sc; levelScore = sc; state = 'play'; introduced = new Set(); inv = keep.slice(0, 3 + (mm.cell || 0));
   practice = !!run.practice; lives = clamp(Math.round(run.lives) || LIVES, 1, LIVES); runT = scaleT0 = run.time || 0;
   overT = clearT = lifeFlash = 0; clearCard = runCard = null; inGameMenu = false; runBest0 = best;
-  setupTier(true); trans = null; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
+  setupTier(true); trans = null; zoom = speck = null; orbs = []; armed = false; VS = K; banner = 'w:' + tier; bannerT = 2.4;
   saveRun();
 }
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
@@ -312,6 +313,7 @@ function update(rdt) {
   if (freeze > 0) { freeze -= rdt; return; }
   if (slow > 0) slow -= rdt;
   const dt = rdt * (slow > 0 ? .35 : 1);
+  if (zoom && zoomHold(rdt)) return;   // the zoom between scales holds the new one still at first
 
   if (trans) {
     trans.t += rdt;
@@ -585,7 +587,7 @@ function update(rdt) {
   if (!boss && !bossDead && P.mass >= APEX()) spawnBoss();
   if (boss) updateBoss(dt);
   if (chunks.length) updateChunks(dt);
-  if (bossDead > 0 && (bossDead -= dt) <= 0) levelClear();
+  if (bossDead > 0) { const z = zoomable(); if (z) pullBack(rdt); if ((bossDead -= dt) <= (z ? .6 : 0)) { bossDead = 0; if (z) zoomStart(); else levelClear(); } }   // past GALAXY: the end card
   if (clearT > 0) { P.inv = Math.max(P.inv, .5); if ((clearT -= rdt) <= 0) { clearCard = null; offerMutations(); } }
   updateHazards(dt); updateAllies(dt); updateEvents(G, EV, dt);
   tierT += dt;
@@ -594,6 +596,7 @@ function update(rdt) {
     earlyPrey = true;
     if (!enemies.some(e => P.r > e.r * 1.08 && Math.hypot(e.x - P.x, e.y - P.y) < 450)) spawnPrey(P.h + rnd(-.5, .5), rnd(220, 280));
   }
+  if (zoom || speck || orbs.length) zoomLive(dt);
   tutUpdate(dt);
 }
 
@@ -745,7 +748,7 @@ const G = {
   hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
   hit: e => hit(e), burst, ring: r => rings.push(r), eR,
-  get species() { return species; }, get busy() { return !!trans || bossDead > 0 || clearT > 0 || overT > 0; },
+  get species() { return species; }, get busy() { return !!trans || !!zoom || bossDead > 0 || clearT > 0 || overT > 0; },
   spawnFood, hurt: (x, y) => hazardHit(x, y, .1),
   spawnFish(m, x, y, school, form) { spawnEnemy(m, [x, y]); const e = enemies[enemies.length - 1]; e.school = school; e.sp = form; e.h = e.wander = school.dir; e.born = 0; return e; },
   announce(k) { banner = 'e:' + k; bannerT = 2.4; Mus.rise(); },
@@ -1383,13 +1386,16 @@ function render() {
   const scale = 1, alpha = 1, pA = overT > 0 ? 0 : 1;
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
   const targetVS = lerp(followVS, bossView.vs, ease(clamp(bossCam, 0, 1)));
-  VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);
+  if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);   // the zoom between scales drives VS itself
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.scale(VS * scale, VS * scale); ctx.translate(-cam.x, -cam.y);
   ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
   R.LW = 1 / (VS * scale); A = alpha;
-  if (alpha > .01 || pA > .01) drawWorld(tier, pA);
+  if (zoom) { A = ease(clamp(1 - Math.log(VS / K) / 1.4, 0, 1)); if (A > .01) drawWorld(tier, pA * A); A = 1; }   // the new scale fades in as the camera reaches it
+  else if (alpha > .01 || pA > .01) drawWorld(tier, pA);
+  if (speck) drawSpeck();
+  if (orbs.length) drawOrbs();
   ctx.restore(); A = 1; R.LW = 1;
   ctx.globalCompositeOperation = 'source-over';
 
@@ -1406,7 +1412,8 @@ function render() {
   if (trans && trans.kind === 'warp') renderWarp(trans.t / trans.dur);
   gfx.end({ glow: SET.glow, vig: true, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
-  renderHUD();
+  if (zoom) renderZoomHUD(); else renderHUD();
+  if (speck || orbs.length) zoomLabels();
   if (state !== 'play') renderMenus(true);
 }
 function overlay() {
@@ -2096,6 +2103,239 @@ function renderMenus(overGame = false) {
 }
 
 // ------------------------------------------------------------------ main loop
+// ------------------------------------------------------------------ scale zoom
+// (2026-12-02, Bob: make the move between scales one continuous zoom-out, the game's signature moment.)
+// Eat the apex and the camera keeps pulling back: the arena you conquered shrinks to a speck, the speck is a bite
+// of food in the next scale, and you carry on there as the small newcomer, in control before the zoom settles.
+// The level-end card is a quiet caption during the pull-back and EVOLVE's three mutations are orbs in the new
+// scale that you swim into (MUTS underneath). Everything is drawn in the new scale's coordinates: the old arena
+// lives inside the speck, scaled by SPECK_R / ARENA (`speck.snap`, a snapshot taken as the zoom starts).
+// GALAXY keeps its own hand-off into the generated scales (levelClear → offerMutations → levelUp).
+const ZOOM_T = 3.4, ZOOM_LIVE = .62, SPECK_R = 12, PULL = .22, ZOOM_C = .18;
+const zoomable = () => tier !== NT - 1;
+const zoomU = () => zoom ? clamp(zoom.t / ZOOM_T, 0, 1) : 1;
+const zoomE = u => (1 - ZOOM_C) * u * u * (3 - 2 * u) + ZOOM_C * u;   // log-zoom progress: starts at the pull-back's speed
+// while the apex is swallowed the camera already drifts out (render leaves VS alone)
+function pullBack(rdt) { VS *= Math.exp(-rdt * PULL); }
+function zoomStart() {
+  const ti = tier, TI = TIERS[ti];
+  const snap = { ti, col: TI.col, name: TI.name, ang: 0, c0x: cam.x, c0y: cam.y, P: { x: P.x, y: P.y, r: P.r, h: P.h },
+    en: enemies.filter(e => !e.dead).map(e => ({ x: e.x, y: e.y, r: e.r, h: e.h, seed: e.seed, sp: e.sp, edible: P.r > e.r * 1.08 })),
+    food: foods.filter(f => !f.dead).map(f => ({ x: f.x, y: f.y, r: f.r, seed: f.seed })),
+    pc: pieces.map(p => ({ type: p.type, x: p.x, y: p.y, r: p.r, seed: p.seed })),
+    al: allies.map(a => ({ x: a.x, y: a.y, h: a.h })), hz: hazards.slice(), dust, streaks, parts, rings };
+  const card = { name: apexStat ? apexStat.name + '  EATEN' : TI.name + '  CLEAR', gain: score - levelScore + 1000 * loop, fight: apexStat ? apexStat.t : 0, time: runT - scaleT0, from: TI.scale };
+  const vs0 = VS, k = SPECK_R / ARENA;
+  // what levelUp does, without the ghosts and the morph (the zoom is the transition)
+  score += 1000 * loop; saveBest(); scaleT0 = runT;
+  tier++;
+  levelScore = score; saveRun(); if (tier > unlocked && tier < NT && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
+  setupTier(true);
+  const sx = 0, sy = H * .24 / K;   // the speck sits just below you once the camera settles
+  speck = { x: sx, y: sy, r: SPECK_R, snap, t: 0 };
+  zoom = { t: 0, z0: vs0 / k, c0x: sx + snap.c0x * k, c0y: sy + snap.c0y * k, card, to: TIERS[tier].scale };
+  orbs = []; ghosts = []; ghostT = 0; morph = null; bannerT = 0;
+  Mus.rise();
+}
+// the camera: zoom (log space) from the old view down to the new scale's, and slide from the old arena to you
+function zoomCam() {
+  const u = zoomU(), e = zoomE(u);
+  VS = Math.exp(lerp(Math.log(zoom.z0), Math.log(K), e));
+  const a = ease(clamp(u / .45, 0, 1)), b = ease(clamp((u - .4) / .6, 0, 1));
+  cam.x = lerp(lerp(zoom.c0x, speck.x, a), P.x + (cam.lx || 0), b);
+  cam.y = lerp(lerp(zoom.c0y, speck.y, a), P.y + (cam.ly || 0), b);
+}
+// the first part of the zoom holds the new scale still; returns true while it does
+function zoomHold(rdt) {
+  zoom.t += rdt;
+  const s = speck.snap;
+  for (const p of s.parts) { p.x += p.vx * rdt; p.y += p.vy * rdt; p.vx *= .94; p.vy *= .94; p.life -= rdt; }
+  s.parts = s.parts.filter(p => p.life > 0); s.rings = s.rings.filter(r => (r.t += rdt) < r.dur);
+  if (zoom.t >= ZOOM_T) { zoom = null; return false; }
+  if (zoom.t / ZOOM_T < ZOOM_LIVE) { zoomCam(); return true; }
+  return false;
+}
+// every frame of normal play while any of it is around: camera, the speck (food), the orbs (mutations)
+function zoomLive(dt) {
+  if (zoom) {
+    const u = zoomU();
+    if (!zoom.orbs && u >= ZOOM_LIVE) { zoom.orbs = true; placeOrbs(); }
+    if (!zoom.ban && u >= .8) { zoom.ban = true; banner = 'w:' + tier; bannerT = 2.4; }
+    zoomCam();
+  }
+  if (speck) {
+    speck.t += dt;
+    if (!zoom) { speck.snap.ang += dt * .15; speck.x += Math.cos(speck.t * .5) * 5 * dt; speck.y += Math.sin(speck.t * .37) * 5 * dt; }
+    if (zoomU() > .9 && Math.hypot(P.x - speck.x, P.y - speck.y) < P.r + speck.r * .6) eatSpeck();
+  }
+  for (const o of orbs) {
+    o.born = Math.min(1, o.born + dt * 1.4);
+    if (o.gone) { o.fade -= dt * 2.2; continue; }
+    const d = Math.hypot(P.x - o.x, P.y - o.y), far = Math.max(W, H) * .62 / VS;
+    if (d > far) { o.x += (P.x - o.x) / d * 90 * dt; o.y += (P.y - o.y) / d * 90 * dt; }   // they never get lost
+    if (o.born > .6 && d < P.r + o.r * .7) takeOrb(o);
+  }
+  if (orbs.length) orbs = orbs.filter(o => !o.gone || o.fade > 0);
+}
+function eatSpeck() {
+  const s = speck; speck = null;
+  feed(.3); score += 100 * (tier + 1) * loop; Mus.eat(); shake = Math.max(shake, .3); buzz(.2, .4, 80);
+  burst(s.x, s.y, s.snap.col, 26, 240, .6); burst(s.x, s.y, COL.wht, 10, 160, .4);
+  rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .8, col: s.snap.col });
+}
+// EVOLVE in the world: three orbs in an arc above you, the same draw as offerMutations
+function placeOrbs() {
+  const keys = Object.keys(MUTS).filter(k => !(k === 'escort' && allyCount() >= 5));
+  for (let i = keys.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [keys[i], keys[j]] = [keys[j], keys[i]]; }
+  // in a shallow arc above you, clear of the sticks and buttons (screen fractions, at the new scale's zoom)
+  const at = [[-.21, -.17], [0, -.25], [.21, -.17]];
+  orbs = keys.slice(0, 3).map((k, i) => ({ k, x: P.x + at[i][0] * W / K, y: P.y + at[i][1] * H / K, r: 24, born: 0, seed: i * 2.1 }));
+}
+function takeOrb(o) {
+  const k = o.k; muts[k] = mu(k) + 1; Mus.build(); Mus.power();
+  if (k === 'cell' && inv.length < 3 + mu('cell')) { inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]); usePulse = .6; }
+  if (k === 'escort') makeAllies();
+  for (const q of orbs) { q.gone = true; q.fade = 1; } o.took = true;
+  burst(o.x, o.y, mix(TIERS[tier].col, COL.wht, .4), 30, 260, .6); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: COL.wht });
+  banner = 's:EVOLVED  ·  ' + MUTS[k][0]; bannerT = 2.4; shake = Math.max(shake, .3);
+  saveRun();
+}
+// ---- drawing (world: inside render's camera transform)
+function drawSpeck() {
+  const s = speck.snap, k = speck.r / ARENA, so = VS * k, sr = ARENA * so, a = A, c = s.col, u = zoomU(), STI = TIERS[s.ti];
+  ctx.save(); ctx.translate(speck.x, speck.y); if (s.ang) ctx.rotate(s.ang); ctx.scale(k, k);
+  const LW = R.LW; R.LW = 1 / so;
+  const ox = (cam.x - speck.x) / k, oy = (cam.y - speck.y) / k, vx = (W / 2 + 40) / so, vy = (H / 2 + 40) / so;
+  const inV = (x, y, r) => sr < Math.max(W, H) || (Math.abs(x - ox) < vx + r && Math.abs(y - oy) < vy + r);
+  const dot = (x, y, px, col, al) => { const d = px / so; ctx.fillStyle = rgba(col, al); ctx.fillRect(x - d / 2, y - d / 2, d, d); };
+  // small: the whole world glows as one speck of light
+  if (sr < 90) {
+    const q = 1 - sr / 90, g = ctx.createRadialGradient(0, 0, 0, 0, 0, ARENA * 2.2);
+    g.addColorStop(0, rgba(mix(c, COL.wht, .4), .45 * a * q)); g.addColorStop(.45, rgba(c, .12 * a * q)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA * 2.2, 0, TAU); ctx.fill();
+  }
+  // the old background (dust, currents, terrain) thins out as it pulls away
+  const bgA = a * clamp(1 - u / .35, 0, 1);
+  if (bgA > .01) {
+    for (const d of s.dust) {
+      const pf = .25 + d.z * .75, x = d.x + s.c0x * (1 - pf), y = d.y + s.c0y * (1 - pf), q = d.s * (1.4 - d.z) * R.LW * 1.6;
+      if (!inV(x, y, 0)) continue;
+      ctx.fillStyle = rgba(mix(c, COL.wht, .3), (.12 + d.z * .35) * bgA); ctx.fillRect(x - q / 2, y - q / 2, q, q);
+    }
+    ctx.strokeStyle = rgba(c, .22 * bgA); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
+    for (const q of s.streaks) { if (q.px === undefined) continue; const dx = q.x - q.px, dy = q.y - q.py; ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - dx * 6, q.y - dy * 6); }
+    ctx.stroke();
+    for (const h of s.hz) {
+      ctx.strokeStyle = rgba(h.col, .5 * bgA); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath();
+      if (h.kind === 'zap' || h.kind === 'wall') { ctx.moveTo(h.x1, h.y1); ctx.lineTo(h.x2, h.y2); } else if (inV(h.x, h.y, h.r)) ctx.arc(h.x, h.y, h.r, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = rgba(c, .6 * a); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
+  if (sr > 25) {
+    for (const f of s.food) { if (!inV(f.x, f.y, f.r)) continue; const pr = f.r * so; if (pr > 3.5) drawFood(s.ti, f.x, f.y, f.r, T, f.seed, STI.food, a); else dot(f.x, f.y, Math.max(1, pr * 1.3), STI.food, .7 * a); }
+    for (const p of s.pc) { if (!inV(p.x, p.y, p.r)) continue; const pr = p.r * so; if (pr > 4) drawPiece(p.type, p.x, p.y, p.r, T, p.seed, a * .5); else dot(p.x, p.y, Math.max(1, pr), COL.wht, .4 * a); }
+  }
+  for (const e of s.en) {
+    if (!inV(e.x, e.y, e.r)) continue;
+    const pr = e.r * so, ec = e.edible ? c : COL.danger;
+    if (pr > 5) (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(s.ti), e.x, e.y, e.r, T, e.h, e.seed, a * (e.edible ? .55 : 1));
+    else if (pr > 2) { ctx.strokeStyle = rgba(ec, .8 * a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.stroke(); }
+    else dot(e.x, e.y, 1.6, ec, .8 * a);
+  }
+  for (const al of s.al) { const pr = s.P.r * .36 * so; if (pr > 4) drawForm(FORMS[s.ti], al.x, al.y, s.P.r * .36, T, al.h, 1, a * .85); else if (sr > 25) dot(al.x, al.y, 1.2, c, .7 * a); }
+  // you, as you were: in full while it is big enough, then a white point inside the speck
+  const pp = s.P, pr = pp.r * so;
+  if (pr > 4) {
+    const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.r * 2.4); g.addColorStop(0, rgba(c, .18 * a)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.r * 2.4, 0, TAU); ctx.fill();
+    drawForm(FORMS[s.ti], pp.x, pp.y, pp.r, T, pp.h, 0, a);
+  } else dot(pp.x, pp.y, 2.4, COL.wht, a);
+  if (sr > 60) {
+    for (const p of s.parts) { const q = p.life / p.max; ctx.strokeStyle = rgba(p.col, q * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); ctx.stroke(); }
+    for (const r of s.rings) { if (r.t < 0) continue; const q = r.t / r.dur; ctx.strokeStyle = rgba(r.col, (1 - q) * a); ctx.lineWidth = 2.5 * R.LW * (1 - q * .6); ctx.beginPath(); ctx.arc(r.x, r.y, r.r + ease(q) * (r.blast || 220), 0, TAU); ctx.stroke(); }
+  }
+  ctx.restore(); R.LW = LW;
+}
+// a small line glyph per mutation, in a box of radius g
+function mutGlyph(k, x, y, g) {
+  ctx.beginPath();
+  const L = (x1, y1, x2, y2) => { ctx.moveTo(x + x1 * g, y + y1 * g); ctx.lineTo(x + x2 * g, y + y2 * g); };
+  if (k === 'swift') { L(-.7, -.6, -.1, 0); L(-.1, 0, -.7, .6); L(0, -.6, .6, 0); L(.6, 0, 0, .6); }
+  else if (k === 'maw') { ctx.arc(x, y, g * .8, .7, TAU - .7); ctx.moveTo(x + g * .2, y); ctx.arc(x + g * .05, y, g * .15, 0, TAU); }
+  else if (k === 'skin') { for (const rr of [.85, .5]) for (let i = 0; i <= 6; i++) { const a = i * TAU / 6 + PI / 6; i ? ctx.lineTo(x + Math.cos(a) * g * rr, y + Math.sin(a) * g * rr) : ctx.moveTo(x + Math.cos(a) * g * rr, y + Math.sin(a) * g * rr); } }
+  else if (k === 'trig') { ctx.moveTo(x + g * .55, y); ctx.arc(x, y, g * .55, 0, TAU); L(0, -.95, 0, -.3); L(0, .95, 0, .3); L(-.95, 0, -.3, 0); L(.95, 0, .3, 0); }
+  else if (k === 'split') { L(-.8, 0, -.1, 0); L(-.1, 0, .8, -.6); L(-.1, 0, .8, 0); L(-.1, 0, .8, .6); }
+  else if (k === 'dense') { ctx.moveTo(x + g * .85, y); ctx.arc(x, y, g * .85, 0, TAU); for (const rr of [.4, .25, .1]) { ctx.moveTo(x + g * rr, y); ctx.arc(x, y, g * rr, 0, TAU); } }
+  else if (k === 'forage') { ctx.moveTo(x - g * .7, y + g * .7); ctx.quadraticCurveTo(x - g * .6, y - g * .6, x + g * .7, y - g * .7); ctx.quadraticCurveTo(x + g * .6, y + g * .6, x - g * .7, y + g * .7); L(-.7, .7, .3, -.3); }
+  else if (k === 'cell') { L(-.6, -.5, .6, -.5); L(.6, -.5, .6, .6); L(.6, .6, -.6, .6); L(-.6, .6, -.6, -.5); L(-.25, -.5, -.25, -.75); L(.25, -.5, .25, -.75); L(-.25, -.75, .25, -.75); L(0, -.2, 0, .3); L(-.25, .05, .25, .05); }
+  else if (k === 'reflex') { L(.2, -.9, -.35, .05); L(-.35, .05, .2, .05); L(.2, .05, -.2, .9); }
+  else if (k === 'escort') { ctx.moveTo(x + g * .3, y); ctx.arc(x, y, g * .3, 0, TAU); for (const a of [T * 1.4, T * 1.4 + PI]) { const ex = x + Math.cos(a) * g * .8, ey = y + Math.sin(a) * g * .8; ctx.moveTo(ex + g * .16, ey); ctx.arc(ex, ey, g * .16, 0, TAU); } }
+  ctx.stroke();
+}
+function drawOrbs() {
+  const c = mix(TIERS[tier].col, COL.wht, .35);
+  for (const o of orbs) {
+    const a = A * ease(o.born) * (o.gone ? Math.max(0, o.fade) : 1), r = o.r * (o.took ? 1 + (1 - o.fade) * 1.4 : 1) * (1 + .05 * Math.sin(T * 3 + o.seed));
+    const x = o.x + Math.sin(T * .8 + o.seed) * 4, y = o.y + Math.cos(T * .9 + o.seed) * 4;
+    if (a < .01) continue;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.2); g.addColorStop(0, rgba(c, .22 * a)); g.addColorStop(1, rgba(c, 0));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 2.2, 0, TAU); ctx.fill();
+    ctx.strokeStyle = rgba(COL.wht, .9 * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+    ctx.setLineDash([5 * R.LW, 6 * R.LW]); ctx.lineDashOffset = -T * 24 * R.LW;
+    ctx.strokeStyle = rgba(c, .7 * a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); ctx.arc(x, y, r * 1.38, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = rgba(COL.wht, a); ctx.lineWidth = 1.5 * R.LW; ctx.lineJoin = 'round'; mutGlyph(o.k, x, y, r * .5);
+  }
+}
+// ---- overlay: the caption during the pull-back, the scale readout, labels on the speck and the orbs
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹', supN = n => (n < 0 ? '⁻' : '') + String(Math.abs(n)).split('').map(d => SUP[+d]).join('');
+const expOf = s => { const m = /^10([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)/.exec(s || ''); if (!m) return null; let n = 0; for (const ch of m[1]) if (ch !== '⁻') n = n * 10 + SUP.indexOf(ch); return m[1][0] === '⁻' ? -n : n; };
+function renderZoomHUD() {
+  const u = zoomU(), c = zoom.card;
+  if (u >= .8) renderHUD(); else drawControls();
+  ctx.save(); ctx.textBaseline = 'middle';
+  // what the scale earned, quietly, while it pulls away
+  const ca = clamp(Math.min((u - .06) / .1, (.74 - u) / .1), 0, 1);
+  if (ca > 0) {
+    const y0 = LAND ? 96 : 130;   // under the readout: the speck ends up below the middle
+    ctx.globalAlpha = ca;
+    caption(c.name, W / 2, y0 - 27, .75, 10);
+    ctx.fillStyle = '#fff'; ctx.font = `300 ${LAND ? 28 : 32}px ${SANS}`;
+    numText('+' + fmtN(c.gain * ease(clamp((u - .06) / .3, 0, 1))), W / 2, y0);
+    caption(c.fight ? `FIGHT ${fmtT(c.fight)}   ·   SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}` : `SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, y0 + 25, .5, 9);
+  }
+  // powers of ten: the scale readout climbs with the zoom
+  const n0 = expOf(c.from), n1 = expOf(zoom.to), ra = clamp(Math.min((u - .04) / .1, (.92 - u) / .08), 0, 1);
+  if (n0 !== null && n1 !== null && ra > 0) {
+    const n = Math.round(lerp(n0, n1, zoomE(u)));
+    ctx.globalAlpha = ra; ctx.fillStyle = '#fff'; ctx.font = `200 ${LAND ? 22 : 26}px ${SANS}`; ctx.textAlign = 'center';
+    ctx.shadowColor = rgba(TIERS[tier].col, .9); ctx.shadowBlur = 10;
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
+    ctx.fillText('10' + supN(n) + ' m', W / 2 + 1.5, LAND ? 40 : 60);
+    if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+function zoomLabels() {
+  ctx.save(); ctx.textBaseline = 'middle';
+  if (speck && zoomU() > .85) {   // the speck is the world you just left
+    const [sx, sy] = toScr(speck.x, speck.y);
+    ctx.globalAlpha = clamp((zoomU() - .85) / .15, 0, 1) * clamp(4 - speck.t / 3, .45, 1);
+    caption(speck.snap.name, sx, sy + speck.r * VS + 14, .5, 8);
+  }
+  let top = null;
+  for (const o of orbs) {
+    const [sx, sy] = toScr(o.x, o.y), rr = o.r * 1.38 * VS, a = ease(o.born) * (o.gone ? Math.max(0, o.fade) : 1);
+    if (a < .01) continue;
+    if (!top || sy < top[1]) top = [sx, sy - rr];
+    ctx.globalAlpha = a; caption(MUTS[o.k][0], sx, sy + rr + 13, .95, 9);
+    caption(MUTS[o.k][1].toUpperCase(), sx, sy + rr + 27, .5, 7);
+    if (mu(o.k) && !o.gone) caption(`LV ${mu(o.k) + 1}`, sx, sy - rr - 10, .6, 7);
+  }
+  if (top && orbs.some(o => !o.gone) && bannerT <= 0) { ctx.globalAlpha = .55 + .15 * Math.sin(T * 3); caption('EVOLVE  ·  SWIM INTO ONE', top[0], top[1] - 14, .8, 8); }
+  ctx.restore();
+}
+
 let last = performance.now(), timeScale = 1;   // timeScale: slow motion for frame captures (__scalar.slowmo)
 const perf = { u: 0, r: 0, n: 0 };
 // Canvas 2D fallback (Bob's iPhone): when frames run slow (boss fights are the heaviest), draw the world at
@@ -2132,7 +2372,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < 1000) start(+t, Math.max(+t >= NT ? 2 : 1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true, seed: +q.get('seed') || 0 }); }   // past 13: a generated scale (&seed=n picks the run seed)
 // read-only hooks for automated tests
-window.__scalar = { open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => orbs.filter(o => !o.gone).map(o => o.k), speck: () => !!speck, toSpeck: () => { if (speck) { P.x = speck.x; P.y = speck.y; } return !!speck; },
+  takeOrb: i => { const o = orbs.filter(o => !o.gone)[i || 0]; if (o) { P.x = o.x; P.y = o.y; } return !!o; },   // test hooks: the zoom between scales
+  step: s => { for (let i = 0, n = Math.round(s * 60); i < n; i++) update(1 / 60); },   // test hook: advance game time by s seconds (frame captures, with slowmo(0))
+  open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
