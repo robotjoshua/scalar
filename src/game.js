@@ -16,6 +16,7 @@ import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookS
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
 import { FIN, textAt, zoomAt, makeWeb, finLayout, drawCosmos, drawQuark, markSeen, seen as finaleSeen } from './finale.js';
+import * as ACTS from './acts.js';
 import { drawHero, drawDust, heroText, heroScale } from './title.js';
 
 const cv = document.getElementById('c'), uiCv = document.getElementById('ui');
@@ -132,13 +133,13 @@ function setupTier(fade = false) {
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
-  for (let i = 0; i < ne; i++) spawnEnemy(lerp(C.lo, C.hi, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));
+  for (let i = 0; i < ne && popNow() < ne; i++) spawnEnemy(lerp(C.lo, C.hi, i / Math.max(1, ne - 1)) * (1 + .12 * (loop - 1)));   // (a pack's mates take places)
   for (let i = 0; i < C.prey; i++) spawnPrey(i * PI + rnd(-.6, .6));
   tierT = 0; earlyPrey = false; tutL = null; EV = newEvents();
   topUp(true);
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   if (boss) Mus.boss(false, true);   // restarting mid-fight: drop the boss layer without the kill sting
-  shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = []; chunks = []; apexStat = null;
+  shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = []; chunks = []; apexStat = null; ACTS.reset();
   makeHazards(); makeAllies(); ruleReset(RG);
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
@@ -165,7 +166,15 @@ function farPoint(min) {
 }
 function spawnEnemy(mass, at) {
   const [x, y] = at || farPoint(520);
-  enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < (loop > 1 ? MUTANT_SHARE : FIRST_LOOP_SHARE) ? species[Math.random() * species.length | 0] : null });
+  const e = { hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < (loop > 1 ? MUTANT_SHARE : FIRST_LOOP_SHARE) ? species[Math.random() * species.length | 0] : null, act: undefined };
+  enemies.push(e);   // (e.act, what its body does, is settled on its first update: src/acts.js)
+  if (!at && e.sp && !ACTS.OFF && ACTS.ACT_OF[e.sp.plan] === 'pack') {   // a pack: one or two mates alongside, while there is room (one over at most)
+    e.pack = { m: [e], cd: 0 };
+    for (let k = 0, n = Math.random() < .5 ? 1 : 2; k < n && popNow() <= popWant(); k++) {
+      const a = rnd(0, TAU); spawnEnemy(mass * rnd(.85, 1), [x + Math.cos(a) * e.r * 3, y + Math.sin(a) * e.r * 3]);
+      const m = enemies[enemies.length - 1]; m.sp = e.sp; m.pack = e.pack; m.h = m.wander = e.h; e.pack.m.push(m);
+    }
+  }
 }
 // Population (2026-12-02, Bob: "too many enemies are spawning during boss fight", "the keep growing on boss level is
 // breaking the game"). Every enemy that goes is replaced only while the field is under the scale's count (CURVE ne,
@@ -581,11 +590,14 @@ function update(rdt) {
     else if (e.flee) want = Math.atan2(-dy, -dx) + .4 * Math.sin(T + e.seed);
     else if (lure && e.seed < 4.5 && Math.hypot(lure.x - e.x, lure.y - e.y) < 900) { want = Math.atan2(lure.y - e.y, lure.x - e.x) + .3 * Math.sin(T + e.seed); lured = true; }   // a bloom draws about half the idle hunters
     else { e.wander += rnd(-1, 1) * dt * 1.4; want = e.wander; }
+    if (e.act === undefined) e.act = ACTS.actOf(e, TIERS[tier].gravity);
+    let lungeOk = true, turnK = 1;
+    if (e.act) { lungeOk = ACTS.steer(RG, e, dx, dy, d, dt, TIERS[tier].gravity); if (e.aw !== null) want = e.aw; turnK = e.at; }   // spit, inhale, sting, pack: src/acts.js
     if (!e.school && Math.hypot(e.x, e.y) > ARENA - e.r - 60) want = e.wander = Math.atan2(-e.y, -e.x);
-    e.h += clamp(angDiff(want, e.h), -dt * 2.4, dt * 2.4);
-    let sp = e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : lured ? .75 : .45);
+    e.h += clamp(angDiff(want, e.h), -dt * 2.4 * turnK, dt * 2.4 * turnK);
+    let sp = (e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : lured ? .75 : .45)) * (e.act ? e.ak : 1);
     e.cd -= dt;
-    if (e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
+    if (lungeOk && e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
     if (e.lunge > 0) { e.lunge -= dt; sp *= 1 + (C.lunge - 1) * AS().lunge; }   // (ASSIST softens the burst)
     const [fx, fy] = flow(e.x, e.y);
     e.vx += (Math.cos(e.h) * sp - e.vx) * (1 - Math.exp(-dt * 3)) + fx * dt * .5; e.vy += (Math.sin(e.h) * sp - e.vy) * (1 - Math.exp(-dt * 3)) + fy * dt * .5;
@@ -615,6 +627,7 @@ function update(rdt) {
   enemies = enemies.filter(e => !e.dead);
   for (let i = 0; i < lost; i++) refill(rnd(1.2, 1.7));   // (the level keeps going round the apex, thinner: see refill)
   foods = foods.filter(f => !f.dead);
+  ACTS.update(RG, dt);   // spores and stings
 
   if (!flipped && enemies.some(e => e.hunter && P.r > e.r * 1.08)) {
     flipped = true; slow = .9; Mus.flip();
@@ -654,12 +667,16 @@ function onScreen(x, y) { const [sx, sy] = toScr(x, y), m = 40; return sx > m &&
 function tutMark(k) { tutSeen[k] = 1; try { localStorage.setItem('scalar_tut', JSON.stringify(tutSeen)); } catch (e) {} }
 function tutShow(k, o, dur) { tutMark(k); tutL = { k, o, t: 0, dur }; }
 function tutUpdate(dt) {
-  if (tutSeen.EAT && tutSeen.AVOID && tutSeen.COLLECT && !tutL) return;
+  if (tutSeen.EAT && tutSeen.AVOID && tutSeen.COLLECT && ACTS.LABELS.every(k => tutSeen[k]) && !tutL) return;
   if (boss || trans) { tutL = null; return; }
   if (tutL) {
     tutL.t += dt;
     if (tutL.o.dead && tutL.t < tutL.dur - .4) tutL.t = tutL.dur - .4;   // eaten or collected: fade out
     if (tutL.t >= tutL.dur) tutL = null;
+  }
+  // SPITS, INHALES, STINGS, PACK: the first time each kind hunts you on screen (src/acts.js)
+  if (tutSeen.AVOID && (!tutL || tutL.t > 1.2)) {
+    for (const e of enemies) if (e.act && e.chase && !e.dead && !tutSeen[ACTS.LABEL[e.act]] && onScreen(e.x, e.y)) { tutShow(ACTS.LABEL[e.act], e, 3.4); return; }
   }
   // AVOID: the first red-ringed hunter that closes in (it may cut in on another label)
   if (!tutSeen.AVOID && (!tutL || tutL.t > 1.2)) {
@@ -686,7 +703,7 @@ function tutDraw() {
   if (!tutL || state !== 'play') return;
   const L = tutL, o = L.o, a = clamp(Math.min(L.t / .25, (L.dur - L.t) / .4), 0, 1);
   if (a <= 0) return;
-  const [sx, sy] = toScr(o.x, o.y), sr = Math.max(9, o.r * VS * (L.k === 'AVOID' ? 1.35 : 1.7));
+  const [sx, sy] = toScr(o.x, o.y), sr = Math.max(9, o.r * VS * (L.k === 'AVOID' || ACTS.LABELS.includes(L.k) ? 1.35 : 1.7));
   ctx.save(); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'source-over';
   ctx.font = `500 11px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '4px';
   const tw = ctx.measureText(L.k).width, bw = tw + 18, bh = 24, gap = sr + 40;
@@ -795,8 +812,9 @@ const G = {
   get bBullets() { return bBullets; }, get boss() { return boss; }, get chunks() { return chunks; }, chunk: c => addChunk(c),
   hitWeak: (p, d) => { const [x, y] = wpPos(p); hitWeak(p, d, x, y); }, get ctx() { return ctx; }, get A() { return A; }, get T() { return T; },
   get shake() { return shake; }, set shake(v) { shake = v; },
-  get marks() { return SET.marks; }, get assist() { return AX.assistOf(SET.assist); },   // src/access.js
-  hit: e => hit(e), burst, ring: r => rings.push(r), eR,
+  get marks() { return SET.marks; }, get lowGlow() { return lowGlow; }, get assist() { return AX.assistOf(SET.assist); },   // src/access.js
+  hit: e => hit(e), burst, ring: r => rings.push(r), eR, nip: e => nip(e), sfx: k => Mus[k] && Mus[k](),
+  get dashing() { return !!P && P.dash > 1.4 * (.7 ** mu('reflex')) - .5; },   // the first half second of a dash
   get species() { return species; }, get busy() { return !!trans || !!zoom || bossDead > 0 || clearT > 0 || overT > 0; },
   spawnFood, hurt: (x, y) => hazardHit(x, y, .1),
   spawnFish(m, x, y, school, form) { spawnEnemy(m, [x, y]); const e = enemies[enemies.length - 1]; e.school = school; e.sp = form; e.h = e.wander = school.dir; e.born = 0; return e; },
@@ -1054,6 +1072,15 @@ function hit(e) {
     for (let i = 0; i < HARD.spill; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
   }
 }
+// a nip (a spore, a sting: src/acts.js): about half a bite, a smaller knock, and you keep what you carry; at the
+// bottom of a scale (or at the apex's floor) it is a full hit
+function nip(e) {
+  if (P.mass <= HARD.lifeAt || (boss && P.mass <= boss.floor + .05)) { hit(e); return; }
+  P.inv = .8 * AS().inv; shake = .5; hurt = .6; freeze = .04; Mus.hit(); buzz(.5, .3, 140);
+  const a = Math.atan2(P.y - e.y, P.x - e.x); P.vx += Math.cos(a) * 300; P.vy += Math.sin(a) * 300;
+  burst(P.x, P.y, COL.danger, 14, 240, .45); combo = 0;
+  shrink(Math.max(.3, P.mass * HARD.hitK * .45 * (.7 ** mu('skin'))) * AS().loss);
+}
 // eaten at minimum size: a life is gone and the scale starts over (with the score it started with)
 function loseLife() {
   if (practice) { score = Math.max(0, score - 300 * loop); setupTier(true); P.inv = 2.5; return; }
@@ -1151,25 +1178,70 @@ function drawBackground(ti) {
     ctx.fillStyle = rgba(mix(c, COL.wht, .3), (.12 + d.z * .35) * A);
     const s = d.s * (1.4 - d.z) * R.LW * 1.6; ctx.fillRect(x - s / 2, y - s / 2, s, s);
   }
-  // (gradient fills are the costly part of a frame on the canvas 2D fallback: skip what isn't on screen)
+  if (!lowGlow) bgGlow(ctx, ti);   // (2D fallback: in the glow layer)
   const vx = W / 2 / VS, vy = H / 2 / VS;
-  for (let i = 0; i < 9; i++) {
-    const bx = Math.sin(i * 12.9) * ARENA * .7 + cam.x * .55, by = Math.cos(i * 7.3) * ARENA * .7 + cam.y * .55, br = 180 + i * 40;
-    if (Math.abs(bx - cam.x) > vx + br || Math.abs(by - cam.y) > vy + br) continue;
-    const g = ctx.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, rgba(c, .05 * A)); g.addColorStop(1, rgba(c, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
-  }
   // currents
   ctx.strokeStyle = rgba(c, .22 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath();
   for (const s of streaks) { if (s.px === undefined) continue; const dx = s.x - s.px, dy = s.y - s.py; ctx.moveTo(s.x, s.y); ctx.lineTo(s.x - dx * 6, s.y - dy * 6); }
   ctx.stroke();
+  ctx.strokeStyle = rgba(c, .5 * A); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
+}
+
+// the sky: a dim wash of the scale's colour (screen space)
+function sky(c) {
+  const bg = c.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
+  bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+}
+// the background's soft glows: drifting colour blobs and the arena's edge band (world space, additive)
+// (gradient fills are the costly part of a frame on the canvas 2D fallback: skip what isn't on screen)
+function bgGlow(c, ti) {
+  const col = TIERS[ti].col, vx = W / 2 / VS, vy = H / 2 / VS;
+  for (let i = 0; i < 9; i++) {
+    const bx = Math.sin(i * 12.9) * ARENA * .7 + cam.x * .55, by = Math.cos(i * 7.3) * ARENA * .7 + cam.y * .55, br = 180 + i * 40;
+    if (Math.abs(bx - cam.x) > vx + br || Math.abs(by - cam.y) > vy + br) continue;
+    const g = c.createRadialGradient(bx, by, 0, bx, by, br); g.addColorStop(0, rgba(col, .05 * A)); g.addColorStop(1, rgba(col, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill();
+  }
   // the arena's edge glow: only the band itself (filling the whole disc shaded every pixel on screen), and only when in view
   if (Math.hypot(cam.x, cam.y) + Math.hypot(vx, vy) > ARENA - 160) {
-    const g = ctx.createRadialGradient(0, 0, ARENA - 160, 0, 0, ARENA + 40);
-    g.addColorStop(0, rgba(c, 0)); g.addColorStop(.8, rgba(c, .1 * A)); g.addColorStop(1, rgba(c, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, ARENA + 40, 0, TAU); ctx.arc(0, 0, ARENA - 160, 0, TAU, true); ctx.fill();
+    const g = c.createRadialGradient(0, 0, ARENA - 160, 0, 0, ARENA + 40);
+    g.addColorStop(0, rgba(col, 0)); g.addColorStop(.8, rgba(col, .1 * A)); g.addColorStop(1, rgba(col, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, ARENA + 40, 0, TAU); c.arc(0, 0, ARENA - 160, 0, TAU, true); c.fill();
   }
-  ctx.strokeStyle = rgba(c, .5 * A); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(0, 0, ARENA, 0, TAU); ctx.stroke();
+}
+// a hunter's pull in a gravity scale (VORTEX on), and your own glow
+function gravGlow(c, e) {
+  const g = c.createRadialGradient(e.x, e.y, e.r, e.x, e.y, e.r * 6);
+  g.addColorStop(0, rgba(COL.danger, .08 * A)); g.addColorStop(1, rgba(COL.danger, 0));
+  c.fillStyle = g; c.beginPath(); c.arc(e.x, e.y, e.r * 6, 0, TAU); c.fill();
+}
+function youGlow(c, ti, pa) {
+  const g = c.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
+  g.addColorStop(0, rgba(TIERS[ti].col, .18 * pa)); g.addColorStop(1, rgba(TIERS[ti].col, 0));
+  c.fillStyle = g; c.beginPath(); c.arc(P.x, P.y, P.r * 2.4, 0, TAU); c.fill();
+}
+// The glow layer (2D fallback, in play; 2026-12-03, Bob: "audit for performance"). On a CPU-drawn canvas the frame's
+// cost is mostly pixels filled, and the biggest fills were the faintest: the sky, the background's blobs and edge
+// band, the apex's halo, the gravity glow round every hunter in VORTEX to GALAXY and your own glow (test/perf.cjs).
+// The world draws additively (nothing in it is opaque), so the order of additions doesn't matter: those are summed
+// into a layer at the bloom's size (1/8) and gfx.end adds them in with the bloom, in the full-screen pass it makes
+// anyway. Same picture (up to rounding), a sixty-fourth of the pixels for them and no extra pass.
+let LO = null, lo = null, lowGlow = false, skyDone = false;
+function drawGlows(ti, playerA) {
+  const V = ctx.canvas;
+  if (!LO) { LO = document.createElement('canvas'); lo = LO.getContext('2d'); }
+  const w = Math.max(2, V.width >> 3), h = Math.max(2, V.height >> 3);   // (the bloom's size, src/engine/gl.js)
+  if (LO.width !== w || LO.height !== h) { LO.width = w; LO.height = h; }
+  const kx = w / V.width, ky = h / V.height, m = ctx.getTransform(), WD = DPR * gfx.ws;
+  lo.setTransform(WD * kx, 0, 0, WD * ky, 0, 0); lo.globalCompositeOperation = 'source-over'; lo.globalAlpha = 1;
+  const A0 = A; A = 1; sky(lo); A = A0;
+  lo.setTransform(m.a * kx, m.b * ky, m.c * kx, m.d * ky, m.e * kx, m.f * ky); lo.globalCompositeOperation = 'lighter';
+  bgGlow(lo, ti);
+  if (boss) BS.apexHalo(G, boss, lo);
+  if (TIERS[ti].gravity) { const vx = W / 2 / VS, vy = H / 2 / VS; for (const e of enemies) if (!(P.r > e.r * 1.08) && Math.abs(e.x - cam.x) < vx + e.r * 6 && Math.abs(e.y - cam.y) < vy + e.r * 6) gravGlow(lo, e); }
+  youGlow(lo, ti, playerA * ruleAlpha());
+  skyDone = true;   // (render() hands LO to gfx.end)   // (render() hands LO to gfx.end)
 }
 
 // ---- weapon visuals: every shot is drawn as layers (soft glow, colour body, white-hot core)
@@ -1310,7 +1382,15 @@ function bulletSprite(marks) {   // the boss bullet's glow, drawn once (a gradie
   if (marks) { AX.spikeSprite(c, 64); bSprM = cv; } else bSpr = cv;
   return cv;
 }
+function drawBolt(q) {
+  const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
+  if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(SET.marks), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; return; }
+  const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
+  ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
+  if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
+}
 function drawWorld(ti, playerA = 1) {
+  if (lowGlow) drawGlows(ti, playerA);
   drawBackground(ti);
   drawEvents(G, EV);
   const TI = TIERS[ti];
@@ -1371,14 +1451,11 @@ function drawWorld(ti, playerA = 1) {
     drawPiece(p.type, p.x, p.y, p.r, T, p.seed, pa);
     if (need) { ctx.strokeStyle = rgba(COL.wht, .22 * A * (.6 + .4 * Math.sin(T * 4 + p.seed))); ctx.lineWidth = R.LW; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 1.7, 0, TAU); ctx.stroke(); }
   }
+  ACTS.drawUnder(G, ctx, R.LW, A, cam, vx, vy);   // stinging trails, the spitter's swell, the inhaler's cone, a pack's net
   for (const e of enemies) {
     const edible = P.r > e.r * 1.08;
     const tk = e.chase ? .45 + .25 * Math.sin(T * 8) : 0;
-    if (TI.gravity && !edible) {
-      const g = ctx.createRadialGradient(e.x, e.y, e.r, e.x, e.y, e.r * 6);
-      g.addColorStop(0, rgba(COL.danger, .08 * A)); g.addColorStop(1, rgba(COL.danger, 0));
-      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * 6, 0, TAU); ctx.fill();
-    }
+    if (TI.gravity && !edible && !lowGlow) gravGlow(ctx, e);   // (2D fallback: in the glow layer)
     (e.sp ? drawSpecies : drawForm)(e.sp || enemyForm(ti), e.x, e.y, e.r, T, e.h, e.seed, A * (edible ? .55 : 1) * e.born, e.hitT > 0 ? COL.wht : e.chase ? COL.danger : null, e.hitT > 0 ? .8 : tk);
     if (e === target) { const q = e.r * 1.45, L = q * .3; ctx.strokeStyle = rgba(COL.wht, .55 * A); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { ctx.moveTo(e.x + sx * q, e.y + sy * q - sy * L); ctx.lineTo(e.x + sx * q, e.y + sy * q); ctx.lineTo(e.x + sx * q - sx * L, e.y + sy * q); } ctx.stroke(); }
     const rr = e.r * 1.25;
@@ -1411,19 +1488,12 @@ function drawWorld(ti, playerA = 1) {
   // boss
   if (chunks.length) drawChunks();
   if (boss) BS.drawBoss(G, boss);
-  for (const q of bBullets) {
-    const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
-    if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(SET.marks), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; continue; }
-    const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
-    ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
-    if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
-  }
+  for (const q of bBullets) drawBolt(q);
+  for (const q of ACTS.S.spores) drawBolt(q);   // (a spitter's spore looks like an apex shot)
   ruleDraw(RG, playerA);
   if (!ruleHeld(RG)) held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA * ruleAlpha();   // (CAMOUFLAGE: you fade while hidden)
-  const g = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
-  g.addColorStop(0, rgba(TI.col, .18 * pa)); g.addColorStop(1, rgba(TI.col, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 2.4, 0, TAU); ctx.fill();
+  if (!lowGlow) youGlow(ctx, ti, pa);   // (2D fallback: in the glow layer)
   if (blasterT > 0) { ctx.strokeStyle = rgba(BOOSTS.blaster.col, (.35 + .2 * Math.sin(T * 12)) * pa * Math.min(1, blasterT)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.85, -PI / 2, -PI / 2 + TAU * blasterT / 8); ctx.stroke(); }
   if (novaT > 0) { const k = 1 - novaT / .9; ctx.strokeStyle = rgba(BOOSTS.nova.col, .8 * pa); ctx.lineWidth = 2.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * (4 - 3 * k), 0, TAU); ctx.stroke(); }
   if (magnet > 0) { ctx.strokeStyle = rgba(COL.gold, (.25 + .15 * Math.sin(T * 10)) * pa * Math.min(1, magnet)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, 0, TAU); ctx.stroke(); }
@@ -1462,9 +1532,9 @@ function render() {
   useCtx(gfx.V);
   const WD = DPR * (gfx.gl ? 1 : gfx.ws); ctx.setTransform(WD, 0, 0, WD, 0, 0);
   ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-  const bg = ctx.createRadialGradient(W / 2, H * .45, 0, W / 2, H * .45, Math.max(W, H) * .8);
-  bg.addColorStop(0, rgba(mix(bgCol, [0, 0, 0], .9), 1)); bg.addColorStop(1, '#000');
-  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const playing = !(state === 'finale' && fin) && !(state === 'over' && runCard) && !(state !== 'play' && state !== 'paused' && (state === 'title' || !P || !inGameMenu));
+  lowGlow = !gfx.gl && playing; skyDone = false;   // (2D fallback, in play: the sky comes with the glow layer, drawGlows)
+  if (!lowGlow) sky(ctx); else { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
   if (state === 'finale' && fin) { renderFinale(); return; }
   if (state === 'over' && runCard) {
     runCardWorld();
@@ -1492,6 +1562,8 @@ function render() {
   if (orbs.length) drawOrbs();
   ctx.restore(); A = 1; R.LW = 1;
   ctx.globalCompositeOperation = 'source-over';
+  if (lowGlow && !skyDone) { ctx.save(); ctx.setTransform(DPR * gfx.ws, 0, 0, DPR * gfx.ws, 0, 0); ctx.globalCompositeOperation = 'copy'; sky(ctx); ctx.restore(); }   // (no world drawn this frame)
+  const base = lowGlow && skyDone ? LO : null; lowGlow = false;
 
   // morph: current form fades as the next form grows in at the player's screen position
   if (trans && trans.kind === 'ascend') {
@@ -1504,7 +1576,7 @@ function render() {
     ctx.restore();
   }
   if (trans && trans.kind === 'warp') renderWarp(trans.t / trans.dur);
-  gfx.end({ glow: SET.glow, vig: true, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
+  gfx.end({ glow: SET.glow, vig: true, base, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
   if (SET.marks && hurt > 0) AX.hurtEdge(ctx, W, H, hurt);   // danger marks: a hit hatches the screen edge
   if (zoom) renderZoomHUD(); else renderHUD();
@@ -1514,7 +1586,7 @@ function render() {
 function overlay() {
   useCtx(gfx.U);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  if (!gfx.under(ctx)) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);   // (2D fallback: the vignette and tints, src/engine/gl.js)
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
   const dbg = /[?&]debug/.test(location.search);
   if (dbg) {   // renderer status is for debugging (?debug); players just get the 2D fallback quietly
@@ -1792,42 +1864,69 @@ function renderClearCard() {
 // On-screen sticks, drawn like instruments: a fine ring, a glowing knob in the scale's colour, and
 // an arc on the ring that lights up in the direction you push (longer the harder you push).
 // The move stick's ring is a compass of ticks; the aim stick's is a scope with four bracket arcs.
+// The still parts of a stick (its pool, rings and ticks) are drawn once into a sprite per look and copied each frame;
+// the live parts (lit ticks, the push arc, the knob) are drawn on top. The glows round the push arc and the knob were
+// shadowBlur, which is slow on a CPU canvas and in iOS Safari: now a wider faint stroke and a cached glow disc
+// (2026-12-03, Bob: "audit for performance"; test/perf.cjs measured the controls at ~1.6 ms a frame).
+const stickSprites = new Map();
+function stickBase(icon, on, col, pale) {
+  const key = `${icon}|${on}|${col}|${JR}|${DPR}`; let cv = stickSprites.get(key); if (cv) return cv;
+  if (stickSprites.size > 24) stickSprites.clear();
+  const R = Math.ceil(JR * 1.2) + 2; cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(R * 2 * DPR);
+  const c = cv.getContext('2d'); c.setTransform(DPR, 0, 0, DPR, 0, 0); c.lineCap = 'round'; const cx = R, cy = R;
+  // base: a soft pool of colour while held, a faint dark disc otherwise (keeps it legible over bright play)
+  const g = c.createRadialGradient(cx, cy, JR * .2, cx, cy, JR * 1.15);
+  g.addColorStop(0, on ? rgba(col, .16) : 'rgba(0,0,0,.18)'); g.addColorStop(1, on ? rgba(col, 0) : 'rgba(0,0,0,0)');
+  c.fillStyle = g; c.beginPath(); c.arc(cx, cy, JR * 1.15, 0, TAU); c.fill();
+  c.strokeStyle = on ? rgba(pale, .5) : 'rgba(255,255,255,.26)'; c.lineWidth = 1;
+  if (icon === 'aim') {   // scope: four bracket arcs, gaps at the cardinals, a notch in each gap
+    c.beginPath(); for (let k = 0; k < 4; k++) { const a0 = k * PI / 2 + .28; c.moveTo(cx + Math.cos(a0) * JR, cy + Math.sin(a0) * JR); c.arc(cx, cy, JR, a0, a0 + PI / 2 - .56); } c.stroke();
+    c.beginPath(); for (let k = 0; k < 4; k++) { const a = k * PI / 2, c0 = Math.cos(a), s0 = Math.sin(a); c.moveTo(cx + c0 * JR * 1.08, cy + s0 * JR * 1.08); c.lineTo(cx + c0 * JR * .84, cy + s0 * JR * .84); } c.stroke();
+  } else {                // compass: a fine ring with 24 ticks, longer at the cardinals
+    c.beginPath(); c.arc(cx, cy, JR, 0, TAU); c.stroke();
+    for (const card of [true, false]) {
+      c.strokeStyle = `rgba(255,255,255,${card ? .32 : .14})`; c.beginPath();
+      for (let k = 0; k < 24; k++) { if ((k % 6 === 0) !== card) continue; const a = k * TAU / 24, r0 = JR * (card ? .8 : .88); c.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); c.lineTo(cx + Math.cos(a) * JR * .96, cy + Math.sin(a) * JR * .96); }
+      c.stroke();
+    }
+  }
+  c.strokeStyle = on ? rgba(pale, .14) : 'rgba(255,255,255,.07)'; c.beginPath(); c.arc(cx, cy, JR * .52, 0, TAU); c.stroke();
+  stickSprites.set(key, cv); return cv;
+}
+function knobGlow(col, kr) {   // what shadowBlur 16 made round the lit knob
+  const key = `glow|${col}|${kr}|${DPR}`; let cv = stickSprites.get(key); if (cv) return cv;
+  const R = kr + 16; cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(R * 2 * DPR); const c = cv.getContext('2d'); c.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // a blur of 16 falls off as a gaussian of sigma 8 past the rim: half at the rim, a sixth 8 px out, nothing at 16
+  const g = c.createRadialGradient(R, R, kr * .9, R, R, R); g.addColorStop(0, rgba(col, .55)); g.addColorStop((kr + 8 - kr * .9) / (R - kr * .9), rgba(col, .16)); g.addColorStop(1, rgba(col, 0));
+  c.fillStyle = g; c.fillRect(0, 0, R * 2, R * 2); stickSprites.set(key, cv); return cv;
+}
 function drawStickUI(st, hx, col, icon) {
   const on = st.id !== null, cx = on ? st.cx : hx, cy = on ? st.cy : JY, m = Math.min(1, Math.hypot(st.dx, st.dy) / JR), da = Math.atan2(st.dy, st.dx);
   const pale = mix(col, [255, 255, 255], .55);
   ctx.save(); ctx.lineCap = 'round';
-  // base: a soft pool of colour while held, a faint dark disc otherwise (keeps it legible over bright play)
-  const g = ctx.createRadialGradient(cx, cy, JR * .2, cx, cy, JR * 1.15);
-  g.addColorStop(0, on ? rgba(col, .16) : 'rgba(0,0,0,.18)'); g.addColorStop(1, on ? rgba(col, 0) : 'rgba(0,0,0,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, JR * 1.15, 0, TAU); ctx.fill();
-  ctx.strokeStyle = on ? rgba(pale, .5) : 'rgba(255,255,255,.26)'; ctx.lineWidth = 1;
-  if (icon === 'aim') {   // scope: four bracket arcs, gaps at the cardinals, a notch in each gap
-    ctx.beginPath(); for (let k = 0; k < 4; k++) { const a0 = k * PI / 2 + .28; ctx.moveTo(cx + Math.cos(a0) * JR, cy + Math.sin(a0) * JR); ctx.arc(cx, cy, JR, a0, a0 + PI / 2 - .56); } ctx.stroke();
-    ctx.beginPath(); for (let k = 0; k < 4; k++) { const a = k * PI / 2, c0 = Math.cos(a), s0 = Math.sin(a); ctx.moveTo(cx + c0 * JR * 1.08, cy + s0 * JR * 1.08); ctx.lineTo(cx + c0 * JR * .84, cy + s0 * JR * .84); } ctx.stroke();
-  } else {                // compass: a fine ring with 24 ticks, longer at the cardinals
-    ctx.beginPath(); ctx.arc(cx, cy, JR, 0, TAU); ctx.stroke();
+  { const R = Math.ceil(JR * 1.2) + 2; ctx.drawImage(stickBase(icon, on, col, pale), cx - R, cy - R, R * 2, R * 2); }
+  if (icon !== 'aim' && on) {   // the ticks toward the push light up
+    ctx.lineWidth = 1;
     for (let k = 0; k < 24; k++) {
-      const a = k * TAU / 24, card = k % 6 === 0, near = on ? Math.max(0, Math.cos(a - da)) ** 8 * m : 0;
-      ctx.strokeStyle = near > .05 ? rgba(pale, .3 + .7 * near) : `rgba(255,255,255,${card ? .32 : .14})`;
-      const r0 = JR * (card ? .8 : .88); ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * JR * .96, cy + Math.sin(a) * JR * .96); ctx.stroke();
+      const a = k * TAU / 24, near = Math.max(0, Math.cos(a - da)) ** 8 * m; if (near <= .05) continue;
+      const r0 = JR * (k % 6 === 0 ? .8 : .88); ctx.strokeStyle = rgba(pale, .3 + .7 * near); ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0); ctx.lineTo(cx + Math.cos(a) * JR * .96, cy + Math.sin(a) * JR * .96); ctx.stroke();
     }
   }
-  ctx.strokeStyle = on ? rgba(pale, .14) : 'rgba(255,255,255,.07)'; ctx.beginPath(); ctx.arc(cx, cy, JR * .52, 0, TAU); ctx.stroke();
   // the push: a lit arc on the rim and a fine tether to the knob
   if (on && m > .05) {
     const span = .3 + .9 * m;
-    ctx.shadowColor = rgba(col, 1); ctx.shadowBlur = 12;
+    ctx.beginPath(); ctx.arc(cx, cy, JR, da - span / 2, da + span / 2);   // its glow (was shadowBlur 12): three faint widths
+    for (const [w, al] of [[13, .05], [8.5, .08], [5, .14]]) { ctx.strokeStyle = rgba(col, al); ctx.lineWidth = w; ctx.stroke(); }
     ctx.strokeStyle = rgba(pale, .95); ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, JR, da - span / 2, da + span / 2); ctx.stroke();
-    ctx.shadowBlur = 0;
     ctx.strokeStyle = rgba(pale, .35); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + st.dx, cy + st.dy); ctx.stroke();
   }
   // knob: a glowing lens while held; a hollow ring at rest
   const kx = cx + st.dx, ky = cy + st.dy, kr = JR * .36;
   if (on) {
-    ctx.shadowColor = rgba(col, 1); ctx.shadowBlur = 16;
+    const gs = knobGlow(col, Math.round(kr)), gr = Math.round(kr) + 16; ctx.drawImage(gs, kx - gr, ky - gr, gr * 2, gr * 2);
     const kg = ctx.createRadialGradient(kx - kr * .3, ky - kr * .3, kr * .1, kx, ky, kr);
     kg.addColorStop(0, 'rgba(255,255,255,.98)'); kg.addColorStop(1, rgba(mix(col, [255, 255, 255], .35), .9));
-    ctx.fillStyle = kg; ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = kg; ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill();
   } else {
     ctx.fillStyle = 'rgba(255,255,255,.07)'; ctx.beginPath(); ctx.arc(kx, ky, kr, 0, TAU); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.2; ctx.stroke();

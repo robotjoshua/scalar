@@ -1,15 +1,15 @@
 // Balance bot: plays one scale at a fixed step (no wall-clock), rules on or off (?norules), and reports time to
 // the apex, time to eat it, the fight's length, hits taken and lives lost (practice restarts the scale: `resets`).
-// Avoids hunters, eats, aims perfectly at the nearest target or open weak point, dashes from close hunters, so it
+// Avoids hunters (and spores and stinging trails), eats, aims perfectly at the nearest target or open weak point, dashes from close hunters, so it
 // is a lower bound on how hard a scale is for a person.
-//   node test/bot.cjs <tiers: 0-13 | 0,4,14> [rules|norules] [runs] [cap s] [base url]
+//   node test/bot.cjs <tiers: 0-13 | 0,4,14> [rules|norules] [runs] [cap s] [base url]   ACTS=0: ?noacts, every hunter just chases
 // Playwright from PLAYWRIGHT or C:/Users/ROBOT/Desktop/CULTURE/node_modules/playwright.
 const { chromium } = require(process.env.PLAYWRIGHT || 'C:/Users/ROBOT/Desktop/CULTURE/node_modules/playwright');
 const [,, TIERS = '0-13', MODE = 'rules', RUNS = '3', CAP = '300', BASE = 'http://localhost:5173'] = process.argv;
 const list = TIERS.includes('-') ? (([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i))(TIERS.split('-').map(Number)) : TIERS.split(',').map(Number);
 const HOOK = `;window.__H = { get P(){return P}, get foods(){return foods}, get enemies(){return enemies}, get pieces(){return pieces}, get hazards(){return hazards},
  get boss(){return boss}, get bBullets(){return bBullets}, get state(){return state}, get tier(){return tier}, get chunks(){return chunks}, get clearT(){return clearT},
- ms, as, get JR(){return JR}, update, isNeeded, get bossDead(){return bossDead}, dash(){ wantDash = true; }, wpPos: p => wpPos(p), wpOpen: (p, x, y) => wpOpen(p, x, y), get lives(){return lives} };`;
+ ms, as, get JR(){return JR}, update, isNeeded, get bossDead(){return bossDead}, dash(){ wantDash = true; }, wpPos: p => wpPos(p), wpOpen: (p, x, y) => wpOpen(p, x, y), get lives(){return lives}, get acts(){return ACTS.S} };`;
 const BOT = `(() => {
  const H = window.__H, hp = Math.hypot; window.__scalar.slowmo(0);
  const S = window.__S = { t: 0, apexAt: null, eatenAt: null, hits: 0, resets: 0, tier: H.tier, done: false };
@@ -21,6 +21,8 @@ const BOT = `(() => {
   for (const c of H.chunks) { const d = hp(c.x - P.x, c.y - P.y) || 1; ax += (c.x - P.x) / d * 3; ay += (c.y - P.y) / d * 3; }
   for (const p of H.pieces) if (H.isNeeded(p.type)) { const d = hp(p.x - P.x, p.y - P.y); if (d < 700) { ax += (p.x - P.x) / d * 1.2 * 300 / (d + 150); ay += (p.y - P.y) / d * 1.2 * 300 / (d + 150); } }
   for (const h of H.hazards) { if (h.x1 !== undefined) continue; const d = hp(h.x - P.x, h.y - P.y); if ((h.kind === 'drain' || h.kind === 'pull' || h.kind === 'rock') && d < (h.r || 40) + 120) { ax -= (h.x - P.x) / d * 1.5; ay -= (h.y - P.y) / d * 1.5; } }
+  for (const q of H.acts.spores) { const dq = hp(q.x - P.x, q.y - P.y); if (dq < 170) { ax -= (q.x - P.x) / dq * 2.2; ay -= (q.y - P.y) / dq * 2.2; } }   // spitters' spores (src/acts.js)
+  for (const n of H.acts.trail) { if (n.own.r <= P.r * 1.05) continue; const dn = hp(n.x - P.x, n.y - P.y) || 1; if (dn < n.r + P.r + 70) { ax -= (n.x - P.x) / dn * 1.6; ay -= (n.y - P.y) / dn * 1.6; } }   // stinging trails
   const B = H.boss; let aim = null;
   if (B) { const d = hp(B.x - P.x, B.y - P.y);
     if (B.prey) { ax += (B.x - P.x) / d * 6; ay += (B.y - P.y) / d * 6; }
@@ -57,7 +59,7 @@ const BOT = `(() => {
   const out = [];
   for (const t of list) for (let n = 0; n < +RUNS; n++) {
     const p = await ctx.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
-    await p.goto(`${BASE}/?tier=${t}${MODE === 'norules' ? '&norules' : ''}`); await p.waitForFunction(() => window.__H && window.__H.state === 'play');
+    await p.goto(`${BASE}/?tier=${t}${MODE === 'norules' ? '&norules' : ''}${process.env.ACTS === '0' ? '&noacts' : ''}`); await p.waitForFunction(() => window.__H && window.__H.state === 'play');
     await p.evaluate(BOT);
     await p.waitForFunction(() => window.__S.done, null, { timeout: 600000, polling: 500 });
     const S = await p.evaluate(() => window.__S);

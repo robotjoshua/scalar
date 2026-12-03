@@ -377,12 +377,16 @@ function drawSize(G, b) {
     if (i < nb) ctx.fill(); ctx.stroke();
   }
 }
+// danger halo (in your colour once you can eat it). On the 2D fallback it goes in the low-resolution glow layer
+// (game.js drawGlows, c = that layer), not here.
+export function apexHalo(G, b, c) {
+  const ba = G.A * ease(b.born), hc = b.prey ? TIERS[G.tier].col : COL.danger, g = c.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
+  c.fillStyle = g; c.beginPath(); c.arc(b.x, b.y, b.r * 2.2, 0, TAU); c.fill();
+}
 function drawBody(G, b) {
   const ctx = G.ctx, T = G.T, A = G.A, ti = G.tier, ba = A * ease(b.born), tcol = TIERS[ti].col, LW = R.LW;
   const P = G.P, form = b.body;
-  // danger halo (in your colour once you can eat it)
-  const hc = b.prey ? tcol : COL.danger, g = ctx.createRadialGradient(b.x, b.y, b.r * .3, b.x, b.y, b.r * 2.2); g.addColorStop(0, rgba(hc, .12 * ba)); g.addColorStop(1, rgba(hc, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, b.r * 2.2, 0, TAU); ctx.fill();
+  if (!G.lowGlow) apexHalo(G, b, ctx);
   if (b.prey) {   // outgrown (your ring, drawn by drawSize, goes solid): it shows its belly
     drawForm(form, b.x, b.y, b.r, T * 1.4, b.h, b.seed, ba, null, 0);
     for (const p of b.pts) if (p.hp > 0) drawWeak(G, b, p, false, ba * .6);
