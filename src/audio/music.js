@@ -13,6 +13,7 @@
 export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
+  let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0;
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
   let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
@@ -254,11 +255,15 @@ export const Mus = (() => {
   // Measured alone (loudness over the sound's own length, music at about -21 dBFS): shots, zap, dash, bump about -32,
   // pickup -36 (Bob: food was overwhelming everything; it fires constantly), weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
   // the flip and kill stingers -22. test/audio.html re-measures with Mus._sfx / Mus._weapon.
-  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: -2, dash: 21.5, shot: 19, zap: 1.5, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1, clank: 5, crack: 4, boom: -2.8 };
-  const WEAPON_DB = [13.5, 21.5, 18.5, 12.5, 17, 11, 19.5, 1.5, 12, 13, 9, -4, 15.5, 14];
-  function via(name, db, f) {
+  // The chip weapons (2026-12-03) are trimmed by their loudest 50 ms to 1 dB under the old ones they replaced (a square
+  // reads brighter than a sine at the same level), except STELLAR SPIRAL, held at about -32 with the rest (the old one, a
+  // long wet chord, read 8 dB over every other weapon); your shot landing matches the old zap, an escort's sits 3.5 dB
+  // under yours. test/sfx.html measures them (measure())
+  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: -2, dash: 21.5, shot: 19, zap: -10.4, zapA: -9.4, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1, clank: 5, crack: 4, boom: -2.8 };
+  const WEAPON_DB = [-8.4, -3.7, -18.2, -13.9, -16.1, -11.1, -14, -17.2, -8.6, -17.5, -13.1, -22.7, -12.3, -10.2];
+  function via(name, db, f, to = sfxG) {   // to: chipIn for the chip's sounds
     const k = name + ':' + db; let n = trimNodes[k];
-    if (!n) { n = trimNodes[k] = ac.createGain(); n.gain.value = 10 ** (db / 20); n.connect(sfxG); }
+    if (!n) { n = trimNodes[k] = ac.createGain(); n.gain.value = 10 ** (db / 20); n.connect(to); }
     const prev = cur; cur = n; try { f(); } finally { cur = prev; }
   }
   const now = () => ac.currentTime + .01;   // a hair ahead, so envelopes never start in the past (clicks)
@@ -312,6 +317,19 @@ export const Mus = (() => {
     bossF = ac.createBiquadFilter(); bossF.type = 'lowpass'; bossF.frequency.value = 600; bossF.Q.value = 5; bossF.connect(bossG);
     noiseBuf = ac.createBuffer(1, sr * .5, sr); let d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     windBuf = ac.createBuffer(1, sr * 3, sr); d = windBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    // the chip's waves (see chip()): pulses at three duty cycles, and a 15-bit noise register in its two modes, one
+    // register step per sample (playbackRate sets its clock). Long mode is a hiss; short mode repeats every 93 steps: a metallic buzz
+    PULSE = [.125, .25, .5].map(dc => { const N = 40, re = new Float32Array(N), im = new Float32Array(N); for (let n = 1; n < N; n++) { re[n] = Math.sin(2 * Math.PI * n * dc) / (Math.PI * n); im[n] = (1 - Math.cos(2 * Math.PI * n * dc)) / (Math.PI * n); } return ac.createPeriodicWave(re, im); });
+    const lfsr = (tap, len) => { const b = ac.createBuffer(1, len, sr), q = b.getChannelData(0); let r = 1; for (let i = -400; i < len; i++) { r = (r >> 1) | ((((r >> tap) ^ r) & 1) << 14); if (i >= 0) q[i] = r & 1 ? .7 : -.7; } return b; };
+    lfsrL = lfsr(1, 32767); lfsrS = lfsr(6, 93 * 96);
+    // the chip's output stage (2026-12-03, Bob: "lets make the sound a little better"), like an old console's: a
+    // highpass and a lowpass round the voices (takes the fizz off the squares and the top off the noise, and the thud
+    // a phone can't play), then a short quiet slapback, so the shots sit in the room with the music instead of on top of it
+    chipIn = ac.createGain();
+    const cH = ac.createBiquadFilter(), cL = ac.createBiquadFilter(), sd = ac.createDelay(.3), sl = ac.createBiquadFilter(), sf = ac.createGain(), sg = ac.createGain();
+    cH.type = 'highpass'; cH.frequency.value = 130; cH.Q.value = .6; cL.type = 'lowpass'; cL.frequency.value = 6200; cL.Q.value = .5;
+    sd.delayTime.value = .082; sl.type = 'lowpass'; sl.frequency.value = 2800; sf.gain.value = .24; sg.gain.value = .2;
+    chipIn.connect(cH); cH.connect(cL); cL.connect(sfxG); cL.connect(sd); sd.connect(sl); sl.connect(sf); sf.connect(sd); sl.connect(sg); sg.connect(sfxG);
     // the kick is rendered once into a buffer: no oscillator per beat. A second partial and a click
     // give it a knock a phone can play
     kickBuf = ac.createBuffer(1, sr * .4, sr); d = kickBuf.getChannelData(0);
@@ -431,9 +449,44 @@ export const Mus = (() => {
     pluck(hi(6, 66), t + .012, .24, .16, 'square', false, .5, .003);   // a tritone above: it sounds wrong on purpose
     noise(t + .01, .2, .16, 1100, noiseBuf, 1.3);
   }
-  function zapSnd(t) {   // your shot lands: a crisp tick, a step of the key that wanders a little so rapid fire isn't a machine
-    const m = S().mode, n = deg(m, (Math.random() * 3 | 0) * 2);
-    pop(t, hi(n, 76), .4, .045, .7, 1.8, .001);
+  // ---- the chip (2026-12-03, Bob: "the sounds of our weapons are a little off. the escorts hit sounds like a tongue
+  // snab, lets get a little retro with them and have our kinda twist"). Weapons and shots landing play on a little sound
+  // chip like an old console's: pulse waves (12.5 / 25 / 50% duty) and a noise register, their pitch and volume moving
+  // in 60 Hz frame steps, volume in 16 levels, through the chip's own filters and slapback (chipIn, built in build()).
+  // The twist: every pitch step lands on a note of this scale's own mode (keyRun), so a shot is a tiny arpeggio in the
+  // key, a sweep walks down the mode instead of sliding, and rapid fire plays the key instead of a siren. Volume steps
+  // are eased over ~2.5 ms (they zipped at 1 ms) and pitch steps stay sharp.
+  const FR = 1 / 60;
+  // one chip voice. wave: 0 / 1 / 2 = pulse 12.5 / 25 / 50%, 'n' / 's' = noise long / short. seq: one pitch per frame
+  // (MIDI for pulses; for noise the register's clock in Hz), the last held to the end. Volume starts at g and is
+  // multiplied by fall every frame, quantised to 16 levels; it ends at `frames` or when it reaches level 0.
+  // det: cents for a second pulse a hair sharp underneath at half level, which gives a held note body and a slow beat
+  function chip(t, wave, seq, g, fall = .8, frames = seq.length, fr = FR, det = 0) {
+    const nz = typeof wave === 'string', src = nz ? ac.createBufferSource() : ac.createOscillator(), e = ac.createGain();
+    if (nz) { src.buffer = wave === 's' ? lfsrS : lfsrL; src.loop = true; } else src.setPeriodicWave(PULSE[wave]);
+    const p = nz ? src.playbackRate : src.frequency, sr = ac.sampleRate;
+    let o2 = null;
+    if (det && !nz) { o2 = ac.createOscillator(); o2.setPeriodicWave(PULSE[wave]); o2.detune.value = det; const h = ac.createGain(); h.gain.value = .5; o2.connect(h); h.connect(e); }
+    e.gain.setValueAtTime(0, t);
+    let v = 1, k = 0;
+    for (; k < frames; k++) {
+      const tk = t + k * fr, q = Math.round(v * 15) / 15, x = seq[Math.min(k, seq.length - 1)];
+      if (!q) break;
+      if (k < seq.length) { const f = nz ? Math.min(4, x / sr) : mtof(x); p.setValueAtTime(f, tk); if (o2) o2.frequency.setValueAtTime(f, tk); }
+      e.gain.setTargetAtTime(g * q, tk, k ? .0025 : .0012); v *= fall;
+    }
+    const end = t + k * fr; e.gain.setTargetAtTime(0, end, .004);
+    src.connect(e); e.connect(cur); src.start(t, nz ? Math.random() * .3 : 0); src.stop(end + .03);
+    if (o2) { o2.start(t); o2.stop(end + .03); }
+  }
+  // notes of the key: n of them from mode degree d0, `step` degrees apart (negative falls), lifted to sit at or above MIDI lo
+  const keyRun = (d0, step, n, lo = 72) => { const m = S().mode, b = base(); let o = 0; while (b + deg(m, d0) + o < lo) o += 12; return Array.from({ length: n }, (_, k) => b + deg(m, d0 + k * step) + o); };
+  const rep = (a, n) => a.flatMap(x => Array(n).fill(x));   // hold each step n frames
+  function zapSnd(t, ally) {   // a shot lands. Yours: a noise tick and a two-step blip down a fifth; an escort's: a light high plink, quieter. Start note wanders round the triad
+    const d = [0, 2, 4][shotN++ % 3];
+    if (ally) { chip(t, 1, keyRun(d + 7, -2, 3, 79), .2, .62, 3); return; }
+    chip(t, 's', [6000], .16, .3, 1);
+    chip(t, 1, keyRun(d + 4, -4, 2, 76), .32, .62, 4);
   }
   function clankSnd(t) {   // a weak point takes a hit: armour, two bright partials that don't agree, and a click
     const f = hi(0, 79);
@@ -662,27 +715,29 @@ export const Mus = (() => {
     crack() { if (!gate('crack', 0.2)) return; via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
     dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .18, .06, 3000); }); },
     shot() { if (!gate('shot', 0.05)) return; via('shot', SFX_DB.shot, () => { const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); }); },
-    // weapon shots: short and dry. Long pitch sweeps through the echo stacked into a siren under rapid fire
+    // weapon shots on the chip (see chip()): short, dry, every step in the key. i: the hand-made weapon (a generated
+    // scale passes the one its weapon was made from). strong: a charged shot, a little louder and one step higher
     weapon(i, strong) {
-      if (!gate('weapon', 0.05)) return; const t = now(), r = base(), g = strong ? 1.2 : 1;
-      via('weapon', WEAPON_DB[i % 14] || 0, () => { switch (i) {
-        case 0: [0, 4, 7].forEach((n, j) => pluck(mtof(r + 36 + n), t + j * .012, .09, .02 * g, 'triangle', false)); break;     // color triplet
-        case 1: pluck(1500, t, .06, .022 * g, 'triangle', false, .8); break;                                                      // beta stream
-        case 2: pluck(900, t, .14, .028 * g, 'sawtooth', false, .55); noise(t, .08, .03, 6000); break;                          // bond lance
-        case 3: pluck(mtof(r + 19), t, .12, .035 * g, 'square', false, 1.2); break;                                            // enzyme blob
-        case 4: noise(t, .1, .07 * g, 1400); pluck(220, t, .08, .03, 'triangle', false, .6); break;                            // spore shotgun
-        case 5: pluck(1300, t, .03, .035 * g, 'square', false); pluck(1700, t + .03, .03, .025 * g, 'square', false); break;   // cilia darts
-        case 6: pluck(900, t, .09, .026 * g, 'triangle', false, 1.25); break;                                                        // drones
-        case 7: pluck(140, t, .22, .12 * g, 'sine', false, .5); noise(t, .12, .04, 700); break;                                // spit
-        case 8: pluck(520, t, .12, .045 * g, 'sine', false, .65); noise(t, .06, .03, 2200); break;                              // tongue
-        case 9: pluck(1250, t, .22, .03 * g, 'sine', false, .9); break;                                                         // sonar
-        case 10: noise(t, .18, .1 * g, 5200); pluck(160, t, .22, .06 * g, 'sawtooth', false, .4); break;                     // lightning
-        case 11: pluck(75, t, .35, .16 * g, 'sine', false, .6); noise(t, .3, .08, 300); break;                                 // meteor
-        case 12: pluck(380, t, .16, .03 * g, 'triangle', false, 1.5); noise(t, .2, .03, 4000); break;                            // flare
-        case 13: [0, 7, 12, 19].forEach((n, j) => pluck(mtof(r + 31 + n), t + j * .02, .3, .018 * g, 'triangle', true)); break; // stellar spiral
-      } });
+      if (!gate('weapon', 0.05)) return; const t = now(), g = strong ? 1.25 : 1, s = strong ? 1 : 0, w = shotN++;
+      i = ((i % 14) + 14) % 14;
+      via('weapon', WEAPON_DB[i] || 0, () => { switch (i) {
+        case 0: chip(t, 0, [...keyRun(s, 2, 3, 79), ...keyRun(4 + s, -1, 4, 79)], .3 * g, .8); break;                          // COLOR TRIPLET: the triad up, one frame a note, then down the mode
+        case 1: chip(t, 0, keyRun(4 + (w % 3) + s, -2, 3, 86), .22 * g, .6); break;                                             // BETA STREAM: a three-frame tick that walks round the triad
+        case 2: chip(t, 2, rep(keyRun(7 + s, -1, 6, 72), 2), .3 * g, .86, undefined, FR, 9); chip(t, 's', [5200, 4400, 3600, 3000, 2400], .14 * g, .75, 8); break;   // BOND LANCE: a held square stepping down, a metal buzz
+        case 3: chip(t, 1, keyRun(s, 1, 6, 64), .34 * g, .84); break;                                                           // ENZYME: a bloop that climbs the mode
+        case 4: chip(t, 'n', [16000, 11000, 7000, 4600, 3200, 2400, 1800], .3 * g, .76, 9); chip(t, 2, keyRun(s, -1, 3, 55), .3 * g, .6); break;   // SPORE BURST: a noise blast falling in rate over a low thump
+        case 5: chip(t, 0, keyRun(7 + s, -3, 2, 84), .28 * g, .6, 3); chip(t + 3 * FR, 0, keyRun(9 + s, -3, 2, 84), .22 * g, .6, 3); break;   // CILIA DARTS: two blips, the second a step higher
+        case 6: { const [a, , c, , e] = keyRun(s, 1, 5, 67); chip(t, 1, [a, c, a, c, a, e, c, e], .26 * g, .86, undefined, FR, 7); break; }   // DRONES: a warbling little motor that lifts at the end
+        case 7: chip(t, 2, keyRun(2 + s, -1, 1, 55).concat(keyRun(5 + s, -2, 5, 55)), .38 * g, .78); chip(t, 'n', [2400, 1600], .16 * g, .5, 3); break;   // SPIT: a plop that jumps up and splashes down
+        case 8: chip(t, 0, keyRun(s, 2, 8, 76), .24 * g, .86); chip(t + 4 * FR, 0, keyRun(4 + s, 2, 4, 88), .1 * g, .7); break;   // PRISM BEAM: a spectrum, the arpeggio rippling up, a high glint over it
+        case 9: { const n = keyRun(4 + s, -1, 3, 74); [0, 7, 14].forEach((d, j) => chip(t + d * FR, 2, [n[j]], .3 * g * [1, .45, .2][j], .76, 5, FR, 8)); break; }   // PULSE RINGS: a ping that echoes twice, a step lower each time
+        case 10: chip(t, 's', [7000, 2200, 9000, 3000, 6000, 1600, 4000, 1200], .24 * g, .82); chip(t, 2, [0, 7, 2, 9, 4].map(d => keyRun(d + s, 0, 1, 60)[0] + (d % 2 ? 12 : 0)), .2 * g, .8); break;   // LIGHTNING: the buzz and the square jump about in octaves
+        case 11: chip(t, 'n', [6000, 4200, 3000, 2200, 1600, 1200, 900, 700, 560, 450, 380], .36 * g, .88, 14); chip(t, 2, rep(keyRun(s, -1, 6, 48), 2), .34 * g, .86, undefined, FR, 11); break;   // METEOR: a low rumble falling, the square under it walking down
+        case 12: chip(t, 'n', [1200, 1800, 2600, 3600, 5000, 7000, 9000], .2 * g, .84); chip(t, 1, keyRun(s, 1, 8, 70), .24 * g, .84); break;   // FLARE: a whoosh up with the scale climbing in it
+        case 13: [0, 2, 4, 7].forEach((d, j) => chip(t + j * 2 * FR, 0, keyRun(d + s, -7, 2, 84), .22 * g * (1 - j * .12), .72, 4)); break;   // STELLAR SPIRAL: four sparks round the chord, each falling an octave
+      } }, chipIn);
     },
-    zap() { if (!gate('zap', 0.04)) return; via('zap', SFX_DB.zap, () => zapSnd(now())); },   // a shot lands on something
+    zap(ally) { if (!gate(ally ? 'zapA' : 'zap', 0.04)) return; via(ally ? 'zapA' : 'zap', ally ? SFX_DB.zapA : SFX_DB.zap, () => zapSnd(now(), ally), chipIn); },   // a shot lands on something (ally: an escort's)
     power() { if (!gate('power', 0.2)) return; via('power', SFX_DB.power, () => { const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); }); },
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
     catch(rare) { if (!gate('catch', 0.3)) return; via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
