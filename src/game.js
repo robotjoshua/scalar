@@ -10,6 +10,7 @@ import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
 import { speciesFor, drawSpecies } from './render/species.js';
+import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleRK, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf } from './rules.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
@@ -133,7 +134,7 @@ function setupTier(fade = false) {
   if (fade) { for (const f of foods) f.born = 0; for (const p of pieces) p.born = 0; for (const e of enemies) e.born = 0; }
   if (boss) Mus.boss(false, true);   // restarting mid-fight: drop the boss layer without the kill sting
   shots = []; fx = []; gulps = []; boss = null; wasPrey = false; bossDead = 0; bBullets = []; chunks = []; apexStat = null;
-  makeHazards(); makeAllies();
+  makeHazards(); makeAllies(); ruleReset(RG);
   if (mu('cell') && inv.length < 3 + mu('cell')) inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]);
   dust = Array.from({ length: 240 }, () => ({ x: rnd(-ARENA, ARENA), y: rnd(-ARENA, ARENA), z: Math.random(), s: rnd(.6, 2) }));
   // currents: a few slow vortices per tier
@@ -221,7 +222,7 @@ function isNeeded(type) {
 }
 const GROW = .85;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush"); feed() applies it
 function feed(dm) { grow(dm * GROW); }
-function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass); }
+function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass) * ruleRK(); }   // (DIVISION: each half is smaller)
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
 function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
 const comboMult = () => 1 + .25 * Math.min(combo - 1, 12);
@@ -432,6 +433,7 @@ function update(rdt) {
   else if (ms.id !== null) { const jm = Math.hypot(ms.dx, ms.dy) / JR; if (jm > .04) { const t = Math.min(1, (jm - .04) / .7), m = (t * (2 - t)) / jm; ix = ms.dx / JR * m; iy = ms.dy / JR * m; } }
   if (overT > 0) ix = iy = 0;
   { const si = 1 - Math.exp(-dt * 14); P.ix = lerp(P.ix || 0, ix, si); P.iy = lerp(P.iy || 0, iy, si); ix = P.ix; iy = P.iy; }
+  [ix, iy] = ruleInput(RG, ix, iy);   // (LATTICE: six directions)
   // --- dash
   P.dash = Math.max(0, P.dash - dt);
   if (wantBoost && inv.length) activate(inv.shift());
@@ -439,7 +441,7 @@ function update(rdt) {
   if (wantDash && P.dash <= 0 && !trans) {
     const dl = Math.hypot(ix, iy), dxn = dl > .1 ? ix / dl : Math.cos(P.h), dyn = dl > .1 ? iy / dl : Math.sin(P.h);
     P.vx = dxn * 1100 * (R0 / P.r) ** .1; P.vy = dyn * 1100 * (R0 / P.r) ** .1; P.dash = 1.4 * (.7 ** mu('reflex')); P.inv = Math.max(P.inv, .3);
-    burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash();
+    burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash(); ruleDash(RG, dxn, dyn);
   }
   wantDash = false;
   let spd = 340 * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
@@ -447,7 +449,7 @@ function update(rdt) {
   const pushing = Math.hypot(ix, iy) > .05;
   const drift = TIERS[tier].law === 'drift';   // law DRIFT: you glide and are hard to stop
   const k = 1 - Math.exp(-dt * (P.dash > 1.15 ? 2 : pushing ? (drift ? 2.4 : 11) : (drift ? .45 : 6)));
-  P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k;
+  if (!ruleSteer(RG, ix, iy, spd, dt)) { P.vx += (ix * spd - P.vx) * k; P.vy += (iy * spd - P.vy) * k; }   // (ORBIT steers you itself)
   const [fx0, fy0] = flow(P.x, P.y), fk = 1.2 * (1 - .4 * (boss ? 1 : 0)); P.vx += fx0 * dt * fk; P.vy += fy0 * dt * fk;   // currents ease off in a boss fight (they fade from view too)
   // gravity wells (cosmic tiers)
   let danger = 0;
@@ -459,7 +461,7 @@ function update(rdt) {
   P.x += P.vx * dt; P.y += P.vy * dt;
   if (Math.hypot(P.vx, P.vy) > 25) P.h += angDiff(Math.atan2(P.vy, P.vx), P.h) * (1 - Math.exp(-dt * 9));
   const pr = Math.hypot(P.x, P.y); if (pr > ARENA - P.r) { P.x *= (ARENA - P.r) / pr; P.y *= (ARENA - P.r) / pr; }
-  P.inv = Math.max(0, P.inv - dt);
+  P.inv = Math.max(0, P.inv - dt); ruleUpdate(RG, dt, ix, iy, spd);   // the scale's rule of reality (src/rules.js)
   { const lf = 1 - Math.exp(-dt * 3); cam.lx = lerp(cam.lx || 0, P.vx * .16, lf); cam.ly = lerp(cam.ly || 0, P.vy * .16, lf);
     // boss fights frame the boss and you (not the whole arena)
     const near = boss ? clamp(1.6 - Math.hypot(boss.x - P.x, boss.y - P.y) * VS / Math.max(W, H), 0, 1) : 0;   // the apex close by: the camera leans out to show it (it never locks)
@@ -525,8 +527,8 @@ function update(rdt) {
     const r = Math.hypot(f.x, f.y); if (r > ARENA - 20) { f.vx -= f.x / r * 30; f.vy -= f.y / r * 30; }
     const d = Math.hypot(f.x - P.x, f.y - P.y);
     if (d < magR && d > 1) { const pull = (magnet > 0 ? 900 : 260) * dt / d; f.x -= (f.x - P.x) * pull * .5; f.y -= (f.y - P.y) * pull * .5; }
-    if (d < P.r + f.r) {
-      f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop);
+    if (d < P.r + f.r && ruleMouth(RG, f.x, f.y)) {   // (LOCK AND KEY: only through your front)
+      f.dead = true; const mlt = bumpCombo(); feed(.09 * (1 + .2 * mu('forage'))); score += Math.round(10 * mlt * loop); ruleAte(RG);
       burst(f.x, f.y, TIERS[tier].food, 5, 120, .35); Mus.pickup(combo);
     }
   }
@@ -564,7 +566,8 @@ function update(rdt) {
     if (e.dead) continue;
     const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
     const bigger = e.r > P.r * 1.05, edible = P.r > e.r * 1.08;
-    e.chase = bigger && d < range; e.flee = edible && d < range * .85;
+    e.chase = bigger && d < range && ruleSeen(RG, e, d);   // (CAMOUFLAGE: keep still and they lose you)
+    e.flee = edible && d < range * .85;
     let want, lured = false;
     if (e.school) want = fishHeading(e, P, T);   // a migrating school keeps its course (it swerves round you)
     else if (e.chase) want = Math.atan2(dy, dx) + (e.orbit && d > e.r * 2.2 ? e.orbit * .9 : 0);
@@ -586,7 +589,7 @@ function update(rdt) {
     for (const f of foods) if (!f.dead && Math.abs(f.x - e.x) < e.r && Math.abs(f.y - e.y) < e.r && Math.hypot(f.x - e.x, f.y - e.y) < e.r) { f.dead = true; e.mass = Math.min(e.mass + .04, e.mass0 * 1.35); e.r = eR(tier, e.mass); }
     if (e.chase) danger = Math.max(danger, clamp(1 - (d - e.r) / 520, 0, 1));
     if (bigger && d < e.r * .8 + P.r * .6 && P.inv <= 0) hit(e);
-    else if (edible && d < P.r * .9 + e.r * .3) eatEnemy(e);
+    else if (edible && d < P.r * .9 + e.r * .3 && ruleMouth(RG, e.x, e.y)) eatEnemy(e);
   }
   // enemies eat each other (and shove)
   for (let i = 0; i < enemies.length; i++) for (let j = i + 1; j < enemies.length; j++) {
@@ -791,6 +794,9 @@ const G = {
   spawnFish(m, x, y, school, form) { spawnEnemy(m, [x, y]); const e = enemies[enemies.length - 1]; e.school = school; e.sp = form; e.h = e.wander = school.dir; e.born = 0; return e; },
   announce(k) { banner = 'e:' + k; bannerT = 2.4; Mus.rise(); },
 };
+// what the rules of reality (src/rules.js) can touch
+const RG = Object.create(G, Object.getOwnPropertyDescriptors({ feed: dm => feed(dm), eatEnemy: e => eatEnemy(e), damage: (e, d, kx, ky, x, y) => damage(e, d, kx, ky, x, y), rOf,
+  spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, setAllies: a => { allies = a; } }));
 // the apex predator arrives; the level carries on around it
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
@@ -971,7 +977,7 @@ function fire(a, strong) {
   if (!strong && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
   fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
   Mus.weapon(tier, strong);
-  P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8;
+  P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8; ruleFire(RG, a, strong);   // (SOLAR WIND)
   fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
   if (Wp.beam) {
     const L = Wp.beam * sc ** .5, ex = P.x + Math.cos(a) * L, ey = P.y + Math.sin(a) * L;
@@ -1017,6 +1023,7 @@ function impact(x, y, a, big = 1) {
   fx.push({ k: 'hit', x, y, a, col: WEAPONS[tier].cols[0], t: 0, dur: .26, s: (P.r / R0) ** .4 * big, seed: Math.random() * 99 });
 }
 function damage(e, dmg, kx, ky, hx, hy) {
+  if (ruleShot(RG, e, kx, ky)) return;   // FISSION: the first hit splits a hunter in two
   e.hitT = .12; e.mass -= dmg; e.vx += kx * .25; e.vy += ky * .25;
   burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(); impact(hx, hy, Math.atan2(ky, kx));
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
@@ -1396,8 +1403,9 @@ function drawWorld(ti, playerA = 1) {
     ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
     if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
   }
-  held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
-  const pa = playerA;
+  ruleDraw(RG, playerA);
+  if (!ruleHeld(RG)) held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
+  const pa = playerA * ruleAlpha();   // (CAMOUFLAGE: you fade while hidden)
   const g = ctx.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
   g.addColorStop(0, rgba(TI.col, .18 * pa)); g.addColorStop(1, rgba(TI.col, 0));
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 2.4, 0, TAU); ctx.fill();
@@ -1549,7 +1557,7 @@ function renderHUD() {
   const nameW = ctx.measureText(TI.name).width;
   if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
   ctx.shadowBlur = 0;
-  if (TI.law) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('· ' + LAWS[TI.law].name, m + nameW + 6, 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
+  if (TI.law) { ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px'; ctx.fillText('· ' + lawOf(TI.law).name, m + nameW + 6, 16); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
   ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(255,255,255,.92)'; ctx.font = `300 17px ${SANS}`;
   numText(fmtN(score), W - m, 11, 'right');
   // music glyph
@@ -1590,10 +1598,10 @@ function renderHUD() {
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
       ctx.fillText(btxt, W / 2 + 2.5, 44);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
-      const lw = isW && TIERS[nL] && TIERS[nL].law;   // a generated scale says its law under the weapon's name
       if (isE) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(EVENTS[banner.slice(2)].line, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
-      if (lw) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(`LAW  ·  ${LAWS[lw].name}  ·  ${LAWS[lw].line}`, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     }
+    const lw = isW && TIERS[nL] && TIERS[nL].law;   // every scale says its law (rule of reality) under the weapon's name, QUARK under its goal line
+    if (lw) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(`LAW  ·  ${lawOf(lw).name}  ·  ${lawOf(lw).line}`, W / 2 + 1.5, goalLine ? 68 : 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
   if (spCard && !boss) {   // a new species has appeared
