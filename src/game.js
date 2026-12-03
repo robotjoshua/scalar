@@ -2411,7 +2411,7 @@ function zoomStart() {
   setupTier(true);
   const sx = 0, sy = H * .24 / K;   // the speck sits just below you once the camera settles
   speck = { x: sx, y: sy, r: SPECK_R, snap, t: 0 };
-  zoom = { t: 0, z0: vs0 / k, c0x: sx + snap.c0x * k, c0y: sy + snap.c0y * k, card, to: TIERS[tier].scale };
+  zoom = { t: 0, sx, sy, z0: vs0 / k, c0x: sx + snap.c0x * k, c0y: sy + snap.c0y * k, card, to: TIERS[tier].scale };
   orbs = []; ghosts = []; ghostT = 0; morph = null; bannerT = 0;
   Mus.rise();
 }
@@ -2420,15 +2420,18 @@ function zoomCam() {
   const u = zoomU(), e = zoomE(u);
   VS = Math.exp(lerp(Math.log(zoom.z0), Math.log(K), e));
   const a = ease(clamp(u / .45, 0, 1)), b = ease(clamp((u - .4) / .6, 0, 1));
-  cam.x = lerp(lerp(zoom.c0x, speck.x, a), P.x + (cam.lx || 0), b);
-  cam.y = lerp(lerp(zoom.c0y, speck.y, a), P.y + (cam.ly || 0), b);
+  // the speck may already be eaten (allowed from 90% of the zoom), so aim at where it sat
+  cam.x = lerp(lerp(zoom.c0x, zoom.sx, a), P.x + (cam.lx || 0), b);
+  cam.y = lerp(lerp(zoom.c0y, zoom.sy, a), P.y + (cam.ly || 0), b);
 }
 // the first part of the zoom holds the new scale still; returns true while it does
 function zoomHold(rdt) {
   zoom.t += rdt;
-  const s = speck.snap;
-  for (const p of s.parts) { p.x += p.vx * rdt; p.y += p.vy * rdt; p.vx *= .94; p.vy *= .94; p.life -= rdt; }
-  s.parts = s.parts.filter(p => p.life > 0); s.rings = s.rings.filter(r => (r.t += rdt) < r.dur);
+  const s = speck && speck.snap;   // null once you've eaten the speck before the zoom ends
+  if (s) {
+    for (const p of s.parts) { p.x += p.vx * rdt; p.y += p.vy * rdt; p.vx *= .94; p.vy *= .94; p.life -= rdt; }
+    s.parts = s.parts.filter(p => p.life > 0); s.rings = s.rings.filter(r => (r.t += rdt) < r.dur);
+  }
   if (zoom.t >= ZOOM_T) { zoom = null; return false; }
   if (zoom.t / ZOOM_T < ZOOM_LIVE) { zoomCam(); return true; }
   return false;
