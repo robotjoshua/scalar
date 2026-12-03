@@ -2205,7 +2205,7 @@ function renderRunCard() {
   if (rc.daily) caption(`DAILY  #${rc.daily.n}  ·  ${rc.daily.long}`, cx, L.titleY + (LAND ? 30 : 36) * UIS, .55, LAND ? 9 : 10);
   const bestL = rc.daily ? 'TODAY' : 'BEST';
   caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
-  if (rc.assist) tag('ASSIST ' + AX.ASSIST_NAMES[rc.assist], cx, L.reachY + (LAND ? 18 : 22), 8);   // played with assist: same scoring, said out loud
+  if (rc.assist) tag('ASSIST ' + AX.ASSIST_NAMES[rc.assist], W - 74, 24, 8);   // played with assist: same scoring, said out loud (top-right: the lineage card has no room under REACHED)
   // the lineage strip's caption: how much you ate
   const kinds = lin.log.length, ap = lin.apex;
   caption(`ATE ${lin.ate}  ·  ${kinds} SPECIES${ap ? `  ·  ${ap} APEX${ap > 1 ? 'ES' : ''}` : ''}`, cx, L.linY + (L.wide ? 26 : 28), .5, 9);
