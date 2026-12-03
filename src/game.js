@@ -9,8 +9,9 @@ import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
-import { speciesFor, drawSpecies } from './render/species.js';
+import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName } from './render/species.js';
 import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleRK, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf } from './rules.js';
+import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
 import * as AX from './access.js';
@@ -61,6 +62,7 @@ let state = 'title', tier = 0, loop = 1, score = 0, best = 0, levelScore = 0, un
 // mutation generator: from loop 2 on, each scale grows new species (seeded by the run, so Continue brings the same ones back)
 // gulps: eaten enemies being drawn into you (absorb animation)
 let gulps = [];
+let LIN = newLineage();   // lineage: the traits you wear from what you ate (src/lineage.js)
 let species = [], runSeed = 1, seenSp = new Set(), spCard = null, book = loadBook(), bookPage = 0, specimen = 0;
 // loop 1: one species per scale, mixed in with the scale's own creature; loop 2 on: three, and most enemies are them
 const SPECIES_PER_SCALE = 3, MUTANT_SHARE = .8, FIRST_LOOP_SHARE = .4;
@@ -188,7 +190,7 @@ function addPiece(type, initial) { const [x, y] = farPoint(initial ? 160 : 380);
 
 // run: { lives, time } to resume · { practice } from LEVELS · { practice, playtest } from ?tier=n (also leaves unlocks alone)
 function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
-  muts = Object.assign({}, mm); noSave = !!run.playtest; daily = run.daily || null; seenSp = new Set(); spCard = null;
+  muts = Object.assign({}, mm); noSave = !!run.playtest; daily = run.daily || null; seenSp = new Set(); spCard = null; LIN = unpackLineage(run.lin);
   runSeed = daily ? daily.seed : run.seed || (1 + Math.random() * 2e9 | 0);
   if (daily) markPlayed(daily);
   resetGen(runSeed); ensureScale(from + 2);   // the scales past GALAXY grow from the run's seed
@@ -202,17 +204,17 @@ function start(from = 0, lp = 1, sc = 0, keep = [], mm = {}, run = {}) {
 // practice and playtest runs never touch the saved run, so Continue keeps the real one
 function saveRun() {
   if (practice || noSave) return;
-  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed, assist: runAssist };
+  const r = { tier, loop, score: levelScore, inv, muts, lives, time: Math.round(runT), seed: runSeed, assist: runAssist, lin: packLineage(LIN) };
   if (daily) return saveDailyRun(daily, r);   // a daily run never touches the regular save
   try { localStorage.setItem('scalar_run', JSON.stringify(r)); } catch (e) {}
 }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
-function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed, assist: r.assist }); else start(0); }
+function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed, assist: r.assist, lin: r.lin }); else start(0); }
 // DAILY on the title: today's run in progress, or a new one from today's seed
 function startDaily() {
   const d = today(), r = loadDailyRun(d);
-  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d, assist: r.assist });
+  if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, daily: d, assist: r.assist, lin: r.lin });
   else start(0, 1, 0, [], {}, { daily: d });
 }
 function restartLevel() { score = levelScore; setupTier(true); VS = K; state = 'play'; banner = 'w:' + tier; bannerT = 2.4; }
@@ -816,7 +818,7 @@ function hitWeak(p, dmg, x, y) {
 function eatApex() {
   const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
   Mus.boss(false); Mus.eat(); Mus.build(); buzz(.8, .8, 300);
-  grow(b.mass * .3);
+  grow(b.mass * .3); LIN.apex++;
   gulps.push({ form: null, body: b.body, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
   for (let i = 0; i < 4; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .3), t: -.6 - i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, COL.wht, 20, 200, .4);
@@ -1067,7 +1069,7 @@ function gameOver() {
   saveBest();
   const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
   if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
-  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist };
+  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist, lin: LIN, name: lineageName(runSeed, LIN.traits) };
   if (daily) dailyCard(runCard);
   state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
@@ -1095,7 +1097,8 @@ addEventListener('pointerup', flushShare); addEventListener('touchend', flushSha
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
   const mlt = bumpCombo(); feed(e.mass * .45);
-  if (e.sp) catchSpecies(e.sp, e);
+  LIN.ate++;
+  if (e.sp) { catchSpecies(e.sp, e); wearTrait(e.sp); }
   if (e.brood && boss && !boss.prey) {   // spawner twist: its brood are its chunks; the vent it came from takes the hit
     const v = boss.pts[e.vent], q = v && v.hp > 0 ? v : boss.pts.find(p => p.hp > 0);
     if (q) { const [x, y] = wpPos(q); hitWeak(q, q.max * BS.BROOD_K, x, y); rings.push({ x, y, r: wpR(), t: 0, dur: .6, col: COL.wht }); }
@@ -1119,6 +1122,12 @@ function catchSpecies(g, e) {
   if (g.rare) burst(P.x, P.y, c, 30, 260, .9);
   Mus.catch(g.rare); buzz(.4, .3, 120);
   if (species.length >= SPECIES_PER_SCALE && species.every(s => isCaught(book, s))) setComplete();   // a set needs all three (loop 2 on)
+}
+// lineage: the first time this run you eat a species, you grow its limb (drawTraits in species.js)
+function wearTrait(g) {
+  const tr = gainTrait(LIN, g, T + .45);   // it pops out once the gulp has swallowed
+  if (!tr) return;
+  rings.push({ x: P.x, y: P.y, r: P.r * .9, t: -.45, dur: .9, col: tr.rare ? [255, 222, 140] : tr.col, blast: P.r * 1.4 });
 }
 function setComplete() {
   let prize;
@@ -1416,7 +1425,12 @@ function drawWorld(ti, playerA = 1) {
     const k = ease(morph.t);
     drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k);
     drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k));
-  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) drawForm(FORMS[ti], P.x, P.y, P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0)), T, P.h, 0, pa);
+    drawTraits(LIN.traits, P.x, P.y, P.r, T, P.h, pa, T);
+  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) {
+    const pr = P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0));
+    drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa);
+    drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
+  }
   for (const b of shots) drawShot(b);
   for (const f of fx) drawFx(f);
   for (const p of parts) {
@@ -2025,18 +2039,30 @@ function menuWorld() {
   if (k > 0) drawForm(FORMS[nx], fx, cy, R2 * (.25 + .75 * k), T * .6, -PI / 2 + T * .25, nx, fa * k);
   ctx.restore();
 }
-// ---- run card (game over): the 14 forms with the reached ones lit, then score, time, best.
-// Phones in portrait get two rows of 7 so the forms stay legible; anything wider gets one row of 14.
+// ---- run card (game over): a portrait of the creature you became (lineage, 2026-12-02), wearing what you ate,
+// its name, the scales you passed (the 14 forms, reached ones lit), the lineage strip of every species that left a
+// trait, then time, score, best. Sideways and desktop: portrait left, the rest in a column on the right.
+// Phones upright: portrait on top, the forms in two rows of 7.
 function cardLayout() {
-  const across = LAND || W >= 640, per = across ? NT : 7, rows = Math.ceil(NT / per);
-  const span = Math.min(W - 40, across ? 880 : 400), cell = span / per, fr = Math.min(cell * .3, 20), rowH = cell * 1.15;
-  const titleY = LAND ? H * .11 : H * .13, fy0 = LAND ? H * .31 : H * .25;
+  const wide = LAND || W >= 640;
+  if (wide) {
+    const pr = Math.min(H * .175, W * .11), cx = W * .69, span = Math.min(W * .54, 560), per = NT, cell = span / per, fr = Math.min(cell * .3, 13);
+    const fy0 = H * .27, forms = Array.from({ length: NT }, (_, i) => ({ x: cx - span / 2 + cell * (i + .5), y: fy0, r: fr }));
+    return { wide, px: W * .26, py: H * .43, pr, cx, span, per, rows: 1, cell, forms, titleY: H * .11, reachY: fy0 + fr + 18,
+      linY: H * .5, statsY: H * .69, btnY: H * .88 };
+  }
+  const pr = Math.min(W * .16, H * .08), span = Math.min(W - 40, 400), per = 7, cell = span / per, fr = Math.min(cell * .3, 16), rowH = cell * 1.05, fy0 = H * .47;
   const forms = Array.from({ length: NT }, (_, i) => ({ x: W / 2 - span / 2 + cell * (i % per + .5), y: fy0 + ((i / per) | 0) * rowH, r: fr }));
-  const gridB = fy0 + (rows - 1) * rowH + fr;
-  return { across, per, rows, span, cell, forms, titleY, reachY: gridB + (LAND ? 20 : 30),
-    statsY: LAND ? H * .56 : H * .44, btnY: LAND ? H * .76 : H * .67 };
+  return { wide, px: W / 2, py: H * .225, pr, cx: W / 2, span, per, rows: 2, cell, forms, titleY: H * .055, reachY: fy0 + rowH + fr + 22,
+    linY: H * .655, statsY: H * .75, btnY: H * .86 };
 }
 const reached = i => runCard.loop > 1 || i <= runCard.tier;
+// the species behind a trait (kept in memory; after Continue, from the specimen book, which stores every genome)
+const trGenome = tr => tr.g || (entryOf(book, tr) || {}).g || null;
+function linStrip(L, rc) {   // the lineage strip: one icon per species that left a trait, the ones still worn lit
+  const log = rc.lin.log, n = Math.min(log.length, L.wide ? 14 : 9), step = Math.min(L.span / Math.max(n, 1), L.wide ? 38 : 40), r = Math.min(step * .34, 12);
+  return log.slice(-n).map((tr, i) => ({ tr, x: L.cx - (n - 1) * step / 2 + i * step, y: L.linY, r, worn: rc.lin.traits.includes(tr) }));
+}
 function runCardWorld() {
   const L = cardLayout(), rc = runCard, age = T - rc.t0, TI = TIERS[rc.tier];
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round'; R.LW = 1; A = 1;
@@ -2044,6 +2070,16 @@ function runCardWorld() {
     const z = (i % 7) / 7, x = ((i * 137.5 + T * (3 + z * 9)) % (W + 40)) - 20, y = (i * 89.3) % H;
     ctx.fillStyle = rgba(mix(TI.col, COL.wht, .35), .06 + z * .22); ctx.fillRect(x, y, 1 + z * 1.6, 1 + z * 1.6);
   }
+  // the portrait: you, large, wearing your lineage; the traits grow back one by one as the card opens
+  if (!rc.pt) rc.pt = rc.lin.traits.map((tr, i) => Object.assign({}, tr, { born: rc.t0 + .7 + i * .28 }));
+  const pin = ease(clamp(age / .7, 0, 1)), pr = L.pr * (.85 + .15 * pin), ph = -PI / 2 + .35 * Math.sin(T * .35);
+  const gl = ctx.createRadialGradient(L.px, L.py, 0, L.px, L.py, pr * 2.6);
+  gl.addColorStop(0, rgba(TI.col, .2 * pin)); gl.addColorStop(1, rgba(TI.col, 0));
+  ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 2.6, 0, TAU); ctx.fill();
+  ctx.strokeStyle = rgba(COL.wht, .14 * pin); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 1.9, 0, TAU); ctx.stroke();   // the specimen plate
+  for (let k = 0; k < 4; k++) { const a = k * PI / 2 + PI / 4, c = Math.cos(a), s = Math.sin(a); ctx.beginPath(); ctx.moveTo(L.px + c * pr * 1.8, L.py + s * pr * 1.8); ctx.lineTo(L.px + c * pr * 2.05, L.py + s * pr * 2.05); ctx.stroke(); }
+  drawForm(FORMS[rc.tier], L.px, L.py, pr, T * .6, ph, 0, pin);
+  R.LW = 1; drawTraits(rc.pt, L.px, L.py, pr, T * .6, ph, pin, T);
   // the track through each row; the part you travelled is brighter
   for (let r = 0; r < L.rows; r++) {
     const a = L.forms[r * L.per], b = L.forms[Math.min(NT, (r + 1) * L.per) - 1];
@@ -2063,40 +2099,46 @@ function runCardWorld() {
   // where the run ended
   const e = L.forms[Math.min(rc.tier, NT - 1)], k = clamp((age - .25 - Math.min(rc.tier, NT - 1) * .06 - .3) / .4, 0, 1);   // past GALAXY: the ring sits on the last one
   if (k > 0) { ctx.strokeStyle = rgba(COL.wht, (.55 + .25 * Math.sin(T * 3)) * k); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(e.x, e.y, e.r * (1.5 + .3 * (1 - k)), 0, TAU); ctx.stroke(); }
+  // the lineage strip
+  linStrip(L, rc).forEach((c, i) => {
+    const on = clamp((age - .7 - i * .08) / .3, 0, 1), g = trGenome(c.tr); if (on <= 0) return;
+    if (g) drawSpecies(g, c.x, c.y, c.r, T * .6, -PI / 2, i, on * (c.worn ? 1 : .35));
+    else { ctx.fillStyle = rgba(c.tr.col, .8 * on); ctx.beginPath(); ctx.arc(c.x, c.y, 3, 0, TAU); ctx.fill(); }
+  });
   ctx.restore();
 }
 function renderRunCard() {
-  const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = W / 2, age = T - rc.t0;
-  title('RUN OVER', L.titleY, Math.min(46, W * .1) * UIS, TI.col);
+  const L = cardLayout(), rc = runCard, TI = TIERS[rc.tier], cx = L.cx, age = T - rc.t0, lin = rc.lin;
+  title('RUN OVER', L.titleY, Math.min(L.wide ? 34 : 40, W * .09) * UIS, TI.col, { x: cx });
   ctx.textBaseline = 'middle';
+  // the portrait's label: its name, and what it was when the run ended
+  const na = clamp((age - .5) / .5, 0, 1), ny = L.py + L.pr * 1.9 + (L.wide ? 22 : 18);
+  ctx.save(); ctx.globalAlpha = na; ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.font = `italic 300 ${L.wide ? 17 : 15}px ${SANS}`;
+  if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '2px';
+  ctx.fillText(rc.name, L.px + 1, ny); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
+  caption(lin.traits.length ? `${TI.name}  ·  ${lin.traits.length} TRAIT${lin.traits.length > 1 ? 'S' : ''} WORN` : `${TI.name}  ·  NOTHING WORN`, L.px, ny + 20, .45, 9);
+  ctx.restore();
   if (rc.daily) caption(`DAILY  #${rc.daily.n}  ·  ${rc.daily.long}`, cx, L.titleY + (LAND ? 30 : 36) * UIS, .55, LAND ? 9 : 10);
   const bestL = rc.daily ? 'TODAY' : 'BEST';
   caption(`REACHED  ${TI.name}  ·  ${TI.scale}${rc.loop > 1 ? `  ·  LOOP ${rc.loop}` : ''}`, cx, L.reachY, .7, LAND ? 9 : 10);
   if (rc.assist) tag('ASSIST ' + AX.ASSIST_NAMES[rc.assist], cx, L.reachY + (LAND ? 18 : 22), 8);   // played with assist: same scoring, said out loud
+  // the lineage strip's caption: how much you ate
+  const kinds = lin.log.length, ap = lin.apex;
+  caption(`ATE ${lin.ate}  ·  ${kinds} SPECIES${ap ? `  ·  ${ap} APEX${ap > 1 ? 'ES' : ''}` : ''}`, cx, L.linY + (L.wide ? 26 : 28), .5, 9);
+  caption('WHAT YOU ATE', cx, L.linY - (L.wide ? 28 : 30), .35, 8);
+  if (!kinds) caption('NO SPECIES EATEN', cx, L.linY, .25, 9);
+  else if (kinds > linStrip(L, rc).length) caption(`+${kinds - linStrip(L, rc).length}`, cx - L.span / 2 - 4, L.linY, .35, 9, 'right');
   const count = Math.min(1, age / .9), sc = rc.score * ease(count);
-  if (L.across && LAND) {
-    // landscape: TIME | SCORE | BEST in one row
-    const dx = Math.min(220, W * .26), y = L.statsY;
-    caption('TIME', cx - dx, y - 22, .45, 9); caption('SCORE', cx, y - 22, .45, 9); caption(bestL, cx + dx, y - 22, .45, 9);
-    ctx.fillStyle = '#fff'; ctx.font = `300 40px ${SANS}`; numText(fmtN(sc), cx, y + 8);
-    ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `700 22px ${SANS}`;
-    numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
-    if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 36);
-  } else {
-    const y = L.statsY;
-    caption('SCORE', cx, y - 34, .45, 10);
-    ctx.fillStyle = '#fff'; ctx.font = `300 ${Math.min(60, W * .15)}px ${SANS}`; numText(fmtN(sc), cx, y + 6);
-    if (rc.newBest && count >= 1) tag('NEW BEST', cx, y + 46, 10);
-    const dx = Math.min(100, W * .24), y2 = y + 86;
-    caption('TIME', cx - dx, y2, .45, 9); caption(bestL, cx + dx, y2, .45, 9);
-    ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `300 24px ${SANS}`;
-    numText(fmtT(rc.time), cx - dx, y2 + 26); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y2 + 26);
-  }
-  const mo = { w: 190, size: 13, gap: 4, col: COL.wht };
-  if (rc.daily) { dailyButtons(L, mo); caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9); return; }
-  if (LAND) { btn('NEW RUN', cx - 104, L.btnY, () => start(0), mo); btn('MENU', cx + 104, L.btnY, () => go('title'), mo); }
-  else { const y = btn('NEW RUN', cx, L.btnY, () => start(0), mo); btn('MENU', cx, y, () => go('title'), mo); }
-  caption('SCALAR', cx, H - (LAND ? 16 : 26), .28, 9);
+  const dx = Math.min(L.wide ? 150 : 100, L.span * .34), y = L.statsY;
+  caption('TIME', cx - dx, y - 20, .45, 9); caption('SCORE', cx, y - 20, .45, 9); caption(bestL, cx + dx, y - 20, .45, 9);
+  ctx.fillStyle = '#fff'; ctx.font = `300 ${L.wide ? 34 : 30}px ${SANS}`; numText(fmtN(sc), cx, y + 8);
+  ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.font = `300 ${L.wide ? 20 : 18}px ${SANS}`;
+  numText(fmtT(rc.time), cx - dx, y + 8); numText(fmtN(Math.max(rc.best, rc.score)), cx + dx, y + 8);
+  if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 32);
+  const mo = { w: 170, size: 13, gap: 4, col: COL.wht };
+  if (rc.daily) { dailyButtons(L, mo); if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9); return; }
+  btn('NEW RUN', cx - 96, L.btnY, () => start(0), mo); btn('MENU', cx + 96, L.btnY, () => go('title'), mo);
+  if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9);
 }
 // a daily run's card: SHARE (asks; the release opens the share sheet), AGAIN (today's seed again), MENU
 function dailyButtons(L, mo) {
@@ -2291,7 +2333,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 { const q = new URLSearchParams(location.search), t = q.get('tier');
   if (t !== null && /^\d+$/.test(t) && +t < 1000) start(+t, Math.max(+t >= NT ? 2 : 1, Math.floor(+q.get('loop')) || 1), 0, [], {}, { practice: true, playtest: true, seed: +q.get('seed') || 0 }); }   // past 13: a generated scale (&seed=n picks the run seed)
 // read-only hooks for automated tests
-window.__scalar = { daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
+window.__scalar = { daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
   dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
