@@ -860,7 +860,7 @@ export const Mus = (() => {
   //  a shot landing = a hi-hat tick · eating = the bar's chord as a gated stab over a thump
   //  recipe piece / power-up / species caught = a run up the bar's chord, in 16ths
   //  the apex fight has its own beat (owApex) and its own notes (jamClank, jamCrack, jamBoom)
-  // You-hit, dash, bump and the stingers stay as they are, and instant.
+  //  hits and stingers: jamHit, jamModeRun (rise, warp), jamFlip, jamKill.  Dash and bump stay as they are.
   const JAM = { snap: true };   // test hook (Mus._jam): snap off plays every note the moment it happens
   let jamLast = {};
   const jam = () => voice && voice.ow && voice.ow.play && studio && voice.owN && (offline || ac.state === 'running') ? voice : null;
@@ -940,6 +940,47 @@ export const Mus = (() => {
       if (bell) fmNote(ac, studio.pBell, t, m, { g: .05 * (O.noteG ?? 1), ratio: 3.5, index: 2, len: .3, pan: i % 2 ? .3 : -.3 });
       else leadNote(ac, studio.pLead, t, m, d * .9, { ...L, g: L.g * .9 * (O.noteG ?? 1), glide: 0, lfo: studio.vib });
     }
+  }
+  // Hits and stingers, OUTRUN · PLAY (2026-12-03, Bob: "now do the hits and stingers in this style"). The studio's own
+  // voices, in the bar's chord or the scale's mode; all but the hit land on the beat's grid.
+  //  you were hit: the gated snare and the low tom under a saw note that falls an octave onto the tonic. At once, never moved
+  //  rise (the apex arrives, a banner, a level event): a run up the mode on the lead in 16ths over a riser, the top note held
+  //  warp (the loop wraps): two octaves of the mode on bells over a riser
+  //  flip (you are the bigger one now): kick and crash, six notes up the bar's chord, two toms, then the chord, a crash
+  //    and a kick two beats on
+  //  kill (the apex is eaten; the eat stab and the recipe run sound with it): crash, kick and the toms falling, then the
+  //    chord again with bells on top a beat on
+  const STING = { hit: 2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
+  function jamHit(J) {
+    const t = now(), k = (J.ow.noteG ?? 1) * STING.hit; let m = base() + apexRat; while (m < 57) m += 12; while (m > 68) m -= 12;
+    if (owKit) { playBuf(ac, owKit.snare, studio.pPerc, t, .6 * STING.hit, .85); playBuf(ac, owKit.toms[2], studio.pPerc, t, .45 * STING.hit, .9); }
+    leadNote(ac, studio.pLead, t, m, .16, { ...(J.ow.lead || OW_LEAD), g: .085 * k, glide: .13, vib: 0, rel: .06, lfo: studio.vib }, m + 12);
+  }
+  function jamModeRun(J, name, n, bell) {
+    const ts = slot(name, 4) ?? now(), d = spb(), m = J.sp.mode, L = J.ow.lead || OW_LEAD, k = (J.ow.noteG ?? 1) * (bell ? STING.warp : STING.rise), b = base() + apexRat + J.owLo;
+    for (let i = 0; i < n; i++) {
+      const last = i === n - 1, t = ts + i * d; let mm = b + deg(m, i); while (mm > 98) mm -= 12;
+      if (bell) fmNote(ac, studio.pBell, t, mm, { g: .045 * k, ratio: 3.5, index: 1.8, len: last ? .5 : .22, pan: i % 2 ? .3 : -.3 });
+      else leadNote(ac, studio.pLead, t, mm, last ? d * 4 : d * .9, { ...L, g: L.g * .9 * k, glide: 0, lfo: studio.vib });
+    }
+    swell(ts, n * d + .1, .03 * (bell ? STING.warp : STING.rise), 500, 4500, .95, studio.pPerc);
+  }
+  function jamFlip(J) {
+    const d = spb(), ts = slot('flip', 8) ?? now(), ch = J.owH.chords[owCi(where(ts).p)], L = J.ow.lead || OW_LEAD, F = STING.flip, k = (J.ow.noteG ?? 1) * F, b = base() + apexRat + J.owArp, tc = ts + 8 * d;
+    kick(ts, .4 * F, studio.pPerc); crash(ts, .1 * F, studio.pPerc);
+    for (let i = 0; i < 6; i++) leadNote(ac, studio.pLead, ts + i * d, b + ch[i % ch.length] + 12 * (i / ch.length | 0), d * .9, { ...L, g: L.g * k, glide: 0, lfo: studio.vib });
+    swell(ts, 7.5 * d, .035 * F, 700, 4000, .93, studio.pPerc);
+    if (owKit) [0, 1].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (6 + i) * d, .3 * F));
+    jamStab(J, tc, 1.25 * F); crash(tc, .14 * F, studio.pPerc); kick(tc, .45 * F, studio.pPerc);
+    stingUntil = tc + .5;
+  }
+  function jamKill(J) {
+    const d = spb(), ts = slot('kill', 8) ?? now(), ch = J.owH.chords[owCi(where(ts).p)], K = STING.kill, k = (J.ow.noteG ?? 1) * K, b = base() + apexRat + J.owArp + 12, tc = ts + 4 * d;
+    crash(ts, .16 * K, studio.pPerc); kick(ts, .5 * K, studio.pPerc);
+    if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .3 * K));
+    jamStab(J, tc, 1.1 * K); crash(tc, .1 * K, studio.pPerc);
+    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, tc + i * .012, m, { g: .04 * k, ratio: 3.5, index: 1.6, len: .55, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
+    stingUntil = tc + .6;
   }
   // the apex predator: 0 heartbeat and a low drone, 1 the drive comes in, 2 the ostinato ratchets up a
   // semitone every 4 bars, 3 (you outgrew it) a hunt: back to the tonic, everything open, the theme on top
@@ -1023,8 +1064,8 @@ export const Mus = (() => {
     // scale row's own `mix` (same keys), which is where a mix gets baked in for the game
     mix(m) { userMix = { ...(m || {}) }; if (ac) applyMix(); },
     // a flip while the apex is here means you outgrew it (game.js calls flip for its EAT IT banner): the hunt begins
-    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) duck(-10, .8), via('flip', SFX_DB.flip, flipSting); },
-    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) duck(-10, .8), via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
+    flip() { key = 2; if (bossOn) prey = true; if (!gate('flip', 1)) return; const J = jam(); if (J) return jamFlip(J); duck(-10, .8); via('flip', SFX_DB.flip, flipSting); },
+    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (v || quiet || !gate('kill', 1)) return; const J = jam(); if (J) return jamKill(J); duck(-10, .8); via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
     _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; jamLast = {}; apexStage = -1; apexRat = 0; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(), _n: () => viaN,
@@ -1032,6 +1073,7 @@ export const Mus = (() => {
     outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
     get outrunOn() { return owOn; },
     _jam: JAM,   // test hook: { snap } (see jam())
+    _sting: STING,   // test hook: the hits' and stingers' levels
     _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
@@ -1049,7 +1091,7 @@ export const Mus = (() => {
     },
     eat() { const J = jam(); if (J) return jamEat(J); if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
     build() { const J = jam(); if (J) return jamRun(J, 'build', 4); if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
-    hit() { if (!gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
+    hit() { if (!gate('hit', 0.12)) return; const J = jam(); if (J) return jamHit(J); duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
     boom() { if (!gate('boom', 0.15)) return; const J = jam(); if (J) return jamBoom(J); duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
     clank() { const J = jam(); if (J) return jamClank(J); if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
     crack() { if (!gate('crack', 0.2)) return; const J = jam(); if (J) return jamCrack(J); duck(-9, .3); via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
@@ -1088,8 +1130,8 @@ export const Mus = (() => {
     catch(rare) { const J = jam(); if (J) return jamRun(J, 'catch', rare ? 8 : 6, true); if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
     bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // an octave up since 2026-12-03 (it sat round 200 Hz, under a phone)
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
-    rise() { if (!gate('rise', 0.5)) return; duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
+    rise() { if (!gate('rise', 0.5)) return; const J = jam(); if (J) return jamModeRun(J, 'rise', 8); duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
     // the loop wraps: a long run up two octaves of the mode (2026-12-03: it was sawtooths in minor thirds from 82 Hz, in no key)
-    warp() { if (!gate('warp', 0.8)) return; duck(-5, .6); via('warp', SFX_DB.warp, () => { const t = now(), m = S().mode; for (let i = 0; i <= 2 * m.length; i++) pluck(mtof(base() + 12 + deg(m, i)), t + i * .07, .4, .05, 'triangle'); }); },
+    warp() { if (!gate('warp', 0.8)) return; const J = jam(); if (J) return jamModeRun(J, 'warp', 2 * J.sp.mode.length + 1, true); duck(-5, .6); via('warp', SFX_DB.warp, () => { const t = now(), m = S().mode; for (let i = 0; i <= 2 * m.length; i++) pluck(mtof(base() + 12 + deg(m, i)), t + i * .07, .4, .05, 'triangle'); }); },
   };
 })();

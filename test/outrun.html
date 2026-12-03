@@ -22,7 +22,7 @@
 </style></head>
 <body>
 <header><h1>SCALAR · YOU PLAY THE NOTES · ALL 14 SCALES</h1><button id="theme">LIGHT / DARK</button></header>
-<p>Every scale has its own beat and bass line and nothing else: the game plays the rest. Food plays the scale's tune, one note a food. Your weapon is the arpeggio. A shot landing ticks the hi-hat. Eating is a chord hit. In the apex fight the apex brings its own beat, its weak points ring up the chord and its attacks are the low drums. Everything lands on the beat. Pick a scale, then a scene. The scenes are the same moves each time, so YOU PLAY and BEFORE can be compared. This is the game's sound now; <b>?classic</b> in the game's address plays the old one.</p>
+<p>Every scale has its own beat and bass line and nothing else: the game plays the rest. Food plays the scale's tune, one note a food. Your weapon is the arpeggio. A shot landing ticks the hi-hat. Eating is a chord hit. In the apex fight the apex brings its own beat, its weak points ring up the chord and its attacks are the low drums. Getting hit, the rise, the flip, the kill and the loop wrap are in the same voices. Everything lands on the beat. Pick a scale, then a scene. The scenes are the same moves each time, so YOU PLAY and BEFORE can be compared. This is the game's sound now; <b>?classic</b> in the game's address plays the old one.</p>
 <label><input type="checkbox" id="phone"> phone speaker</label><label><input type="checkbox" id="phset"> phone mix</label><label><input type="checkbox" id="snap" checked> snap to the beat</label>
 <h2>SCALE</h2><div class="grid" id="tiers"></div>
 <h2>YOU PLAY THE NOTES</h2><div class="grid" id="play"></div>
@@ -56,6 +56,8 @@ function scene(kind, secs, w) {
     add(17.4, 'hit'); graze(10.3, 3); graze(22.1, 4); add(33, 'flip'); graze(35.5, 5);
     add(40.4, 'boss', false); add(40.4, 'eat'); add(40.4, 'build');
   }
+  // hits and stingers, one at a time over the beat: hit, hit, rise, flip, warp, then the apex arrives and is eaten (kill)
+  if (kind === 'sting') { add(2, 'hit'); add(3.5, 'hit'); add(6, 'rise'); add(10, 'flip'); add(14, 'warp'); add(17, 'boss', true); add(21, 'boss', false); add(21, 'eat'); add(21, 'build'); }
   return ev.sort((x, y) => x.t - y.t);
 }
 // spec: { tier, ow, snap, secs, from, to, scene, parts, phone }
@@ -92,6 +94,7 @@ const SCENES = [
   ['Feeding', 'a bloom of food', { scene: 'bloom', from: .35, to: .6, secs: 16 }],
   ['Fight', 'shooting, eating, a hit', { scene: 'fight', from: .6, to: .95, secs: 20 }],
   ['Beat alone', 'no one playing: sparse → climax', { from: 0, to: 1, secs: 32 }],
+  ['Hits and stingers', 'hit · hit · rise · flip · warp · the apex eaten', { scene: 'sting', from: .5, to: .6, secs: 25 }],
   ['Apex fight', 'it arrives → drive → ratchet → you hunt it → eaten', { scene: 'apex', from: .55, to: .95, secs: 44 }],
 ];
 window.SCENES = SCENES;
