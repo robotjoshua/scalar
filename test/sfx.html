@@ -1,90 +1,258 @@
 <!DOCTYPE html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR weapons</title>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR sound</title>
 <script>try { if (localStorage.getItem('sfx_theme') === 'light') document.documentElement.classList.add('light'); } catch (e) {}</script>
 <style>
   html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
   *::-webkit-scrollbar { width: 0; height: 0; display: none; }
-  :root { --bg: #000; --fg: #fff; }
-  html.light { --bg: #fff; --fg: #000; }
+  :root { --bg: #000; --fg: #fff; --mid: #777; --lo: #2a2a2a; }
+  html.light { --bg: #fff; --fg: #000; --mid: #888; --lo: #ddd; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px 'IBM Plex Sans', Arial, sans-serif; font-variant-numeric: tabular-nums; padding: 16px; }
-  header { display: flex; justify-content: space-between; align-items: baseline; max-width: 980px; }
-  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 16px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; max-width: 980px; }
-  button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 12px 8px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
+  header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 12px; }
+  h2 { font-size: 11px; letter-spacing: .25em; font-weight: 500; margin: 28px 0 10px; color: var(--mid); }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .grid.big { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 12px 10px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
   button.on { background: var(--fg); color: var(--bg); }
-  #theme { width: auto; padding: 6px 10px; }
-  small { display: block; opacity: .55; letter-spacing: .05em; text-transform: none; margin-top: 4px; }
-  p { opacity: .55; font-size: 12px; max-width: 640px; }
-  label { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; display: inline-flex; gap: 8px; align-items: center; margin: 0 16px 16px 0; }
-  @media (min-width: 900px) { body { padding: 32px 48px; } }
+  .big button { padding: 18px 12px; font-weight: 700; }
+  #theme { padding: 6px 10px; }
+  small { display: block; opacity: .55; letter-spacing: .05em; text-transform: none; margin-top: 4px; font-weight: 400; }
+  p { color: var(--mid); font-size: 12px; max-width: 640px; line-height: 1.5; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 6px 0 4px; }
+  label { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; display: inline-flex; gap: 8px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--fg); }
+  .seg button { border: 0; padding: 8px 14px; }
+  select { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); font: inherit; font-size: 11px; letter-spacing: .12em; padding: 6px; text-transform: uppercase; }
+  table { border-collapse: collapse; font-size: 12px; width: 100%; max-width: 760px; }
+  th { text-align: left; font-size: 10px; letter-spacing: .18em; font-weight: 500; color: var(--mid); padding: 4px 8px 6px 0; text-transform: uppercase; }
+  td { padding: 3px 8px 3px 0; border-top: 1px solid var(--lo); white-space: nowrap; }
+  td.n { text-align: right; }
+  td.meter { width: 40%; }
+  .m { position: relative; height: 8px; background: var(--lo); }
+  .m i { position: absolute; top: 0; bottom: 0; left: 0; background: var(--fg); }
+  .m b { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--mid); }
+  #status { font-size: 11px; letter-spacing: .12em; color: var(--mid); }
+  @media (min-width: 900px) {
+    body { padding: 32px 48px; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 0 48px; }
+    header, .side { grid-column: 1; } main { grid-column: 2; grid-row: 1 / span 3; }
+    .side .bar { flex-direction: column; align-items: flex-start; }
+  }
 </style></head>
 <body>
-<header><h1>SCALAR · WEAPONS</h1><button id="theme">LIGHT / DARK</button></header>
-<p>Each button plays that scale's weapon firing for two seconds at its own rate, landing on something every third shot, in that scale's key, with an escort's shot landing about once a second.</p>
-<label><input type="checkbox" id="old"> old</label><label><input type="checkbox" id="mus"> with music</label>
-<div class="grid" id="g"></div>
+<header><h1>SCALAR · SOUND</h1><button id="theme">LIGHT / DARK</button></header>
+<div class="side">
+  <p>Every sound effect in the game. REAL PLAY scenes are what a few seconds of the game sound like: shots, food, hits and the apex together over the music. Each button plays once; tap again to stop.</p>
+  <div class="bar">
+    <span class="seg" id="ab"><button data-v="new" class="on">Calm</button><button data-v="tidy">Tidy</button><button data-v="old">Before</button></span>
+    <label><select id="tier"></select></label>
+    <label><input type="checkbox" id="mus" checked> music</label>
+    <label><input type="checkbox" id="phone"> phone speaker</label>
+  </div>
+  <p id="abNote">CALM is the game now. TIDY is the first pass (test/_tidy_music.js); BEFORE is the sound at the start of the session (test/_old_music.js).</p>
+  <p>PHONE SPEAKER cuts the lows (under ~350 Hz) a phone can't play, so a laptop sounds closer to an iPhone.</p>
+</div>
+<main>
+  <h2>REAL PLAY</h2><div class="grid big" id="scenes"></div>
+  <p id="dens"></p>
+  <h2>EVERY SOUND</h2><div class="grid" id="sfx"></div>
+  <h2>WEAPONS <small style="display:inline">two seconds of firing, a hit every third shot, escorts landing</small></h2><div class="grid" id="weap"></div>
+  <h2>LEVELS</h2>
+  <div class="bar"><button id="measure">Measure all</button><span id="status"></span></div>
+  <p>Loudest 50 ms of each sound alone (dBFS), all of it and only what a phone plays (above 350 Hz). The bar is the phone level; the tick is BEFORE.</p>
+  <table id="lv"></table>
+</main>
 <script type="module">
-// Renders on an OfflineAudioContext (as test/audio.html does). window.measure() prints each sound's loudness alone,
-// new and old, so the trims (WEAPON_DB, SFX_DB) can keep each sound where it was.
+// Renders on an OfflineAudioContext (as test/audio.html does): window.measure() returns each sound's loudness alone,
+// after and before (test/_old_music.js, a copy of music.js from before a change; without it BEFORE is hidden).
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-500.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
 import { Mus } from '../src/audio/music.js';
-// OLD compares with a copy of the sound code from before a change: save it as test/_old_music.js
-// (e.g. git show <commit>:src/audio/music.js > test/_old_music.js); without it the OLD box is hidden
 const OLD_URL = './_old_music.js', Old = await import(/* @vite-ignore */ OLD_URL).then(m => m.Mus).catch(() => null);
-if (!Old) document.getElementById('old').parentElement.style.display = 'none';
+const Tidy = await import(/* @vite-ignore */ './_tidy_music.js').then(m => m.Mus).catch(() => null);
+if (!Old) { document.getElementById('ab').style.display = 'none'; document.getElementById('abNote').style.display = 'none'; }
+if (!Tidy) document.querySelector('#ab [data-v=tidy]').style.display = 'none';
 window.Mus = Mus;
+const $ = id => document.getElementById(id);
 const NAMES = ['COLOR TRIPLET', 'BETA STREAM', 'BOND LANCE', 'ENZYME', 'SPORE BURST', 'CILIA DARTS', 'DRONES', 'SPIT', 'PRISM BEAM', 'PULSE RINGS', 'LIGHTNING', 'METEOR', 'FLARE', 'STELLAR SPIRAL'];
 const RATE = [.26, .085, .5, .36, .5, .2, .42, .55, .42, .7, .4, .8, .6, .32];
 const SC = ['QUARK', 'NUCLEUS', 'ATOM', 'PROTEIN', 'CELL', 'XENOBOT', 'SWARM', 'ORGANISM', 'LATTICE', 'SERPENT', 'VORTEX', 'PLANET', 'STAR', 'GALAXY'];
-document.getElementById('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
+SC.forEach((n, i) => { const o = document.createElement('option'); o.value = i; o.textContent = n; $('tier').appendChild(o); });
+$('tier').value = 4;
+$('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
+let which = 'new';
+$('ab').onclick = e => { const v = e.target.dataset.v; if (!v) return; which = v; [...$('ab').children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
+const mod = () => which === 'old' && Old ? Old : which === 'tidy' && Tidy ? Tidy : Mus;
 
-// events: [[time, fn(M)]]; music: tick the score too
-async function render(M, tier, secs, events, music) {
-  const sr = 44100, ctx = new OfflineAudioContext(1, sr * secs, sr), dt = .025;
+// events: [[time, fn(M)]]. music: tick the score too. boss: [from, to] seconds the apex is in the fight
+async function render(M, tier, secs, events, music, boss) {
+  const sr = 44100, ctx = new OfflineAudioContext(1, sr * secs | 0, sr), dt = .025;
   M._attach(ctx, tier, 1); M.setMusic(!!music);
   const ev = events.slice().sort((a, b) => a[0] - b[0]);
-  const tick = t => { while (ev.length && ev[0][0] <= t + 1e-6) ev.shift()[1](M); if (music) { M.set(.6, 0); M._tick(); } };
+  const tick = t => {
+    while (ev.length && ev[0][0] <= t + 1e-6) ev.shift()[1](M);
+    const inB = boss && t >= boss[0] && t < boss[1];
+    if (boss) M.boss(inB, false);
+    M.set(.6, 0); if (music) M._tick();
+  };
   tick(0);
   for (let k = 1; k * dt < secs - .05; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(() => { tick(t); ctx.resume(); }); }
   return ctx.startRendering();
 }
-// loudness of one sound: the loudest 50 ms (an echo tail doesn't dilute it), its length (to 40 dB below its peak) and peak
+// a 2nd-order highpass at 350 Hz (what a phone speaker plays, roughly), in place
+function phoneBand(d, sr = 44100) {
+  const w = 2 * Math.PI * 350 / sr, c = Math.cos(w), al = Math.sin(w) / (2 * .707), a0 = 1 + al;
+  const b0 = (1 + c) / 2 / a0, b1 = -(1 + c) / a0, b2 = b0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+  const o = new Float32Array(d.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < d.length; i++) { const x = d[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; o[i] = y; x2 = x1; x1 = x; y2 = y1; y1 = y; }
+  return o;
+}
+const loud50 = d => { const W = 2205; let q = 0, best = 0; for (let i = 0; i < d.length; i++) { q += d[i] * d[i]; if (i >= W) q -= d[i - W] * d[i - W]; if (q > best) best = q; } return +(10 * Math.log10(best / W + 1e-12)).toFixed(1); };
+// a sound's loudness: the loudest 50 ms, all of it and the phone band; its length (to 40 dB under its peak); the phone's share of its energy
 function loud(buf) {
   const d = buf.getChannelData(0); let pk = 0; for (const x of d) pk = Math.max(pk, Math.abs(x));
   const th = pk * .01; let a = 0, b = d.length - 1; while (a < b && Math.abs(d[a]) < th) a++; while (b > a && Math.abs(d[b]) < th) b--;
-  const W = 2205; let q = 0, best = 0; for (let i = 0; i < d.length; i++) { q += d[i] * d[i]; if (i >= W) q -= d[i - W] * d[i - W]; if (q > best) best = q; }
-  return { db: +(10 * Math.log10(best / W + 1e-12)).toFixed(1), ms: Math.round((b - a) / 44.1), peak: +(20 * Math.log10(pk + 1e-9)).toFixed(1) };
+  const ph = phoneBand(d); let eA = 0, eP = 0; for (let i = 0; i < d.length; i++) { eA += d[i] * d[i]; eP += ph[i] * ph[i]; }
+  return { db: loud50(d), ph: loud50(ph), share: Math.round(100 * eP / (eA || 1)), ms: Math.round((b - a) / 44.1), peak: +(20 * Math.log10(pk + 1e-9)).toFixed(1) };
 }
-const one = (M, k) => k === 'zap' ? (m => m.zap()) : k === 'zapA' ? (m => m.zap(true)) : (m => m.weapon(k, false));
-window.measure = async () => {
-  const out = [];
-  const was = async (t, k) => Old ? loud(await render(Old, t, 1, [[0, one(Old, k)]])) : null;
-  for (let i = 0; i < 14; i++) out.push({ k: NAMES[i], neu: loud(await render(Mus, i, 1, [[0, one(Mus, i)]])), old: await was(i, i) });
-  for (const k of ['zap', 'zapA']) out.push({ k, neu: loud(await render(Mus, 0, 1, [[0, one(Mus, k)]])), old: await was(0, 'zap') });
-  return out;
-};
-// a burst: fire at the weapon's rate for 2 s; every third shot lands (zap), and an escort lands one every .95 s
-function burst(i, M) {
+
+// ---- every sound effect, as the game calls it
+const SFX = [
+  { k: 'pickup', label: 'Food', sub: 'a run of 8', ev: () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => [.05 + i * .14, m => m.pickup(i)]), one: m => m.pickup(0) },
+  { k: 'eat', label: 'Eat', sub: 'swallow a creature', one: m => m.eat() },
+  { k: 'bump', label: 'Bump', sub: 'the apex bumps you', one: m => m.bump() },
+  { k: 'dash', label: 'Dash', one: m => m.dash() },
+  { k: 'hit', label: 'Hit', sub: 'you get hurt', one: m => m.hit() },
+  { k: 'zap', label: 'Shot lands', sub: 'yours', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .22, m => m.zap()]), one: m => m.zap() },
+  { k: 'zapA', label: 'Escort lands', sub: 'an escort\'s', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .19, m => m.zap(true)]), one: m => m.zap(true) },
+  { k: 'clank', label: 'Weak point hit', ev: () => [0, 1, 2, 3].map(i => [.05 + i * .3, m => m.clank()]), one: m => m.clank() },
+  { k: 'crack', label: 'Weak point breaks', one: m => m.crack() },
+  { k: 'boom', label: 'Apex attack', sub: 'slam, burst, spit', one: m => m.boom() },
+  { k: 'build', label: 'Build', sub: 'a recipe piece', one: m => m.build() },
+  { k: 'power', label: 'Power-up', one: m => m.power() },
+  { k: 'catch', label: 'Species caught', one: m => m.catch(false) },
+  { k: 'catchR', label: 'Rare caught', one: m => m.catch(true) },
+  { k: 'rise', label: 'Rise', sub: 'apex arrives, events', one: m => m.rise() },
+  { k: 'warp', label: 'Warp', sub: 'loop wraps', one: m => m.warp() },
+  { k: 'flip', label: 'Flip', sub: 'EAT IT', one: m => m.flip() },
+  { k: 'kill', label: 'Apex eaten', one: m => { m.boss(true); m.boss(false); } },
+];
+// ---- real play: a few seconds of the game, scripted from how often game.js calls each sound
+const R = (seed => () => (seed = (seed * 9301 + 49297) % 233280) / 233280);
+function grazing(i) {   // roaming: firing at the weapon's rate in bursts, food streaming in, a creature eaten now and then, two escorts
+  const r = R(7), ev = [];
+  for (let t = .3; t < 7.5; t += RATE[i]) if ((t % 3) < 1.8) { ev.push([t, m => m.weapon(i, false)]); if (r() < .4) ev.push([t + .15, m => m.zap()]); }
+  for (let t = .6; t < 7.5; t += .9 + r() * .6) ev.push([t, m => m.zap(true)]);
+  let c = 0; for (let t = .2; t < 7.5; t += .12 + r() * .35) { const n = c++; ev.push([t, m => m.pickup(n % 8)]); if (r() < .15) c = 0; }
+  [1.7, 4.1, 6.3].forEach(t => ev.push([t, m => m.eat()]));
+  ev.push([3.2, m => m.dash()]); ev.push([5.2, m => m.build()]);
+  return ev;
+}
+function scrap(i) {   // a fight: hunters closing in, rapid fire, hits on you, dashes, eats
+  const r = R(31), ev = [];
+  for (let t = .2; t < 7.5; t += RATE[i]) { ev.push([t, m => m.weapon(i, r() < .15)]); if (r() < .6) ev.push([t + .12, m => m.zap()]); }
+  for (let t = .4; t < 7.5; t += .5 + r() * .5) ev.push([t, m => m.zap(true)]);
+  for (let t = .5; t < 7.5; t += .3 + r() * .8) ev.push([t, m => m.pickup(0)]);
+  [1.3, 4.6].forEach(t => ev.push([t, m => m.hit()]));
+  [1.6, 2.9, 4.9, 6.6].forEach(t => ev.push([t, m => m.dash()]));
+  [2.3, 3.5, 5.8, 7.0].forEach(t => ev.push([t, m => m.eat()]));
+  return ev;
+}
+function apex(i) {   // the apex: it arrives (rise), attacks every ~1.5 s, you shoot its weak points (clank), break one (crack), outgrow it (flip), eat it
+  const r = R(99), ev = [[.1, m => m.rise()]];
+  for (let t = .8; t < 8.6; t += RATE[i]) { ev.push([t, m => m.weapon(i, false)]); if (r() < .55) ev.push([t + .12, m => r() < .6 ? m.clank() : m.zap()]); }
+  for (let t = 1.2; t < 8.6; t += 1.1 + r() * .8) ev.push([t, m => m.zap(true)]);
+  for (let t = 1.4; t < 8.6; t += 1.3 + r() * .5) ev.push([t, m => m.boom()]);
+  for (let t = 1; t < 8.6; t += .4 + r() * .6) ev.push([t, m => m.pickup(1)]);
+  [3.4, 6.2].forEach(t => ev.push([t, m => m.crack()])); ev.push([2.6, m => m.bump()]); ev.push([5.0, m => m.hit()]);
+  ev.push([8.7, m => m.flip()]); ev.push([9.6, m => m.eat()]);
+  return ev;
+}
+const SCENES = [
+  { label: 'Roaming', sub: 'food, shots, escorts, a few eats', secs: 8, ev: grazing },
+  { label: 'Scrap', sub: 'rapid fire, hits, dashes, eats', secs: 8, ev: scrap },
+  { label: 'Apex fight', sub: 'arrival, attacks, weak points, the kill', secs: 11.5, ev: apex, boss: [0, 9.7] },
+];
+// a weapon burst: fire at its rate for 2 s; every third shot lands, an escort lands every .95 s
+function burst(i) {
   const ev = [];
   for (let t = .05, n = 0; t < 2.05; t += Math.max(RATE[i], .06), n++) { ev.push([t, m => m.weapon(i, false)]); if (n % 3 === 2) ev.push([t + .12, m => m.zap()]); }
   for (let t = .4; t < 2.05; t += .95) ev.push([t, m => m.zap(true)]);
   return ev;
 }
+
 let live = null, playing = null;
-const grid = document.getElementById('g');
-const clips = NAMES.map((n, i) => ({ label: n, sub: SC[i], tier: i, ev: () => burst(i) }));
-clips.push({ label: 'Shot lands', sub: 'yours, rapid', tier: 4, ev: () => [0, 1, 2, 3, 4, 5, 6, 7].map(k => [.05 + k * .22, m => m.zap()]) });
-clips.push({ label: 'Escort lands', sub: 'five escorts', tier: 4, ev: () => [0, 1, 2, 3, 4, 5, 6, 7].map(k => [.05 + k * .19, m => m.zap(true)]) });
-for (const c of clips) {
-  const b = document.createElement('button'); b.innerHTML = `${c.label}<small>${c.sub}</small>`; grid.appendChild(b);
-  b.onclick = async () => {
+function play(b, mk) {
+  return async () => {
     live = live || new AudioContext();
     if (playing) { playing.src.stop(); playing.b.classList.remove('on'); if (playing.b === b) { playing = null; return; } }
-    const M = Old && document.getElementById('old').checked ? Old : Mus;
-    b.classList.add('on'); const buf = await render(M, c.tier, 2.4, c.ev(), document.getElementById('mus').checked);
-    const src = live.createBufferSource(); src.buffer = buf; src.connect(live.destination); src.start(); playing = { src, b };
+    b.classList.add('on');
+    const buf = await mk(mod());
+    const src = live.createBufferSource(); src.buffer = buf;
+    let out = src;
+    if ($('phone').checked) { const h = live.createBiquadFilter(), h2 = live.createBiquadFilter(); h.type = h2.type = 'highpass'; h.frequency.value = h2.frequency.value = 350; out.connect(h); h.connect(h2); out = h2; }
+    out.connect(live.destination); src.start(); playing = { src, b };
     src.onended = () => { b.classList.remove('on'); if (playing && playing.src === src) playing = null; };
   };
 }
-window.renderBurst = async (i, old) => { const M = old && Old ? Old : Mus; return render(M, i < 14 ? i : 4, 2.4, i < 14 ? burst(i) : clips[i].ev()); };
+const button = (host, label, sub) => { const b = document.createElement('button'); b.innerHTML = `${label}${sub ? `<small>${sub}</small>` : ''}`; $(host).appendChild(b); return b; };
+const tierV = () => +$('tier').value, musV = () => $('mus').checked;
+for (const s of SCENES) { const b = button('scenes', s.label, s.sub); b.onclick = play(b, M => render(M, tierV(), s.secs, s.ev(tierV()), musV(), s.boss)); }
+for (const s of SFX) { const b = button('sfx', s.label, s.sub); b.onclick = play(b, M => render(M, tierV(), s.ev ? 2.2 : 2.2, s.ev ? s.ev() : [[.05, s.one]], musV())); }
+NAMES.forEach((n, i) => { const b = button('weap', n, SC[i]); b.onclick = play(b, M => render(M, i, 2.4, burst(i), musV())); });
+
+// ---- levels: every sound alone, no music, at one scale (weapons at their own)
+window.measure = async (tier = 4, noOld) => {
+  const out = [], O = noOld ? null : Old;
+  const go = async (M, t, f) => M ? loud(await render(M, t, 2.2, [[0, f]], false)) : null;
+  for (const s of SFX) out.push({ k: s.k, label: s.label, neu: await go(Mus, tier, s.one), old: await go(O, tier, s.one) });
+  for (let i = 0; i < 14; i++) { const f = m => m.weapon(i, false); out.push({ k: 'w' + i, label: NAMES[i], neu: await go(Mus, i, f), old: await go(O, i, f) }); }
+  return out;
+};
+// The level plan (2026-12-03, Bob: levels jumped): every sound's loudest 50 ms in the phone band, by how often it plays.
+// The always-on bed lowest, then feedback, events, and the two stingers on top. CALM (Bob: "so chaotic") took the bed 2 dB further down.
+const TARGET = { pickup: -40, zap: -41, zapA: -44, weapon: -39.5, bump: -34, clank: -34, dash: -34, eat: -30, boom: -28, build: -28, rise: -28, hit: -26, crack: -26, power: -27, catch: -27, warp: -27, flip: -22, kill: -21 };
+window.TARGET = TARGET;
+// nudge Mus._sfx / Mus._weapon until each sound measures at its target (run twice: the glue compressor isn't linear);
+// returns the new tables to paste into music.js
+window.autotrim = async (tier = 4, passes = 2) => {
+  for (let p = 0; p < passes; p++) {
+    for (const r of await measure(tier, true)) {
+      const k = /^w\d+$/.test(r.k) ? 'weapon' : r.k, tg = TARGET[k];
+      if (tg == null) continue;
+      const d = +(tg - r.neu.ph).toFixed(1);
+      if (k === 'weapon') { const i = +r.k.slice(1); Mus._weapon[i] = +(Mus._weapon[i] + d).toFixed(1); } else Mus._sfx[k] = +(Mus._sfx[k] + d).toFixed(1);
+    }
+  }
+  return { SFX_DB: JSON.stringify(Mus._sfx), WEAPON_DB: JSON.stringify(Mus._weapon) };
+};
+// how busy each scene is: sound effects that actually play per second (the rest are gated), per version
+window.density = async (tier = 4) => {
+  const out = {};
+  for (const [name, M] of [['calm', Mus], ['tidy', Tidy], ['before', Old]]) {
+    if (!M || !M._n) continue;
+    out[name] = [];
+    for (const sc of SCENES) { const n0 = M._n(); await render(M, tier, sc.secs, sc.ev(tier), false, sc.boss); out[name].push(+((M._n() - n0) / sc.secs).toFixed(1)); }
+  }
+  return out;
+};
+const showDensity = () => density(tierV()).then(d => { $('dens').textContent = `Sounds per second at ${SC[tierV()]} (Roaming / Scrap / Apex fight): ` + Object.entries(d).map(([k, v]) => `${k.toUpperCase()} ${v.join(' / ')}`).join(' · '); });
+showDensity(); $('tier').addEventListener('change', showDensity);
+// the music alone for reference: loudest 50 ms over 8 s at the groove
+window.measureMusic = async (tier = 4, M = Mus) => loud(await render(M, tier, 8, [], true));
+function table(rows) {
+  const lo = -60, hi = -15, x = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  $('lv').innerHTML = '<tr><th>Sound</th><th class="n">All</th><th class="n">Phone</th><th class="n">Phone %</th><th class="n">ms</th><th class="n">Target</th><th class="n">Before</th><th></th></tr>' + rows.map(r => {
+    const n = r.neu, o = r.old, tg = r.k ? TARGET[/^w\d+$/.test(r.k) ? 'weapon' : r.k === 'catchR' ? 'catch' : r.k] : null;
+    return `<tr><td>${r.label}</td><td class="n">${n.db}</td><td class="n">${n.ph}</td><td class="n">${n.share}</td><td class="n">${n.ms}</td><td class="n">${tg ?? ''}</td><td class="n">${o ? o.ph : ''}</td>` +
+      `<td class="meter"><div class="m"><i style="width:${x(n.ph)}%"></i>${o ? `<b style="left:${x(o.ph)}%"></b>` : ''}</div></td></tr>`;
+  }).join('');
+}
+$('measure').onclick = async () => {
+  $('status').textContent = 'RENDERING…';
+  const rows = await measure(tierV()), mu = await measureMusic(tierV());
+  rows.unshift({ label: 'Music (reference)', neu: mu, old: null });
+  table(rows); $('status').textContent = SC[tierV()];
+};
 </script>
 </body></html>

@@ -13,7 +13,7 @@
 export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
-  let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0;
+  let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0, sfxIn = null, bed = null, sfxWet = false, bedLog = [];
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
   let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
@@ -248,23 +248,38 @@ export const Mus = (() => {
   });
   // stop one sound from stacking on itself: rapid fire would otherwise start dozens of
   // oscillators a second, which crackles and clips on a phone
-  const lastHit = {};
+  const lastHit = {}; let viaN = 0;   // viaN: sound effects played (test hook _n)
   function gate(name, gap) { if (!ac || (!offline && ac.state !== 'running')) return false; const t = ac.currentTime; if (t - (lastHit[name] || -9) < gap) return false; lastHit[name] = t; return true; }
-  // Sound-effect levels (dB), so every effect sits at a deliberate level against the music (2026-12-02, Bob: "make sure
-  // all levels are fine tuned"). Frequent small sounds (shots, pickups) sit lowest, events above them, stingers on top.
-  // Measured alone (loudness over the sound's own length, music at about -21 dBFS): shots, zap, dash, bump about -32,
-  // pickup -36 (Bob: food was overwhelming everything; it fires constantly), weapons -34 (they fire up to 20 a second), hit -24, eat -23, build / power / catch / rise -26, warp -25,
-  // the flip and kill stingers -22. test/audio.html re-measures with Mus._sfx / Mus._weapon.
-  // The chip weapons (2026-12-03) are trimmed by their loudest 50 ms to 1 dB under the old ones they replaced (a square
-  // reads brighter than a sine at the same level), except STELLAR SPIRAL, held at about -32 with the rest (the old one, a
-  // long wet chord, read 8 dB over every other weapon); your shot landing matches the old zap, an escort's sits 3.5 dB
-  // under yours. test/sfx.html measures them (measure())
-  const SFX_DB = { pickup: -5, eat: -.5, build: 6, hit: -2, dash: 21.5, shot: 19, zap: -10.4, zapA: -9.4, power: 5, catch: 8, bump: 1.5, rise: 7.5, warp: 9.5, flip: .5, kill: 1, clank: 5, crack: 4, boom: -2.8 };
-  const WEAPON_DB = [-8.4, -3.7, -18.2, -13.9, -16.1, -11.1, -14, -17.2, -8.6, -17.5, -13.1, -22.7, -12.3, -10.2];
-  function via(name, db, f, to = sfxG) {   // to: chipIn for the chip's sounds
+  // the bed's budget (2026-12-03, Bob: "too busy"): shots landing, escorts landing and food are skipped once BED_MAX of
+  // the always-on sounds have started in the last BED_WIN seconds (a weapon is never skipped: you pressed fire)
+  const BED_MAX = 3, BED_WIN = .15;
+  function bedGate(name, gap) {
+    if (!gate(name, gap)) return false;
+    const t = ac.currentTime; bedLog = bedLog.filter(x => t - x < BED_WIN);
+    if (bedLog.length >= BED_MAX) return false;
+    bedLog.push(t); return true;
+  }
+  const bedNote = () => { if (ac) { const t = ac.currentTime; bedLog = bedLog.filter(x => t - x < BED_WIN); bedLog.push(t); } };
+  // an event steps the bed back by db for about `hold` seconds, so it reads over the chatter
+  function duck(db = -7, hold = .18) {
+    if (!bed) return; const t = ac.currentTime, g = bed.gain;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(10 ** (db / 20), t, .006); g.setTargetAtTime(1, t + hold, .1);
+  }
+  // Sound-effect levels (dB). Reset 2026-12-03 (Bob: the sounds were "all over the place": clashing styles, levels
+  // jumping, too busy, harsh) to one plan, measured as each sound's loudest 50 ms in the band a phone speaker plays
+  // (above 350 Hz, dBFS) by test/sfx.html (measure(), autotrim()); before, they ran from -19 (a recipe piece, a power-up)
+  // to -43.5 (METEOR) on a phone, and the flip / kill stingers were mostly a kick a phone can't play. By how often a sound
+  // plays: the bed (always on) weapons -39.5, food -40, your shot landing -41, an escort's -44 (2 dB lower since CALM); feedback bump, clank,
+  // dash -34, eat -30; events apex attack, recipe piece, rise -28, power-up, species caught, warp -27, hit, weak point
+  // breaks -26; stingers flip -22, kill -21 (the music's own loudest 50 ms there is about -15). Each value is the trim
+  // that lands its sound on the plan through the shared output stage (see build()); re-run autotrim() after changing a sound.
+  const SFX_DB = { pickup: -14.9, eat: -16.3, build: -13.1, hit: -19.1, dash: 10.4, shot: 19, zap: -27.7, zapA: -24.9, power: -9.9, catch: -9.4, bump: 3, rise: -8.9, warp: -7.8, flip: -3.5, kill: -5.7, clank: -2.7, crack: -14.4, boom: -11.4 };
+  const WEAPON_DB = [-20.7, -13, -28.3, -17, -16.1, -14.4, -21.3, -21.4, -19.6, -27.3, -20.7, -28.6, -19.3, -21.9];   // each weapon to -39.5 with WEAPON_ALL below
+  const WEAPON_ALL = -5;   // every weapon at once, on top of its own trim (2026-12-03, Bob: "tone down the volume on the weapons")
+  function via(name, db, f, to = sfxIn) {   // to: bed for the always-on sounds (they duck under events)
     const k = name + ':' + db; let n = trimNodes[k];
     if (!n) { n = trimNodes[k] = ac.createGain(); n.gain.value = 10 ** (db / 20); n.connect(to); }
-    const prev = cur; cur = n; try { f(); } finally { cur = prev; }
+    viaN++; const prev = cur; cur = n; try { f(); } finally { cur = prev; }
   }
   const now = () => ac.currentTime + .01;   // a hair ahead, so envelopes never start in the past (clicks)
   function init() {
@@ -322,14 +337,22 @@ export const Mus = (() => {
     PULSE = [.125, .25, .5].map(dc => { const N = 40, re = new Float32Array(N), im = new Float32Array(N); for (let n = 1; n < N; n++) { re[n] = Math.sin(2 * Math.PI * n * dc) / (Math.PI * n); im[n] = (1 - Math.cos(2 * Math.PI * n * dc)) / (Math.PI * n); } return ac.createPeriodicWave(re, im); });
     const lfsr = (tap, len) => { const b = ac.createBuffer(1, len, sr), q = b.getChannelData(0); let r = 1; for (let i = -400; i < len; i++) { r = (r >> 1) | ((((r >> tap) ^ r) & 1) << 14); if (i >= 0) q[i] = r & 1 ? .7 : -.7; } return b; };
     lfsrL = lfsr(1, 32767); lfsrS = lfsr(6, 93 * 96);
-    // the chip's output stage (2026-12-03, Bob: "lets make the sound a little better"), like an old console's: a
-    // highpass and a lowpass round the voices (takes the fizz off the squares and the top off the noise, and the thud
-    // a phone can't play), then a short quiet slapback, so the shots sit in the room with the music instead of on top of it
-    chipIn = ac.createGain();
-    const cH = ac.createBiquadFilter(), cL = ac.createBiquadFilter(), sd = ac.createDelay(.3), sl = ac.createBiquadFilter(), sf = ac.createGain(), sg = ac.createGain();
-    cH.type = 'highpass'; cH.frequency.value = 130; cH.Q.value = .6; cL.type = 'lowpass'; cL.frequency.value = 6200; cL.Q.value = .5;
-    sd.delayTime.value = .082; sl.type = 'lowpass'; sl.frequency.value = 2800; sf.gain.value = .24; sg.gain.value = .2;
-    chipIn.connect(cH); cH.connect(cL); cL.connect(sfxG); cL.connect(sd); sd.connect(sl); sl.connect(sf); sf.connect(sd); sl.connect(sg); sg.connect(sfxG);
+    // One output stage for every sound effect (2026-12-03, Bob: the sounds were "all over the place": clashing styles,
+    // levels jumping, too busy, harsh). It grew out of the chip's stage: a highpass and a lowpass round everything (the
+    // thud a phone can't play, the fizz off squares, clicks and noise), a gentle glue compressor so a pile-up doesn't
+    // jump out, then the same short slapback and a touch of the music's own room on every sound, so the soft pops and
+    // the chip sound like one set sitting in the music. The always-on sounds (weapons, shots landing, food) come in
+    // through `bed`, which steps back for a moment whenever an event plays (duck()), so the events read clearly.
+    sfxIn = ac.createGain(); bed = ac.createGain(); bed.connect(sfxIn); chipIn = bed;
+    const cH = ac.createBiquadFilter(), cL = ac.createBiquadFilter(), glue = ac.createDynamicsCompressor(), so = ac.createGain();
+    const sd = ac.createDelay(.3), sl = ac.createBiquadFilter(), sf = ac.createGain(), sg = ac.createGain(), sr2 = ac.createGain();
+    cH.type = 'highpass'; cH.frequency.value = 190; cH.Q.value = .6; cL.type = 'lowpass'; cL.frequency.value = 3800; cL.Q.value = .5;   // 5200 until CALM: the top was where the chatter lived
+    glue.threshold.value = -30; glue.knee.value = 10; glue.ratio.value = 2.5; glue.attack.value = .004; glue.release.value = .15;
+    sd.delayTime.value = .082; sl.type = 'lowpass'; sl.frequency.value = 2800; sf.gain.value = .1; sg.gain.value = .07; sr2.gain.value = .14;   // CALM: slapback halved (it doubled every sound), a little more room
+    sfxIn.connect(cH); cH.connect(cL); cL.connect(glue); glue.connect(so); so.connect(sfxG);
+    so.connect(sd); sd.connect(sl); sl.connect(sf); sf.connect(sd); sl.connect(sg); sg.connect(sfxG);
+    sfxG.connect(sr2); sr2.connect(rev);   // the room, after the sfx on/off so it mutes with them
+    cur = sfxIn;
     // the kick is rendered once into a buffer: no oscillator per beat. A second partial and a click
     // give it a knock a phone can play
     kickBuf = ac.createBuffer(1, sr * .4, sr); d = kickBuf.getChannelData(0);
@@ -420,7 +443,7 @@ export const Mus = (() => {
     const o = ac.createOscillator(), e = ac.createGain();
     o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, f * slide), t + dur * .9);
     e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(g, t + att); e.gain.exponentialRampToValueAtTime(.0001, t + Math.max(dur, att + .03));
-    o.connect(e); e.connect(out); if (wet && cur !== musG && sOn) e.connect(send); o.start(t); o.stop(t + Math.max(dur, att + .03) + .05);
+    o.connect(e); e.connect(out); if (wet && sfxWet && cur !== musG && sOn) e.connect(send); o.start(t); o.stop(t + Math.max(dur, att + .03) + .05);   // sound effects stay out of the long echo (it smeared them), except the stingers
   }
   function noise(t, dur, g, freq = 7000, buf = noiseBuf, q = 1.2, out = cur) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -442,12 +465,19 @@ export const Mus = (() => {
   // says what happened, pitched in the scale's key and up where a phone is loud. hi(n): that note of the key, lifted
   // into octaves at or above MIDI lo.
   const hi = (n, lo = 64) => { let m = base() + n; while (m < lo) m += 12; return mtof(m); };
-  function hurtSnd(t) {   // you were hit: a crack, a thud that falls, a sour interval sliding down, grit
-    noise(t, .035, .55, 2600, noiseBuf, .9);
+  // the scale's own triad in semitones: [root, third, fifth], whatever the mode has (sus and whole-tone modes have no
+  // plain third or fifth), so a fanfare never puts a major third over a minor score
+  function triad() {
+    const m = S().mode;
+    return [0, m.includes(4) && !m.includes(3) ? 4 : m.includes(3) ? 3 : m.includes(4) ? 4 : m.includes(5) ? 5 : 2, m.includes(7) ? 7 : m.includes(6) ? 6 : 8];
+  }
+  const chord = (...k) => { const [r, a, b] = triad(), T = [r, a, b]; return k.map(i => T[((i % 3) + 3) % 3] + 12 * Math.floor(i / 3)); };   // chord(0,1,2,3) = root, 3rd, 5th, octave
+  function hurtSnd(t) {   // you were hit: a crack, a thud that falls, and a chip "ouch" stepping down the key (2026-12-03: the
+    // old sour tritone in two squares read as harsh; a fall says "hurt" on its own)
+    noise(t, .035, .45, 2600, noiseBuf, .9);
     pop(t, hi(0, 55), .6, .16, 0, 3.4, .002);
-    pluck(hi(0, 66), t + .012, .24, .26, 'square', false, .5, .003);
-    pluck(hi(6, 66), t + .012, .24, .16, 'square', false, .5, .003);   // a tritone above: it sounds wrong on purpose
-    noise(t + .01, .2, .16, 1100, noiseBuf, 1.3);
+    chip(t + .012, 2, rep(keyRun(4, -2, 3, 67), 3), .26, .9, 10);
+    noise(t + .01, .16, .1, 1100, noiseBuf, 1.3);
   }
   // ---- the chip (2026-12-03, Bob: "the sounds of our weapons are a little off. the escorts hit sounds like a tongue
   // snab, lets get a little retro with them and have our kinda twist"). Weapons and shots landing play on a little sound
@@ -473,7 +503,7 @@ export const Mus = (() => {
       const tk = t + k * fr, q = Math.round(v * 15) / 15, x = seq[Math.min(k, seq.length - 1)];
       if (!q) break;
       if (k < seq.length) { const f = nz ? Math.min(4, x / sr) : mtof(x); p.setValueAtTime(f, tk); if (o2) o2.frequency.setValueAtTime(f, tk); }
-      e.gain.setTargetAtTime(g * q, tk, k ? .0025 : .0012); v *= fall;
+      e.gain.setTargetAtTime(g * q, tk, k ? .004 : .003); v *= fall;   // CALM: softer onsets (were .0025 / .0012)
     }
     const end = t + k * fr; e.gain.setTargetAtTime(0, end, .004);
     src.connect(e); e.connect(cur); src.start(t, nz ? Math.random() * .3 : 0); src.stop(end + .03);
@@ -482,16 +512,16 @@ export const Mus = (() => {
   // notes of the key: n of them from mode degree d0, `step` degrees apart (negative falls), lifted to sit at or above MIDI lo
   const keyRun = (d0, step, n, lo = 72) => { const m = S().mode, b = base(); let o = 0; while (b + deg(m, d0) + o < lo) o += 12; return Array.from({ length: n }, (_, k) => b + deg(m, d0 + k * step) + o); };
   const rep = (a, n) => a.flatMap(x => Array(n).fill(x));   // hold each step n frames
-  function zapSnd(t, ally) {   // a shot lands. Yours: a noise tick and a two-step blip down a fifth; an escort's: a light high plink, quieter. Start note wanders round the triad
-    const d = [0, 2, 4][shotN++ % 3];
-    if (ally) { chip(t, 1, keyRun(d + 7, -2, 3, 79), .2, .62, 3); return; }
-    chip(t, 's', [6000], .16, .3, 1);
-    chip(t, 1, keyRun(d + 4, -4, 2, 76), .32, .62, 4);
+  function zapSnd(t, ally) {   // a shot lands. Yours: a soft noise tick and a two-step blip down to the tonic; an escort's: a
+    // light high plink, quieter. Always the same notes (2026-12-03: the start note used to wander round the triad, sharing
+    // a counter with the weapons, which read as random pitch)
+    if (ally) { chip(t, 2, keyRun(4, 0, 1, 79), .2, .55, 3); return; }   // CALM: one note, and no noise tick on yours
+    chip(t, 2, keyRun(4, -4, 2, 72), .32, .62, 4);
   }
   function clankSnd(t) {   // a weak point takes a hit: armour, two bright partials that don't agree, and a click
     const f = hi(0, 79);
-    pluck(f, t, .12, .22, 'triangle', false, 0, .001); pluck(f * 2.76, t, .07, .12, 'triangle', false, 0, .001);
-    noise(t, .015, .35, 4500, noiseBuf, .8);
+    pluck(f, t, .12, .22, 'triangle', false, 0, .001); pluck(f * 2.76, t, .07, .1, 'triangle', false, 0, .001);
+    noise(t, .015, .2, 4500, noiseBuf, .8);
   }
   function crackSnd(t) {   // a weak point breaks: a shatter, debris, a pop that falls two octaves, a bright fifth
     noise(t, .09, .6, 3200, noiseBuf, .8); noise(t + .02, .35, .22, 800, noiseBuf, 1);
@@ -500,7 +530,7 @@ export const Mus = (() => {
   }
   function boomSnd(t) {   // the apex attacks (slams, bursts, fires, spits): deep and wide, nothing sour, not you
     pop(t, hi(0, 52), .7, .32, .3, 3);
-    pluck(hi(0, 60), t, .3, .24, 'square', false, .5, .004); pluck(hi(7, 60), t, .26, .14, 'square', false, .5, .004);
+    pluck(hi(0, 60), t, .3, .24, 'square', false, .5, .004); pluck(hi(triad()[2], 60), t, .26, .14, 'square', false, .5, .004);
     noise(t, .38, .24, 950, noiseBuf, .8);
   }
   function drum(buf, t, g, hp, out, rate = 1) {
@@ -532,7 +562,7 @@ export const Mus = (() => {
     }
   }
   function playStep(s, t) {
-    cur = musG; try { playStep0(s, t); } finally { cur = sfxG; }
+    cur = musG; try { playStep0(s, t); } finally { cur = sfxIn; }
   }
   // section from intensity, with a little hysteresis so a hit doesn't flicker the arrangement
   function nextSection() {
@@ -657,21 +687,25 @@ export const Mus = (() => {
     bossF.frequency.setTargetAtTime(!bossLive ? 400 : prey ? 3600 : bt < 6 ? 380 : Math.min(3200, 500 + (bt - 6) * 100 + inten * 400), t, .3);
   }
   // stingers play on the sfx bus (they are feedback, audible with music off) and quiet the arp meanwhile
+  // (2026-12-03) their chords are the scale's own triad (they were major over every score), and the kick sits lower
+  // under the notes: on a phone the old ones were mostly a kick the speaker can't play (12-21% of them reached it)
   function flipSting() {
     const sp = S(), d = Math.min(spb() * 2, .24), t0 = nextT > ac.currentTime ? nextT : now(), r = base() + 12, w = sp.arp.w === 'sine' ? 'triangle' : sp.arp.w;
-    kick(t0, .8, cur);
-    [0, 4, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t0 + i * d, d * 2.5, .05, w, true));
+    sfxWet = true;
+    kick(t0, .5, cur);
+    chord(0, 1, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t0 + i * d, d * 2.5, .05, w, true));
     swell(t0, d * 7.5, .045, 700, 3200, .93);
-    const tc = t0 + d * 7; [12, 16, 19].forEach(n => pluck(mtof(r + n), tc, 1.6, .035, 'triangle', true, 0, .01));
-    crash(tc, .2, cur); kick(tc, .7, cur);
-    stingUntil = tc + .6;
+    const tc = t0 + d * 7; chord(3, 4, 5).forEach(n => pluck(mtof(r + n), tc, 1.6, .035, 'triangle', true, 0, .01));
+    crash(tc, .2, cur); kick(tc, .45, cur);
+    sfxWet = false; stingUntil = tc + .6;
   }
   function killSting() {
     const t0 = now(), d = Math.min(spb() * 2, .2), r = base();
-    kick(t0, 1, cur); crash(t0, .26, cur);
-    [0, 7, 12, 16].forEach(n => pluck(mtof(r + 12 + n), t0, .5, .04, 'sawtooth', true));
-    [12, 19, 24].forEach(n => pluck(mtof(r + 12 + n), t0 + d, 1.2, .04, 'triangle', true, 0, .01));
-    stingUntil = t0 + d + .8;
+    sfxWet = true;
+    kick(t0, .6, cur); crash(t0, .26, cur);
+    chord(0, 2, 3, 4).forEach(n => pluck(mtof(r + 12 + n), t0, .5, .04, 'sawtooth', true));
+    chord(3, 5, 6).forEach(n => pluck(mtof(r + 12 + n), t0 + d, 1.2, .04, 'triangle', true, 0, .01));
+    sfxWet = false; stingUntil = t0 + d + .8;
   }
   return {
     init, unlock, get on() { return mOn; },
@@ -689,11 +723,11 @@ export const Mus = (() => {
     // scale row's own `mix` (same keys), which is where a mix gets baked in for the game
     mix(m) { userMix = { ...(m || {}) }; if (ac) applyMix(); },
     // a flip while the apex is here means you outgrew it (game.js calls flip for its EAT IT banner): the hunt begins
-    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) via('flip', SFX_DB.flip, flipSting); },
-    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
+    flip() { key = 2; if (bossOn) prey = true; if (gate('flip', 1)) duck(-10, .8), via('flip', SFX_DB.flip, flipSting); },
+    boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (!v && !quiet && gate('kill', 1)) duck(-10, .8), via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
-    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; for (const k in lastHit) delete lastHit[k]; build(); },
-    _tick: () => sched(),
+    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
+    _tick: () => sched(), _n: () => viaN,
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
     _triumph: triumph,   // test hook: dress a generated row now (setTier does it on arrival)
@@ -702,48 +736,53 @@ export const Mus = (() => {
     // dozens at a time in a bloom): a soft round blip in the scale's own key. The combo walks up the mode and wraps within
     // one octave, there is no click, and a run of pickups gets quieter instead of piling up
     pickup(n) {
-      if (!gate('pickup', 0.09)) return;
-      const t = now(), m = S().mode, k = n % (m.length + 1);
+      if (!bedGate('pickup', 0.15)) return;   // CALM: the combo climbs the triad and wraps (it walked the whole mode), runs fade faster
+      const t = now(), k = chord(n % 4)[0];
       pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
-      via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + (k === m.length ? 12 : m[k])), .38 / (1 + pickRun * .6), .07, 0, 1.2, .006));
+      via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + k), .38 / (1 + pickRun * .9), .08, 0, 1.2, .008), bed);
     },
-    eat() { if (!gate('eat', 0.06)) return; via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .8); pop(t + .04, mtof(base() + 19), .5, .07, .3); }); },   // pop-pop
-    build() { if (!gate('build', 0.15)) return; via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; [0, 7, 12, 19].forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
-    hit() { if (!gate('hit', 0.12)) return; via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
-    boom() { if (!gate('boom', 0.15)) return; via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
-    clank() { if (!gate('clank', 0.05)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
-    crack() { if (!gate('crack', 0.2)) return; via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
-    dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .18, .06, 3000); }); },
+    eat() { if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
+    build() { if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
+    hit() { if (!gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
+    boom() { if (!gate('boom', 0.15)) return; duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
+    clank() { if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
+    crack() { if (!gate('crack', 0.2)) return; duck(-9, .3); via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
+    dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .22, .06, 1600, noiseBuf, .8); }); },   // a softer, lower whoosh (CALM; was a 3 kHz hiss)
     shot() { if (!gate('shot', 0.05)) return; via('shot', SFX_DB.shot, () => { const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); }); },
     // weapon shots on the chip (see chip()): short, dry, every step in the key. i: the hand-made weapon (a generated
     // scale passes the one its weapon was made from). strong: a charged shot, a little louder and one step higher
     weapon(i, strong) {
-      if (!gate('weapon', 0.05)) return; const t = now(), g = strong ? 1.25 : 1, s = strong ? 1 : 0, w = shotN++;
+      if (!gate('weapon', 0.13)) return; bedNote(); const t = now(), g = strong ? 1.25 : 1, s = strong ? 1 : 0, w = shotN++;
       i = ((i % 14) + 14) % 14;
-      via('weapon', WEAPON_DB[i] || 0, () => { switch (i) {
-        case 0: chip(t, 0, [...keyRun(s, 2, 3, 79), ...keyRun(4 + s, -1, 4, 79)], .3 * g, .8); break;                          // COLOR TRIPLET: the triad up, one frame a note, then down the mode
-        case 1: chip(t, 0, keyRun(4 + (w % 3) + s, -2, 3, 86), .22 * g, .6); break;                                             // BETA STREAM: a three-frame tick that walks round the triad
-        case 2: chip(t, 2, rep(keyRun(7 + s, -1, 6, 72), 2), .3 * g, .86, undefined, FR, 9); chip(t, 's', [5200, 4400, 3600, 3000, 2400], .14 * g, .75, 8); break;   // BOND LANCE: a held square stepping down, a metal buzz
-        case 3: chip(t, 1, keyRun(s, 1, 6, 64), .34 * g, .84); break;                                                           // ENZYME: a bloop that climbs the mode
-        case 4: chip(t, 'n', [16000, 11000, 7000, 4600, 3200, 2400, 1800], .3 * g, .76, 9); chip(t, 2, keyRun(s, -1, 3, 55), .3 * g, .6); break;   // SPORE BURST: a noise blast falling in rate over a low thump
-        case 5: chip(t, 0, keyRun(7 + s, -3, 2, 84), .28 * g, .6, 3); chip(t + 3 * FR, 0, keyRun(9 + s, -3, 2, 84), .22 * g, .6, 3); break;   // CILIA DARTS: two blips, the second a step higher
-        case 6: { const [a, , c, , e] = keyRun(s, 1, 5, 67); chip(t, 1, [a, c, a, c, a, e, c, e], .26 * g, .86, undefined, FR, 7); break; }   // DRONES: a warbling little motor that lifts at the end
-        case 7: chip(t, 2, keyRun(2 + s, -1, 1, 55).concat(keyRun(5 + s, -2, 5, 55)), .38 * g, .78); chip(t, 'n', [2400, 1600], .16 * g, .5, 3); break;   // SPIT: a plop that jumps up and splashes down
-        case 8: chip(t, 0, keyRun(s, 2, 8, 76), .24 * g, .86); chip(t + 4 * FR, 0, keyRun(4 + s, 2, 4, 88), .1 * g, .7); break;   // PRISM BEAM: a spectrum, the arpeggio rippling up, a high glint over it
-        case 9: { const n = keyRun(4 + s, -1, 3, 74); [0, 7, 14].forEach((d, j) => chip(t + d * FR, 2, [n[j]], .3 * g * [1, .45, .2][j], .76, 5, FR, 8)); break; }   // PULSE RINGS: a ping that echoes twice, a step lower each time
-        case 10: chip(t, 's', [7000, 2200, 9000, 3000, 6000, 1600, 4000, 1200], .24 * g, .82); chip(t, 2, [0, 7, 2, 9, 4].map(d => keyRun(d + s, 0, 1, 60)[0] + (d % 2 ? 12 : 0)), .2 * g, .8); break;   // LIGHTNING: the buzz and the square jump about in octaves
-        case 11: chip(t, 'n', [6000, 4200, 3000, 2200, 1600, 1200, 900, 700, 560, 450, 380], .36 * g, .88, 14); chip(t, 2, rep(keyRun(s, -1, 6, 48), 2), .34 * g, .86, undefined, FR, 11); break;   // METEOR: a low rumble falling, the square under it walking down
-        case 12: chip(t, 'n', [1200, 1800, 2600, 3600, 5000, 7000, 9000], .2 * g, .84); chip(t, 1, keyRun(s, 1, 8, 70), .24 * g, .84); break;   // FLARE: a whoosh up with the scale climbing in it
-        case 13: [0, 2, 4, 7].forEach((d, j) => chip(t + j * 2 * FR, 0, keyRun(d + s, -7, 2, 84), .22 * g * (1 - j * .12), .72, 4)); break;   // STELLAR SPIRAL: four sparks round the chord, each falling an octave
-      } }, chipIn);
+      via('weapon', (WEAPON_DB[i] || 0) + WEAPON_ALL, () => { switch (i) {
+        // CALM (2026-12-03, Bob: "just sounds so chaotic. lets make it calmer"): each figure cut to two or three notes, no
+        // 12.5% pulse (the thinnest, most nasal), the extra glints, buzzes and second blips gone, a weapon voiced at most
+        // ~7 times a second (gate below); same key and same character per weapon
+        case 0: chip(t, 1, keyRun(s, 2, 3, 76), .3 * g, .78, 5); break;                                                              // COLOR TRIPLET: the triad up, one frame a note
+        case 1: chip(t, 1, keyRun(4 + s, 0, 1, 84), .22 * g, .55, 3); break;                                                         // BETA STREAM: one soft tick
+        case 2: chip(t, 2, rep(keyRun(4 + s, -1, 3, 72), 2), .3 * g, .84, undefined, FR, 9); break;                                 // BOND LANCE: a held square stepping down
+        case 3: chip(t, 1, keyRun(s, 1, 3, 64), .34 * g, .8); break;                                                                 // ENZYME: a bloop that climbs
+        case 4: chip(t, 'n', [6000, 4200, 3000, 2200], .18 * g, .7, 5); chip(t, 2, keyRun(s, -1, 2, 60), .3 * g, .6); break;       // SPORE BURST: a soft puff over a thump
+        case 5: chip(t, 1, keyRun(7 + s, -3, 2, 79), .28 * g, .6, 3); break;                                                         // CILIA DARTS: one blip, a step down
+        case 6: { const [a, , c] = keyRun(s, 1, 3, 67); chip(t, 1, [a, c, a, c], .26 * g, .82, 6, FR, 7); break; }                  // DRONES: a little warble
+        case 7: chip(t, 2, keyRun(2 + s, -2, 3, 62), .38 * g, .74); break;                                                           // SPIT: a plop falling
+        case 8: chip(t, 1, keyRun(s, 2, 4, 76), .24 * g, .84); break;                                                                // PRISM BEAM: the arpeggio rippling up
+        case 9: { const n = keyRun(4 + s, -1, 2, 74); [0, 9].forEach((d, j) => chip(t + d * FR, 2, [n[j]], .3 * g * [1, .35][j], .76, 5, FR, 8)); break; }   // PULSE RINGS: a ping and one echo
+        case 10: chip(t, 's', [5000, 2200, 3600], .14 * g, .7); chip(t, 2, [0, 7].map(d => keyRun(d + s, 0, 1, 60)[0] + (d ? 12 : 0)), .2 * g, .78, 4); break;   // LIGHTNING: a short buzz, a jump up
+        case 11: chip(t, 'n', [4600, 3200, 2400, 1800, 1400, 1100], .3 * g, .84, 9); chip(t, 2, rep(keyRun(s, -1, 3, 57), 2), .34 * g, .84, undefined, FR, 11); break;   // METEOR: a rumble falling, the square under it walking down
+        case 12: chip(t, 'n', [1600, 2600, 4000], .14 * g, .8); chip(t, 1, keyRun(s, 1, 4, 70), .24 * g, .82); break;              // FLARE: a whoosh up with the scale climbing
+        case 13: [0, 4].forEach((d, j) => chip(t + j * 3 * FR, 1, keyRun(d + s, -7, 2, 79), .22 * g * (1 - j * .2), .72, 4)); break;   // STELLAR SPIRAL: two sparks round the chord, each falling an octave
+      } }, bed);
     },
-    zap(ally) { if (!gate(ally ? 'zapA' : 'zap', 0.04)) return; via(ally ? 'zapA' : 'zap', ally ? SFX_DB.zapA : SFX_DB.zap, () => zapSnd(now(), ally), chipIn); },   // a shot lands on something (ally: an escort's)
-    power() { if (!gate('power', 0.2)) return; via('power', SFX_DB.power, () => { const t = now(); [0, 4, 7, 12, 16].forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'square')); }); },
+    zap(ally) { if (!bedGate(ally ? 'zapA' : 'zap', ally ? .45 : .2)) return;   // CALM: at most 5 a second of yours, 2 of the escorts'
+      via(ally ? 'zapA' : 'zap', ally ? SFX_DB.zapA : SFX_DB.zap, () => zapSnd(now(), ally), bed); },   // a shot lands on something (ally: an escort's)
+    power() { if (!gate('power', 0.2)) return; duck(-6, .25); via('power', SFX_DB.power, () => { const t = now(); chord(0, 1, 2, 3, 4).forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'triangle')); }); },   // triangles since CALM (they were squares)
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
-    catch(rare) { if (!gate('catch', 0.3)) return; via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; [0, 7, 12, 16, 19, 24].forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) [28, 31, 36, 40].forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
-    bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 7), .3, .04, .4); }); },
+    catch(rare) { if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
+    bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // an octave up since 2026-12-03 (it sat round 200 Hz, under a phone)
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
-    rise() { if (!gate('rise', 0.5)) return; via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
-    warp() { if (!gate('warp', 0.8)) return; via('warp', SFX_DB.warp, () => { const t = now(); for (let i = 0; i < 14; i++) pluck(mtof(40 + i * 3), t + i * .09, .4, .05, 'sawtooth'); }); },
+    rise() { if (!gate('rise', 0.5)) return; duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
+    // the loop wraps: a long run up two octaves of the mode (2026-12-03: it was sawtooths in minor thirds from 82 Hz, in no key)
+    warp() { if (!gate('warp', 0.8)) return; duck(-5, .6); via('warp', SFX_DB.warp, () => { const t = now(), m = S().mode; for (let i = 0; i <= 2 * m.length; i++) pluck(mtof(base() + 12 + deg(m, i)), t + i * .07, .4, .05, 'triangle'); }); },
   };
 })();

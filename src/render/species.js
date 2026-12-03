@@ -540,7 +540,10 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   const lc = tint ? mix(limbCol(g), tint, tk) : limbCol(g);
   S.x = x; S.y = y; S.k = r; S.dots.length = 0; S.lights.length = 0; S.cx = 0; S.spine = null; S.wid = null;
   S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.Ab = newPath(); S.Af = newPath(); S.Kb = newPath(); S.Kf = newPath(); S.D = newPath();
-  if (r / LW > 10) {   // the aura, breathing with the creature's own beat
+  // the apex is drawn clean (2026-12-03, Bob: "don't like the glass look on the boss"): no aura (boss.js gives it its red
+  // halo), no glass highlight, no photophores (they read as more weak points), only lines and a faint flat fill
+  const clean = g.apex;
+  if (r / LW > 10 && !clean) {   // the aura, breathing with the creature's own beat
     const pb = .5 + .5 * Math.sin(t * g.beat + sd), rr = r * (1.16 + .08 * pb);
     const gr = ctx.createRadialGradient(x, y, r * .05, x, y, rr);
     gr.addColorStop(0, rgba(pale, (.13 + .06 * pb) * a)); gr.addColorStop(.5, rgba(mix(col, lc, .5), .06 * a)); gr.addColorStop(1, rgba(lc, 0));
@@ -549,14 +552,15 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   const beat = PLAN[g.plan](g, t, h, sd, small);
   if (g.sats) sats(g, t, small);
   if (g.rare || g.apex) crown(g, t, small, small || g.apex);
-  if (!small) lights(g, t, sd);
+  if (!small && !clean) lights(g, t, sd);
   // far half first, dimmer
   if (!small) { ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob); ctx.fillStyle = rgba(lc, .05 * a); ctx.fill(S.Ab); }   // (at play size this fill is invisible: skipped, it pays for the extras)
   ctx.lineWidth = 1.2 * LW;
   ctx.strokeStyle = rgba(col, .45 * a); ctx.stroke(S.Ob); ctx.stroke(S.Lb);
   ctx.strokeStyle = rgba(lc, .42 * a); ctx.stroke(S.Ab); ctx.stroke(S.Kb);
   if (g.plan === 'radial' || g.plan === 'branch' || g.plan === 'sphere' || g.plan === 'cage') drawCore(g, t, beat, col, a, small);
-  if (r / LW < 40) ctx.fillStyle = rgba(col, .1 * a);
+  if (clean) ctx.fillStyle = rgba(col, .06 * a);
+  else if (r / LW < 40) ctx.fillStyle = rgba(col, .1 * a);
   else {   // a glass body: lit from the upper left, clearing toward its rim
     const gl = ctx.createRadialGradient(x - r * .22, y - r * .28, r * .04, x, y, r * .95);
     gl.addColorStop(0, rgba(pale, .24 * a)); gl.addColorStop(.6, rgba(col, .09 * a)); gl.addColorStop(1, rgba(col, .03 * a));
@@ -564,7 +568,7 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   }
   ctx.fill(S.Of);
   ctx.fillStyle = rgba(lc, .1 * a); ctx.fill(S.Af);
-  if (!small) { ctx.lineWidth = 5 * LW; ctx.strokeStyle = rgba(col, .15 * a); ctx.stroke(S.Of); ctx.strokeStyle = rgba(lc, .13 * a); ctx.stroke(S.Af); }
+  if (!small) { const k = clean ? .5 : 1; ctx.lineWidth = 5 * LW * k; ctx.strokeStyle = rgba(col, .15 * a); ctx.stroke(S.Of); ctx.strokeStyle = rgba(lc, .13 * a); ctx.stroke(S.Af); }   // (the apex: a tighter glow, so its lines stay sharp)
   if (g.rare) {   // golden halo that shimmers, and sparks circling it
     const gold = [255, 222, 140], sh = .5 + .5 * Math.sin(t * 2.6 + sd);
     ctx.strokeStyle = rgba(gold, (.05 + .06 * sh) * a); ctx.lineWidth = (small ? 4 : 7) * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf); ctx.stroke(S.Af);

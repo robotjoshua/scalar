@@ -98,7 +98,7 @@ let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0,
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
 let EV = newEvents();   // level events (src/events.js): bloom, migration, shadow
-let boss = null, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
+let boss = null, capT = 0, capCool = 0, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
 let zoom = null, speck = null, orbs = [];   // the zoom between scales, the old world as a speck, mutation orbs (scale zoom, below)
@@ -236,7 +236,11 @@ function isNeeded(type) {
 }
 const GROW = .85;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush"); feed() applies it
 function feed(dm) { grow(dm * GROW); }
-function grow(dm) { P.mass = Math.max(.6, P.mass + dm); P.r = rOf(P.mass) * ruleRK(); }   // (DIVISION: each half is smaller)
+function grow(dm) {   // (DIVISION: each half is smaller)
+  let m = P.mass + dm;
+  if (dm > 0 && boss && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
+  P.mass = Math.max(.6, m); P.r = rOf(P.mass) * ruleRK();
+}
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
 function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
 const comboMult = () => 1 + .25 * Math.min(combo - 1, 12);
@@ -352,7 +356,7 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 // ------------------------------------------------------------------ update
 function update(rdt) {
   T += rdt;
-  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2);
+  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); capCool = Math.max(0, capCool - rdt);
   if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
@@ -1703,11 +1707,13 @@ function renderHUD() {
   const TI = TIERS[tier], m = 14;
   // growth line across the very top, with flip ticks
   if (boss) {
-    // apex fight: the bar is you against it. Full = big enough to eat it. The white tick is the floor hits can't push you below.
+    // apex fight: the bar is you against it. Full = big enough to eat it. The white tick is the floor hits can't push you below;
+    // the capped tick is your growth limit (only past the end of the bar once all three weak points are broken)
     const need = boss.mass * 1.1664, fill = clamp(P.mass / need, 0, 1), ready = boss.prey;
     ctx.fillStyle = 'rgba(255,50,50,.3)'; ctx.fillRect(0, 0, W, 5);
     ctx.fillStyle = ready ? rgba(COL.wht, .7 + .3 * Math.sin(T * 10)) : rgba(TI.col, 1); ctx.fillRect(0, 0, W * fill, 5);
     ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(W * clamp(boss.floor / need, 0, 1) - 1, 0, 2, 10);
+    if (boss.ceil < need) { const x = W * clamp(boss.ceil / need, 0, 1), a = .85 + .15 * Math.sin(T * 12) * capT; ctx.fillStyle = rgba(COL.wht, a); ctx.fillRect(x - 1, 0, 2, 12); ctx.fillRect(x - 5, 10, 10, 2); }
   } else {
     // growth toward the apex's arrival, with a tick for each hunter's size (white once you have outgrown it)
     const prog = clamp((P.mass - 1) / (APEX() - 1), 0, 1);
@@ -1789,6 +1795,7 @@ function renderHUD() {
   }
   if (boss && state === 'play') {   // labels on the size ring: what it is at first, then PREY once it fits inside
     const [sx, sy] = toScr(boss.x, boss.y), rr = P.r / 1.08 * VS, br = boss.r * VS;
+    if (!boss.prey && capT > 0) { const [px, py] = toScr(P.x, P.y); ctx.globalAlpha = Math.min(1, capT * 2); caption('SIZE LIMIT  ·  SHOOT IT DOWN', px, py - P.r * VS - 18, .85, 9); ctx.globalAlpha = 1; }   // you hit the growth limit
     if (sx > -br && sx < W + br && sy > -br && sy < H + br) {
       if (boss.prey) { ctx.globalAlpha = .8 + .2 * Math.sin(T * 9); tag('PREY', sx, sy - Math.max(rr, br) - 16, 10); ctx.globalAlpha = 1; }
       else if (boss.t > 1 && boss.t < 7) { ctx.globalAlpha = clamp(Math.min((boss.t - 1) * 3, (7 - boss.t) * 2), 0, 1); tag('YOUR SIZE', sx, sy - rr - 16, 8); ctx.globalAlpha = 1; }
