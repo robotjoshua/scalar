@@ -433,7 +433,7 @@ function update(rdt) {
     for (const e of enemies) {
       if (b.life <= 0 || e.dead || b.hit.has(e)) continue;
       if (Math.hypot(b.x - e.x, b.y - e.y) < e.r * .85) {
-        b.hit.add(e); damage(e, b.dmg, b.vx * .3, b.vy * .3, b.x, b.y);
+        b.hit.add(e); damage(e, b.dmg, b.vx * .3, b.vy * .3, b.x, b.y, b.ally);
         if (!b.pierce) b.life = 0;
       }
     }
@@ -944,7 +944,7 @@ function updateAllies(dt) {
       if (tx2 === null) for (const e of enemies) { if (e.dead) continue; const d = Math.hypot(e.x - al.x, e.y - al.y) - e.r; if (d < bd) { bd = d; tx2 = e.x; ty2 = e.y; } }
       if (tx2 !== null) {
         const a = Math.atan2(ty2 - al.y, tx2 - al.x), sp = 820 * (P.r / R0) ** .35;
-        shots.push({ style: 'dot', x: al.x, y: al.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: .75, max: .75, dmg: .18 * (1 + .06 * P.mass) * (1 + .2 * mu('dense')), col: mix(TIERS[tier].col, [255, 255, 255], .4), homing: 0, pierce: false, drag: 1, hit: new Set(), big: false, sz: (P.r / R0) ** .4 * .8, spin: 0 });
+        shots.push({ ally: true, style: 'dot', x: al.x, y: al.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: .75, max: .75, dmg: .18 * (1 + .06 * P.mass) * (1 + .2 * mu('dense')), col: mix(TIERS[tier].col, [255, 255, 255], .4), homing: 0, pierce: false, drag: 1, hit: new Set(), big: false, sz: (P.r / R0) ** .4 * .8, spin: 0 });
         al.cd = .95;
       } else al.cd = .3;
     }
@@ -1002,7 +1002,7 @@ function fire(a, strong) {
   const Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense'));
   if (!strong && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
   fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
-  Mus.weapon(tier, strong);
+  Mus.weapon(Wp.snd ?? tier, strong);   // a generated weapon sounds like the hand-made one it was made from
   P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8; ruleFire(RG, a, strong);   // (SOLAR WIND)
   fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
   if (Wp.beam) {
@@ -1048,10 +1048,10 @@ function impact(x, y, a, big = 1) {
   if (fx.length > 60) return;
   fx.push({ k: 'hit', x, y, a, col: WEAPONS[tier].cols[0], t: 0, dur: .26, s: (P.r / R0) ** .4 * big, seed: Math.random() * 99 });
 }
-function damage(e, dmg, kx, ky, hx, hy) {
+function damage(e, dmg, kx, ky, hx, hy, ally) {
   if (ruleShot(RG, e, kx, ky)) return;   // FISSION: the first hit splits a hunter in two
   e.hitT = .12; e.mass -= dmg; e.vx += kx * .25; e.vy += ky * .25;
-  burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(); impact(hx, hy, Math.atan2(ky, kx));
+  burst(hx, hy, COL.wht, 5, 150, .25); Mus.zap(ally); impact(hx, hy, Math.atan2(ky, kx));
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function hit(e) {

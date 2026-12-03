@@ -106,7 +106,7 @@ function grow() {
 
   // weapon: one of the hand-made ones, retuned and recoloured
   const tw = WEAPONS[r() * NT | 0];
-  WEAPONS.push({ ...tw, name: fresh(WADJ, pick(WADJ), recent.w, 4) + ' ' + tw.name.split(' ').pop(), rate: tw.rate * rr(.9, 1.1), cols: tw.cols.map((c, j) => j ? hsl(hue + 120 * j, .7, .76) : hsl(hue + 15, .9, .72)) });
+  WEAPONS.push({ ...tw, snd: WEAPONS.indexOf(tw), name: fresh(WADJ, pick(WADJ), recent.w, 4) + ' ' + tw.name.split(' ').pop(), rate: tw.rate * rr(.9, 1.1), cols: tw.cols.map((c, j) => j ? hsl(hue + 120 * j, .7, .76) : hsl(hue + 15, .9, .72)) });
   BOSS_NAMES.push('THE ' + fresh(BOSSW, pick(BOSSW), recent.b, 8));
 
   // what you look like here: a generated organism, or a hand-made body recoloured (sometimes with an orbit)
