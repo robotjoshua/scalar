@@ -145,6 +145,15 @@ function spawnEnemy(mass, at) {
   const [x, y] = at || farPoint(520);
   enemies.push({ hunter: mass > (P ? P.mass : 1) * 1.17, x, y, vx: 0, vy: 0, mass, mass0: mass, r: eR(tier, mass), h: rnd(0, TAU), wander: rnd(0, TAU), seed: rnd(0, 9), lunge: 0, cd: rnd(1, 4), chase: false, flee: false, born: 1, hitT: 0, orbit: Math.random() < .35 ? (Math.random() < .5 ? 1 : -1) : 0, sp: species.length && Math.random() < (loop > 1 ? MUTANT_SHARE : FIRST_LOOP_SHARE) ? species[Math.random() * species.length | 0] : null });
 }
+// Population (2026-12-02, Bob: "too many enemies are spawning during boss fight", "the keep growing on boss level is
+// breaking the game"). Every enemy that goes is replaced only while the field is under the scale's count (CURVE ne,
+// plus one per loop); during the apex fight that count is FIGHT_POP of it, so the arena thins out round the apex.
+// Brood and school fish never earn a replacement, and in the fight replacements are sized from your mass when the
+// apex arrived (boss.a0), not your current mass, so growing can't feed itself.
+const FIGHT_POP = .6;
+const popWant = () => { const n = CURVE[tier].ne + (loop - 1); return boss ? Math.ceil(n * FIGHT_POP) : n; };
+const popNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.brood && !e.school) n++; return n; };
+function refill(k) { if (bossDead || popNow() >= popWant()) return; spawnEnemy((boss ? boss.a0 : P.mass) * k); }
 // a small edible enemy close by, so the first kill comes early
 function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
   const x = clamp(P.x + Math.cos(a) * d, -ARENA * .7, ARENA * .7), y = clamp(P.y + Math.sin(a) * d, -ARENA * .7, ARENA * .7);
@@ -360,7 +369,7 @@ function update(rdt) {
           b.hit.add(p); hitWeak(p, b.dmg, b.x, b.y); if (!b.pierce) b.life = 0;   // a piercing shot hits each weak point once
         }
       }
-      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; if (!BS.choke(G, boss, b.dmg)) boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten (a devourer that is inhaling chokes on them)
+      if (boss && b.life > 0 && Math.hypot(b.x - boss.x, b.y - boss.y) < boss.r * .78) { b.life = 0; const lp = BS.lastPoint(boss); if (BS.choke(G, boss, b.dmg)) {} else if (lp && !boss.prey) G.hitWeak(lp, b.dmg * BS.LAST_K); else boss.extra = Math.max(0, boss.extra - b.dmg * .6); burst(b.x, b.y, [255, 200, 150], 3, 90, .2); }   // body hits knock off what it has eaten (a devourer that is inhaling chokes on them)
     }
     for (const h of hazards) if (h.kind === 'rock' && b.life > 0 && Math.hypot(b.x - h.x, b.y - h.y) < h.r) { b.life = 0; h.hp -= 1; burst(b.x, b.y, h.col, 4, 120, .25); if (h.hp <= 0) { h.dead = true; spawnFood(h.x, h.y, 8, 200); rings.push({ x: h.x, y: h.y, r: h.r, t: 0, dur: .6, col: h.col }); } }
     hazards = hazards.filter(h => !h.dead);
@@ -552,9 +561,9 @@ function update(rdt) {
     const m = (a.r + b.r) * .75;
     if (d < m && d > 0) { const p = (m - d) / 2 / d; a.x -= dx * p; a.y -= dy * p; b.x += dx * p; b.y += dy * p; }
   }
-  const lost = enemies.filter(e => e.dead && !e.eatenByPlayer && !e.school).length;   // (school fish don't come back)
+  const lost = enemies.filter(e => e.dead && !e.eatenByPlayer && !e.school && !e.brood).length;   // (school fish and brood don't come back)
   enemies = enemies.filter(e => !e.dead);
-  if (!bossDead) for (let i = 0; i < lost; i++) spawnEnemy(P.mass * rnd(1.2, 1.7));   // (the level keeps going round the apex)
+  for (let i = 0; i < lost; i++) refill(rnd(1.2, 1.7));   // (the level keeps going round the apex, thinner: see refill)
   foods = foods.filter(f => !f.dead);
 
   if (!flipped && enemies.some(e => e.hunter && P.r > e.r * 1.08)) {
@@ -941,7 +950,7 @@ function fire(a, strong) {
         if (t < ht) { ht = t; hp_ = p; }
       }
       if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
-      else if (bodyT < L) BS.choke(G, boss, Wp.dmg * dmgK);
+      else if (bodyT < L && !BS.choke(G, boss, Wp.dmg * dmgK) && BS.lastPoint(boss) && !boss.prey) G.hitWeak(BS.lastPoint(boss), Wp.dmg * dmgK * BS.LAST_K);
     }
     shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
     return;
@@ -1026,7 +1035,7 @@ function eatEnemy(e) {
   gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.42 + e.r / P.r * .2, .45, .66) });
   Mus.eat();
   const prog = P.mass / APEX();
-  if (!bossDead && !e.school) spawnEnemy(prog < .75 && Math.random() < .6 ? P.mass * rnd(1.3, 1.8) : P.mass * rnd(.45, .8));
+  if (!e.school && !e.brood) refill(prog < .75 && Math.random() < .6 ? rnd(1.3, 1.8) : rnd(.45, .8));
 }
 
 // eating a generated species catches it into the book (once); all of a scale's species in one loop is a set

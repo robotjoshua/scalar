@@ -41,6 +41,10 @@ const HP_K = .5;
 export const WEAK_HOT = 2.5, HOT_T = 1.8, CRACK_K = .6, BROOD_K = .34, CHOKE_K = 1.2;   // twist strengths (see the header)
 // how hard a hit on a weak point lands right now (turret: white-hot emitters)
 export const weakK = b => b && b.kind === 'turret' && b.hot > 0 ? WEAK_HOT : 1;
+// one weak point left: shots into its body count against it (at LAST_K), so the last one can be finished from any
+// side; before, its own body soaked up every shot from the wrong side (an ORGANISM turret could hold out for a minute)
+export const LAST_K = .7;
+export const lastPoint = b => { let q = null, n = 0; for (const p of b.pts) if (p.hp > 0) { q = p; n++; } return n === 1 ? q : null; };
 const weakest = b => { let q = null; for (const p of b.pts) if (p.hp > 0 && (!q || p.hp < q.hp)) q = p; return q; };
 // devourer twist: a shot into its body while it inhales chokes it (true if it did)
 export function choke(G, b, dmg) {
