@@ -123,6 +123,10 @@ const NRUN = QUICK ? 40 : 500, DEPTH = 40;
 const runSeeds = Array.from({ length: NRUN }, (_, k) => k === 0 ? 1 : hash(k, 0x5ca1a7) >>> 0);
 const day0 = Date.UTC(2026, 11, 1), dailySeeds = Array.from({ length: QUICK ? 30 : 366 }, (_, d) => today(day0 + d * 864e5).seed);
 let tGen = performance.now();
+// the 14 hand-made scales' tuning, after harden() (v44 shipped NaN speeds here: CURVE.forEach(harden) passed the array as k)
+for (let i = 0; i < NT; i++) { const C = CURVE[i], bc = allFinite(C); ok(!bc.length && C.ne >= 4 && C.spd > .5 && C.spd < 1.6 && C.cd > .5 && C.hi > C.lo, 'hand-made: bad tuning', () => `tier ${i}: ${JSON.stringify(C)} ${bc}`); }
+// loop 1 brings the enemy behaviours in one a scale (src/acts.js INTRO): its species' body plan must be one of them
+{ const { INTRO } = await import('../src/acts.js'); for (const seed of runSeeds.slice(0, 40)) for (let i = 0; i < NT; i++) { const only = INTRO(i), g = speciesFor(seed, i, 1, 1)[0]; ok(!only || only.includes(g.plan), 'species: loop 1 intro plan', () => `run ${seed} tier ${i}: ${g.plan} not in ${only}`); } }
 for (const [kind, seeds] of [['run', runSeeds], ['daily', dailySeeds]]) for (const seed of seeds) {
   resetGen(seed); ensureScale(NT + DEPTH);
   const seen = new Map(TIERS.slice(0, NT).map((t, i) => [t.name, i]));

@@ -622,6 +622,8 @@ export function createGfx(cv, ui) {
   }
   function begin() { guard(() => impl.begin())(); }
   function end(o) { guard(() => impl.end(o))(); }
+  // the 2D fallback hands the vignette and tints to the overlay: drawn there in place of its clear (see canvasFallback)
+  api.under = c => !api.gl && !!impl.under && impl.under(c);
   // the game calls this if a frame throws while drawing on the GPU
   api.fail = e => { if (api.gl) { use2D(msg(e)); return true; } return false; };
   return api;
@@ -631,7 +633,7 @@ export function createGfx(cv, ui) {
 function canvasFallback(cv) {
   const V = cv.getContext('2d');
   const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), BL3 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d'), b3 = BL3.getContext('2d'), VG = document.createElement('canvas'), g4 = VG.getContext('2d');
-  let W = 1, H = 1, D = 1, S = 1;
+  let W = 1, H = 1, D = 1, S = 1, pend = null;
   const fit = () => { cv.width = Math.max(1, Math.round(W * D * S)); cv.height = Math.max(1, Math.round(H * D * S)); };
   return {
     gl: false, V,
@@ -649,23 +651,34 @@ function canvasFallback(cv) {
         // both bloom levels are summed at 1/8 size, so the full-screen pass happens once (blits that size are a big share of a frame on a phone)
         b3.globalCompositeOperation = 'copy'; b3.globalAlpha = .38; b3.drawImage(BL1, 0, 0);
         b3.globalCompositeOperation = 'lighter'; b3.globalAlpha = .32; b3.drawImage(BL2, 0, 0, w1, h1);
+        // o.base: the game's soft glows (game.js drawGlows), summed at this size; added here instead of under the world, so
+        // they cost no full-screen pass of their own. ×1.7: once as themselves, .7 as the bloom they would have made (they
+        // are smooth, so their bloom is about .38 + .32 of them)
+        if (o.base) { b3.globalAlpha = 1; b3.drawImage(o.base, 0, 0, w1, h1); b3.globalAlpha = .7; b3.drawImage(o.base, 0, 0, w1, h1); }
         ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1;
         ctx.drawImage(BL3, 0, 0, cv.width, cv.height);
         ctx.restore();
-      }
-      ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
-      const PW = cv.width, PH = cv.height;
-      if (o.vig) {   // the vignette is drawn once at 1/4 size and stretched (a full-screen gradient every frame is costly)
-        const vw = Math.max(2, PW >> 2), vh = Math.max(2, PH >> 2);
-        if (VG.width !== vw || VG.height !== vh) {
-          VG.width = vw; VG.height = vh;
-          const vg = g4.createRadialGradient(vw / 2, vh / 2, Math.min(vw, vh) * .35, vw / 2, vh / 2, Math.max(vw, vh) * .75);
-          vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.65)'); g4.fillStyle = vg; g4.fillRect(0, 0, vw, vh);
+      } else if (o.base) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(o.base, 0, 0, cv.width, cv.height); ctx.restore(); }
+      // The vignette and tints darken / wash everything under the HUD. They used to be two more full-screen blends
+      // here (~3.3 ms a frame at iPhone size on a CPU canvas, test/perf.cjs); now the overlay draws them in place of
+      // its own clear (under()), which writes every pixel anyway, and the browser lays it over the world as before.
+      pend = o.vig || (o.tints && o.tints.length) ? o : null;
+    },
+    under(c) {
+      const o = pend; pend = null; if (!o) return false;
+      const PW = c.canvas.width, PH = c.canvas.height;
+      c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1;
+      if (o.vig) {   // drawn once at full size, so each frame is a straight 1:1 copy (stretching a small one cost ~3 ms)
+        if (VG.width !== PW || VG.height !== PH) {
+          VG.width = PW; VG.height = PH;
+          const vg = g4.createRadialGradient(PW / 2, PH / 2, Math.min(PW, PH) * .35, PW / 2, PH / 2, Math.max(PW, PH) * .75);
+          vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.65)'); g4.fillStyle = vg; g4.fillRect(0, 0, PW, PH);
         }
-        ctx.drawImage(VG, 0, 0, PW, PH);
-      }
-      for (const t of o.tints || []) if (t[3] > 0) { ctx.fillStyle = `rgba(${t[0]},${t[1]},${t[2]},${t[3]})`; ctx.fillRect(0, 0, PW, PH); }
-      ctx.restore();
+        c.globalCompositeOperation = 'copy'; c.drawImage(VG, 0, 0);
+      } else { c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, PW, PH); }
+      c.globalCompositeOperation = 'source-over';
+      for (const t of o.tints || []) if (t[3] > 0) { c.fillStyle = `rgba(${t[0]},${t[1]},${t[2]},${t[3]})`; c.fillRect(0, 0, PW, PH); }
+      c.restore(); return true;
     },
   };
 }

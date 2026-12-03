@@ -9,6 +9,7 @@ import { TAU, PI, clamp, rgba, mix } from '../util.js';
 import { COL, TIERS } from '../data.js';
 import { R, newPath, drawMesh, mul3, HOOK } from './forms.js';
 import { MESH, mat } from '../geom/meshes.js';
+import { INTRO } from '../acts.js';
 
 const rng = s => () => { s = s + 0x6D2B79F5 | 0; let q = Math.imul(s ^ s >>> 15, 1 | s); q = q + Math.imul(q ^ q >>> 7, 61 | q) ^ q; return ((q ^ q >>> 14) >>> 0) / 4294967296; };
 export const hash = (...n) => n.reduce((h, v) => (Math.imul(h ^ (v | 0), 2654435761) ^ (h >>> 13)) >>> 0, 0x9e3779b9);
@@ -39,10 +40,10 @@ function genus(i1, i2, ie) {
 }
 
 // a genome for scale ti (the colour leans toward that scale's enemy colour)
-// avoid: body plans already used at this scale, so its species differ in shape
-export function makeSpecies(seed, ti, avoid = []) {
+// avoid: body plans already used at this scale, so its species differ in shape; only: the plans it may take
+export function makeSpecies(seed, ti, avoid = [], only = null) {
   const r = rng(seed), pick = a => a[r() * a.length | 0], rr = (a, b) => a + r() * (b - a);
-  let plan = pick(PLANS); for (let i = 0; i < 20 && avoid.includes(plan); i++) plan = pick(PLANS);
+  let plan = pick(only || PLANS); for (let i = 0; i < 20 && !only && avoid.includes(plan); i++) plan = pick(PLANS);
   const base = ti >= TIERS.length - 1 ? COL.hole : TIERS[ti + 1].col;
   const g = {
     seed, ti, plan, limb: pick(LIMBS), core: pick(CORES), tip: pick(TIPS),
@@ -101,11 +102,12 @@ export function apexBody(ti, kind) {
   return g;
 }
 
-// a scale's set of species for one loop of one run
+// a scale's set of species for one loop of one run (loop 1's one species a scale brings the enemy behaviours in in
+// order, src/acts.js INTRO: its body plan says what it does)
 export function speciesFor(run, ti, loop, n = 3) {
-  const out = [];
+  const out = [], only = loop === 1 && n === 1 ? INTRO(ti) : null;
   for (let k = 0; k < n; k++) {
-    const g = makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan));
+    const g = makeSpecies(hash(run, ti, loop, k), ti, out.map(g => g.plan), only);
     // two of a set with one name (about 1 set in 3000, test/sweep.mjs): the later one takes another genus
     for (let j = 1; j < 9 && out.some(o => o.name === g.name); j++) { const h = hash(g.seed, j); g.name = genus(h % SYL.length, (h >>> 8) % SYL.length, (h >>> 16) % END.length).toUpperCase() + g.name.slice(g.name.indexOf(' ')); }
     out.push(g);
