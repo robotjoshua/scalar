@@ -500,3 +500,44 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   for (let i = 0; i < d.length; i += 3) if (d[i + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[i], d[i + 1], d[i + 2], 0, TAU); ctx.fill(); }
 }
 HOOK.species = drawSpecies;   // so drawForm can draw a generated 'you' (FORMS[i] = [{ gen: genome }])
+
+// ------------------------------------------------------------------ lineage: what you ate, worn on you
+// (2026-12-02, Bob: "your creature becomes your story") Each trait (src/lineage.js) is a mirrored pair of one
+// limb, in the colour of the species it came from, at an anatomical slot round your body: jaws in front, horns,
+// spines on the back, fins at the sides, hips, a trailing tail. Slot: [angle from your heading, length, width].
+export const TRAIT_SLOT = { jaw: [.55, .62, .9], horn: [.24, .95, .6], back: [1.1, .55, .7], fin: [1.62, .78, 1.05], hip: [2.3, .66, .9], tail: [2.84, 1.05, .7] };
+// tr: { limb, col, tipc, rare, slot, born }; k: growth 0..1 per trait from born (now = the clock born is on)
+export function drawTraits(traits, x, y, r, t, h, a = 1, now = t) {
+  if (!traits || !traits.length || a <= .01) return;
+  const ctx = R.ctx, LW = R.LW, small = r / LW < 18;
+  S.x = x; S.y = y; S.k = r; S.m = mat(.32 + .06 * Math.sin(t * .5), .1 * Math.sin(t * .37), h);
+  for (let i = 0; i < traits.length; i++) {
+    const tr = traits[i], sl = TRAIT_SLOT[tr.slot]; if (!sl) continue;
+    const age = now - (tr.born ?? -9), grow = age >= 1 ? 1 : age <= 0 ? 0 : 1 - (1 - age) ** 3 * Math.cos(age * 7);   // pops out, with a little overshoot
+    if (grow <= .02) continue;
+    const g = { limb: tr.limb === 'wing' ? 'leaf' : tr.limb, tip: tr.rare ? 'bead' : (tr.tip || 'bead') };
+    S.dots.length = 0; S.Ob = newPath(); S.Of = newPath(); S.Lb = newPath(); S.Lf = newPath(); S.D = newPath();
+    const L = sl[1] * grow * (tr.limb === 'wing' ? 1.15 : 1), W = .2 * sl[2] * (tr.limb === 'wing' ? 1.9 : 1) * grow, wob = .08 * Math.sin(t * 2.2 + i * 1.7);
+    for (const s of [1, -1]) {
+      const ang = s * (sl[0] + wob), r0 = .55, ox = Math.cos(ang) * r0, oy = Math.sin(ang) * r0;
+      // claws hook in toward your mouth; everything else sweeps back a little
+      const w = tr.limb === 'claw' ? -s * W : s * W, bend = tr.limb === 'claw' ? 0 : -s * .12 * L;
+      limb(g, ox, oy, 0, ang, L, w, bend, u => .14 * Math.sin(t * 2.6 + i + s + u * 3) * u, t, i * 2 + (s > 0 ? 1 : 0), small);
+    }
+    const col = tr.col, pale = mix(col, [255, 255, 255], .45), tipc = tr.rare ? [255, 228, 150] : tr.tipc;
+    ctx.fillStyle = rgba(col, .05 * a); ctx.fill(S.Ob);
+    ctx.strokeStyle = rgba(col, .45 * a); ctx.lineWidth = 1.2 * LW; ctx.stroke(S.Ob); ctx.stroke(S.Lb);
+    ctx.fillStyle = rgba(col, .1 * a); ctx.fill(S.Of);
+    if (tr.rare) { ctx.strokeStyle = rgba([255, 222, 140], (.08 + .05 * Math.sin(t * 2.6 + i)) * a); ctx.lineWidth = 6 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf); }
+    ctx.strokeStyle = rgba(col, .95 * a); ctx.lineWidth = 1.5 * LW; ctx.stroke(S.Of); ctx.stroke(S.Lf);
+    ctx.strokeStyle = rgba(pale, .5 * a); ctx.lineWidth = LW; ctx.stroke(S.D);
+    const d = S.dots; ctx.fillStyle = rgba(tipc, .85 * a);
+    for (let j = 0; j < d.length; j += 3) if (d[j + 2] / LW > .5) { ctx.beginPath(); ctx.arc(d[j], d[j + 1], d[j + 2] * 1.2, 0, TAU); ctx.fill(); }
+  }
+}
+// the creature you became gets a name: genus from the run, epithet from what it wears most
+export function lineageName(seed, traits) {
+  const r = rng(seed ^ 0x11ea9e), pick = a => a[r() * a.length | 0], cap = s => s[0].toUpperCase() + s.slice(1);
+  const n = {}; let top = null; for (const tr of traits) { const k = tr.limb === 'wing' ? 'paddle' : tr.limb; n[k] = (n[k] || 0) + 1; if (!top || n[k] > n[top]) top = k; }
+  return (cap(pick(SYL) + pick(SYL) + pick(END)) + ' ' + (top ? EPL[top] : 'nuda')).toUpperCase();
+}
