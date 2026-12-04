@@ -263,6 +263,11 @@ function saveRun() {
 }
 function loadRun() { try { const r = JSON.parse(localStorage.getItem('scalar_run') || 'null'); return r && r.tier >= 0 && r.tier < 1000 ? r : null; } catch (e) { return null; } }
 // old saves have no lives: they load with a full set
+// CONTINUE from the run card: the spent run again from the scale it ended on
+function continueSpent() {
+  const r = runCard && runCard.resume; if (!r) return start(0);
+  start(r.tier, r.loop, 0, r.inv, r.muts, { lives: LIVES, time: r.time, seed: r.seed, assist: r.assist, lin: r.lin, practice: r.practice, playtest: r.playtest });
+}
 function continueRun() { const r = loadRun(); if (r) start(r.tier, r.loop || 1, r.score || 0, r.inv || [], r.muts || {}, { lives: r.lives > 0 ? r.lives : LIVES, time: r.time || 0, seed: r.seed, assist: r.assist, lin: r.lin }); else start(0); }
 // DAILY on the title: today's run in progress, or a new one from today's seed
 function startDaily() {
@@ -1150,8 +1155,10 @@ function gameOver() {
   overT = 0;
   saveBest();
   const newBest = !practice && score > 0 && score > runBest0;   // level-ups already saved best, so compare with the best this run started from
-  if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue
-  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist, lin: LIN, name: lineageName(runSeed, LIN.traits) };
+  if (daily) clearDailyRun(); else try { localStorage.removeItem('scalar_run'); } catch (e) {}   // the run is spent: no Continue from the title
+  // CONTINUE on the card (not on a daily): the same run from the scale you fell on, 3 fresh lives, score back to 0 (so BEST stays honest)
+  const resume = daily ? null : { tier, loop, inv: inv.slice(), muts: Object.assign({}, muts), time: Math.round(runT), seed: runSeed, assist: runAssist, lin: packLineage(LIN), practice, playtest: noSave };
+  runCard = { score, time: runT, tier, loop, best, newBest, t0: T, wall: performance.now(), assist: runAssist, lin: LIN, name: lineageName(runSeed, LIN.traits), resume };
   if (daily) dailyCard(runCard);
   state = 'over'; inGameMenu = false; focus = 0; js_release();
 }
@@ -2389,7 +2396,10 @@ function renderRunCard() {
   if (rc.newBest && count >= 1) tag('NEW BEST', cx + dx, y + 32);
   const mo = { w: 170, size: 13, gap: 4, col: COL.wht };
   if (rc.daily) { dailyButtons(L, mo); if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9); return; }
-  btn('NEW RUN', cx - 96, L.btnY, () => start(0), mo); btn('MENU', cx + 96, L.btnY, () => go('title'), mo);
+  if (rc.resume) {   // CONTINUE first (it takes the focus), then NEW RUN and MENU
+    if (L.wide) { const bw = { ...mo, w: Math.min(170, dx * .95) }; caption('3 LIVES  ·  SCORE FROM 0', cx - dx, L.btnY - 4, .35, 8); btn('CONTINUE', cx - dx, L.btnY, continueSpent, bw); btn('NEW RUN', cx, L.btnY, () => start(0), bw); btn('MENU', cx + dx, L.btnY, () => go('title'), bw); }   // under TIME / SCORE / BEST
+    else { const y = btn('CONTINUE', cx, L.btnY - 46, continueSpent, mo); caption('3 LIVES  ·  SCORE FROM 0', cx, y - 4, .35, 8); btn('NEW RUN', cx - 96, L.btnY + 4, () => start(0), mo); btn('MENU', cx + 96, L.btnY + 4, () => go('title'), mo); }
+  } else { btn('NEW RUN', cx - 96, L.btnY, () => start(0), mo); btn('MENU', cx + 96, L.btnY, () => go('title'), mo); }
   if (!L.wide) caption('SCALAR', L.px, H - 22, .28, 9);
 }
 // a daily run's card: SHARE (asks; the release opens the share sheet), AGAIN (today's seed again), MENU

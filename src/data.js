@@ -99,7 +99,7 @@ export const CURVE = [
   { goal: 50, ne: 11, lo: 6,   hi: 26, spd: 1.2, lunge: 2.8, cd: 2.3, grav: 1,   prey: 0, peak: 1 }, // VORTEX    peak 2
   { goal: 38, ne: 6,  lo: 4.5, hi: 15, spd: .9,  lunge: 2.1, cd: 3.8, grav: .75, prey: 2, hz: 6 }, // PLANET    breather
   { goal: 48, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
-  { goal: 55, ne: 12, lo: 6,   hi: 26, spd: 1.3, lunge: 2.1, cd: 3.6, grav: 1.6, prey: 0, peak: 1 },  // GALAXY    peak 3
+  { goal: 55, ne: 10, lo: 6,   hi: 26, spd: 1.2, lunge: 2.1, cd: 3.6, grav: 1.15, prey: 0, peak: 1 },  // GALAXY    peak 3 (eased 2026-12-03, Bob: "way too hard": ne 12, spd 1.3, grav 1.6)
 ];
 CURVE.forEach((c, i) => harden(c, i));   // (not forEach(harden): its third argument, the array, landed in k and made every speed NaN in v44)
 // (HARD above: hand-made rows here, generated ones in src/gen/scales.js)

@@ -22,7 +22,7 @@ export const RULES = {
   body: { name: 'BODY', line: 'YOUR TAIL CUTS WHAT CROSSES IT' },
   accrete: { name: 'ACCRETION', line: 'SMALL THINGS FALL INTO YOU' },
   wind: { name: 'SOLAR WIND', line: 'FIRING PUSHES YOU BACK' },
-  orbit: { name: 'ORBIT', line: 'LITTLE THRUST  ·  SLINGSHOT ROUND BIG THINGS' },
+  orbit: { name: 'ORBIT', line: 'YOU GLIDE  ·  SLINGSHOT ROUND BIG THINGS' },
 };
 // one per hand-made scale, in TIERS order (VORTEX reuses the generated law TIDES)
 const AT = ['confine', 'fission', 'leap', 'lock', 'divide', 'bud', 'flock', 'still', 'grid', 'body', 'tide', 'accrete', 'wind', 'orbit'];
@@ -31,7 +31,7 @@ export const lawOf = k => RULES[k] || LAWS[k];
 const OFF = typeof location !== 'undefined' && /[?&]norules/.test(location.search);   // ?norules: the hand-made scales play without them (for comparisons)
 
 // tuning
-const LEAP_D = 330, SPLIT_K = .71, SPLIT_T = 3.6, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_TH = 560;
+const LEAP_D = 330, SPLIT_K = .71, SPLIT_T = 3.6, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
 
 const S = { k: null, tail: [], twin: null, ghost: null, path: [], beads: [], fed: 0, still: 0, flocks: [], ix: 0, iy: 0 };
 export function ruleReset(G) {
@@ -72,13 +72,18 @@ export function ruleDash(G, dx, dy) {
   }
 }
 
-// ---- your velocity: true when the rule moved you itself (ORBIT: little thrust, almost no drag)
+// ---- your velocity: true when the rule moved you itself (ORBIT: a glide that keeps its momentum)
+// 2026-12-03, Bob: "that movement sucks". It was raw thrust (560/s²) with almost no drag (.3/s) and a 1.7× cap:
+// slow to turn, impossible to stop, and the gravity wells (up to ~420/s²) dragged you into hunters. Now it steers
+// toward the stick like every scale, only softer (ORBIT_GRIP), and coasts when you let go (ORBIT_COAST), so you
+// still carry speed round the wells and slingshot, but you can turn, stop and pull away.
 export function ruleSteer(G, ix, iy, spd, dt) {
   const P = G.P;
   if (S.k === 'orbit' && P.dash <= 1.15) {
-    const th = ORBIT_TH * (G.boss ? 1.4 : 1); P.vx += ix * th * dt; P.vy += iy * th * dt;
-    const dr = Math.exp(-dt * .3); P.vx *= dr; P.vy *= dr;
-    const sp = Math.hypot(P.vx, P.vy), cap = spd * 1.7; if (sp > cap) { P.vx *= cap / sp; P.vy *= cap / sp; }
+    const pushing = Math.hypot(ix, iy) > .05, top = spd * ORBIT_TOP * (G.boss ? 1.08 : 1);
+    if (pushing) { const k = 1 - Math.exp(-dt * ORBIT_GRIP); P.vx += (ix * top - P.vx) * k; P.vy += (iy * top - P.vy) * k; }
+    else { const dr = Math.exp(-dt * ORBIT_COAST); P.vx *= dr; P.vy *= dr; }
+    const sp = Math.hypot(P.vx, P.vy), cap = spd * ORBIT_CAP; if (sp > cap) { P.vx *= cap / sp; P.vy *= cap / sp; }
     return true;
   }
   return false;
