@@ -9,7 +9,7 @@ const [,, TIERS = '0-13', MODE = 'rules', RUNS = '3', CAP = '300', BASE = 'http:
 const list = TIERS.includes('-') ? (([a, b]) => Array.from({ length: b - a + 1 }, (_, i) => a + i))(TIERS.split('-').map(Number)) : TIERS.split(',').map(Number);
 const HOOK = `;window.__H = { get P(){return P}, get foods(){return foods}, get enemies(){return enemies}, get pieces(){return pieces}, get hazards(){return hazards},
  get boss(){return boss}, get bBullets(){return bBullets}, get state(){return state}, get tier(){return tier}, get chunks(){return chunks}, get clearT(){return clearT},
- ms, as, get JR(){return JR}, update, isNeeded, get bossDead(){return bossDead}, dash(){ wantDash = true; }, wpPos: p => wpPos(p), wpOpen: (p, x, y) => wpOpen(p, x, y), get lives(){return lives}, get acts(){return ACTS.S} };`;
+ ms, as, get JR(){return JR}, update, isNeeded, get locked(){ return typeof locked === 'function' && locked(); }, get bossDead(){return bossDead}, dash(){ wantDash = true; }, wpPos: p => wpPos(p), wpOpen: (p, x, y) => wpOpen(p, x, y), get lives(){return lives}, get acts(){return ACTS.S} };`;
 const BOT = `(() => {
  const H = window.__H, hp = Math.hypot; window.__scalar.slowmo(0);
  const S = window.__S = { t: 0, apexAt: null, eatenAt: null, hits: 0, resets: 0, tier: H.tier, done: false };
@@ -20,6 +20,7 @@ const BOT = `(() => {
   if (bf) { ax += (bf.x - P.x) / bd * .9; ay += (bf.y - P.y) / bd * .9; }
   for (const c of H.chunks) { const d = hp(c.x - P.x, c.y - P.y) || 1; ax += (c.x - P.x) / d * 3; ay += (c.y - P.y) / d * 3; }
   for (const p of H.pieces) if (H.isNeeded(p.type)) { const d = hp(p.x - P.x, p.y - P.y); if (d < 700) { ax += (p.x - P.x) / d * 1.2 * 300 / (d + 150); ay += (p.y - P.y) / d * 1.2 * 300 / (d + 150); } }
+  if (H.locked) { let bp = null, pd = 1e9; for (const p of H.pieces) if (H.isNeeded(p.type)) { const d = hp(p.x - P.x, p.y - P.y); if (d < pd) { pd = d; bp = p; } } if (bp) { ax += (bp.x - P.x) / pd * 2.5; ay += (bp.y - P.y) / pd * 2.5; } }   // at a lock (game.js KEYS): go for the recipe
   for (const h of H.hazards) { if (h.x1 !== undefined) continue; const d = hp(h.x - P.x, h.y - P.y); if ((h.kind === 'drain' || h.kind === 'pull' || h.kind === 'rock') && d < (h.r || 40) + 120) { ax -= (h.x - P.x) / d * 1.5; ay -= (h.y - P.y) / d * 1.5; } }
   for (const q of H.acts.spores) { const dq = hp(q.x - P.x, q.y - P.y); if (dq < 170) { ax -= (q.x - P.x) / dq * 2.2; ay -= (q.y - P.y) / dq * 2.2; } }   // spitters' spores (src/acts.js)
   for (const n of H.acts.trail) { if (n.own.r <= P.r * 1.05) continue; const dn = hp(n.x - P.x, n.y - P.y) || 1; if (dn < n.r + P.r + 70) { ax -= (n.x - P.x) / dn * 1.6; ay -= (n.y - P.y) / dn * 1.6; } }   // stinging trails

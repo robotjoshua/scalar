@@ -22,8 +22,8 @@
 </style></head>
 <body>
 <header><h1>SCALAR · YOU PLAY THE NOTES · ALL 14 SCALES</h1><button id="theme">LIGHT / DARK</button></header>
-<p>Every scale has its own beat and bass line and nothing else: the game plays the rest. Food plays the scale's tune, one note a food. Your weapon is the arpeggio. A shot landing ticks the hi-hat. Eating is a chord hit. In the apex fight the apex brings its own beat, its weak points ring up the chord and its attacks are the low drums. Getting hit, the rise, the flip, the kill and the loop wrap are in the same voices. Everything lands on the beat. Pick a scale, then a scene. The scenes are the same moves each time, so YOU PLAY and BEFORE can be compared. This is the game's sound now; <b>?classic</b> in the game's address plays the old one.</p>
-<label><input type="checkbox" id="phone"> phone speaker</label><label><input type="checkbox" id="phset"> phone mix</label><label><input type="checkbox" id="snap" checked> snap to the beat</label>
+<p>Every scale has its own beat and bass line and nothing else: the game plays the rest. Food plays the scale's tune, one note a food. Your weapon is the arpeggio. A shot landing ticks the hi-hat. Eating is a chord hit. In the apex fight the scale's own beat carries on (thinner when the apex arrives, then at its fullest, then stepping up in key) and the apex itself makes no sound; untick "the apex keeps the scale's beat" to hear the beat it used to bring. Your dash, getting hit, the rise, the flip, the kill and the loop wrap are in the same voices. Everything lands on the beat. Pick a scale, then a scene. The scenes are the same moves each time, so YOU PLAY and BEFORE can be compared. This is the game's sound now; <b>?classic</b> in the game's address plays the old one.</p>
+<label><input type="checkbox" id="phone"> phone speaker</label><label><input type="checkbox" id="phset"> phone mix</label><label><input type="checkbox" id="snap" checked> snap to the beat</label><label><input type="checkbox" id="own" checked> the apex keeps the scale's beat</label>
 <h2>SCALE</h2><div class="grid" id="tiers"></div>
 <h2>YOU PLAY THE NOTES</h2><div class="grid" id="play"></div>
 <h2>BEFORE (?CLASSIC)</h2><div class="grid" id="old"></div>
@@ -58,13 +58,15 @@ function scene(kind, secs, w) {
   }
   // hits and stingers, one at a time over the beat: hit, hit, rise, flip, warp, then the apex arrives and is eaten (kill)
   if (kind === 'sting') { add(2, 'hit'); add(3.5, 'hit'); add(6, 'rise'); add(10, 'flip'); add(14, 'warp'); add(17, 'boss', true); add(21, 'boss', false); add(21, 'eat'); add(21, 'build'); }
+  // your dash over the beat, then the apex arrives and three times locks its lane (bump) and lunges: those two make no sound now
+  if (kind === 'dash') { [2, 3.4, 4.8, 6.6, 7.4].forEach(t => add(t, 'dash')); graze(5.3, 4); add(9, 'boss', true); fire(10, 12.5, .2); [[13, .95], [17, .85], [21, .75]].forEach(([t, w]) => { add(t, 'bump'); add(t + w, 'dash', true); }); add(19.3, 'boom'); add(24, 'dash'); }
   return ev.sort((x, y) => x.t - y.t);
 }
 // spec: { tier, ow, snap, secs, from, to, scene, parts, phone }
 async function render(spec) {
   Object.assign(Mus._ph, spec.phone ? PHONE : PH0);
   const tier = spec.tier ?? 4, secs = spec.secs || 32, ctx = new OfflineAudioContext(2, SR * secs, SR), dt = .05, O = Mus.scales[tier].ow;
-  if (O) O.parts = spec.parts || {}; Mus._jam.snap = spec.snap !== false;
+  if (O) O.parts = spec.parts || {}; Mus._jam.snap = spec.snap !== false; Mus._apex.own = spec.own !== false;
   Mus.outrun(!!spec.ow); Mus._attach(ctx, tier, 1); await Mus._ready();
   oscCtx = ctx; oscN = 0;
   const ev = spec.scene ? scene(spec.scene, secs, tier % 14) : []; let e = 0;
@@ -96,6 +98,7 @@ const SCENES = [
   ['Beat alone', 'no one playing: sparse → climax', { from: 0, to: 1, secs: 32 }],
   ['Hits and stingers', 'hit · hit · rise · flip · warp · the apex eaten', { scene: 'sting', from: .5, to: .6, secs: 25 }],
   ['Apex fight', 'it arrives → drive → ratchet → you hunt it → eaten', { scene: 'apex', from: .55, to: .95, secs: 44 }],
+  ['Dash', 'your dash × 5 · then the apex arrives, locks on and lunges × 3 (silent now)', { scene: 'dash', from: .5, to: .6, secs: 27 }],
 ];
 window.SCENES = SCENES;
 const NAMES = Mus.scales.slice(0, 14).map(r => r.name);
@@ -110,7 +113,7 @@ for (const [host, name, base] of [['play', 'YOU PLAY', { ow: true }], ['old', 'B
     live = live || new AudioContext();
     if (playing) { playing.src.stop(); playing.b.classList.remove('on'); if (playing.b === b) { playing = null; return; } }
     b.classList.add('on'); $('stat').textContent = 'RENDERING…';
-    const r = await render({ ...spec, ...base, tier, phone: $('phset').checked, snap: $('snap').checked }), s = stats(r.buf);
+    const r = await render({ ...spec, ...base, tier, phone: $('phset').checked, snap: $('snap').checked, own: $('own').checked }), s = stats(r.buf);
     $('stat').textContent = `${NAMES[tier]} · ${name} · ${label.toUpperCase()} · RMS ${s.rms} dBFS · PEAK ${s.peak} · ${s.phone}% PHONE · ${r.osc} OSCILLATORS/S`;
     const src = live.createBufferSource(); src.buffer = r.buf; let out = src;
     if ($('phone').checked) { const h = live.createBiquadFilter(), h2 = live.createBiquadFilter(); h.type = h2.type = 'highpass'; h.frequency.value = h2.frequency.value = 350; out.connect(h); h.connect(h2); out = h2; }

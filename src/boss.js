@@ -241,7 +241,7 @@ const UPDATE = {
       const damp = Math.exp(-dt * 6); b.vx *= damp; b.vy *= damp;
       b.h += clamp(angDiff(b.dir, b.h), -dt * 7, dt * 7);
       b.lx = b.x; b.ly = b.y;
-      if (b.pt >= Math.max(.75, 1.1 - .15 * b.L)) { b.ph = 'lunge'; b.pt = 0; Mus.dash(); G.shake = Math.max(G.shake, .35); }
+      if (b.pt >= Math.max(.75, 1.1 - .15 * b.L)) { b.ph = 'lunge'; b.pt = 0; Mus.dash(true); G.shake = Math.max(G.shake, .35); }
     } else if (b.ph === 'lunge') {
       const sp = b.len / lungeT(G); b.vx = Math.cos(b.dir) * sp; b.vy = Math.sin(b.dir) * sp;
       if (b.pt >= lungeT(G)) { b.ph = 'recover'; b.pt = 0; b.vx *= .35; b.vy *= .35; }
