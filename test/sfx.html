@@ -14,6 +14,7 @@
   .grid.big { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
   button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 12px 10px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
   button.on { background: var(--fg); color: var(--bg); }
+  button.mute { opacity: .4; }
   .big button { padding: 18px 12px; font-weight: 700; }
   #theme { padding: 6px 10px; }
   small { display: block; opacity: .55; letter-spacing: .05em; text-transform: none; margin-top: 4px; font-weight: 400; }
@@ -41,14 +42,14 @@
 <body>
 <header><h1>SCALAR · SOUND</h1><button id="theme">LIGHT / DARK</button></header>
 <div class="side">
-  <p>Every sound effect in the game. REAL PLAY scenes are what a few seconds of the game sound like: shots, food, hits and the apex together over the music. Each button plays once; tap again to stop.</p>
+  <p>Every sound in the game. REAL PLAY scenes are what a few seconds of the game sound like: shots, food, hits and the apex together over the beat. Each button plays once; tap again to stop.</p>
   <div class="bar">
-    <span class="seg" id="ab"><button data-v="new" class="on">Calm</button><button data-v="tidy">Tidy</button><button data-v="old">Before</button></span>
+    <span class="seg" id="ab"><button data-v="ow" class="on">Outrun</button><button data-v="new">Calm</button><button data-v="tidy">Tidy</button><button data-v="old">Before</button></span>
     <label><select id="tier"></select></label>
     <label><input type="checkbox" id="mus" checked> music</label>
     <label><input type="checkbox" id="phone"> phone speaker</label>
   </div>
-  <p id="abNote">CALM is the game now. TIDY is the first pass (test/_tidy_music.js); BEFORE is the sound at the start of the session (test/_old_music.js).</p>
+  <p id="abNote">OUTRUN is the game now: each scale has a beat and you play the notes, snapped to it. With MUSIC off you hear your notes alone, still on the beat's grid. Two sounds were removed from it and are greyed out (the apex's bump and its attacks). CALM is the older set, which the game plays with ?classic. TIDY and BEFORE are earlier passes of it (test/_tidy_music.js, test/_old_music.js).</p>
   <p>PHONE SPEAKER cuts the lows (under ~350 Hz) a phone can't play, so a laptop sounds closer to an iPhone.</p>
 </div>
 <main>
@@ -58,7 +59,7 @@
   <h2>WEAPONS <small style="display:inline">two seconds of firing, a hit every third shot, escorts landing</small></h2><div class="grid" id="weap"></div>
   <h2>LEVELS</h2>
   <div class="bar"><button id="measure">Measure all</button><span id="status"></span></div>
-  <p>Loudest 50 ms of each sound alone (dBFS), all of it and only what a phone plays (above 350 Hz). The bar is the phone level; the tick is BEFORE.</p>
+  <p>Loudest 50 ms of each sound alone (dBFS), all of it and only what a phone plays (above 350 Hz). The bar is the phone level. For the calm set the tick is BEFORE and TARGET is its level plan; Outrun has no targets here (its levels are set against the beat on test/outrun.html).</p>
   <table id="lv"></table>
 </main>
 <script type="module">
@@ -68,10 +69,10 @@ import '@fontsource/ibm-plex-sans/latin-400.css';
 import '@fontsource/ibm-plex-sans/latin-500.css';
 import '@fontsource/ibm-plex-sans/latin-700.css';
 import { Mus } from '../src/audio/music.js';
-Mus.outrun(false);   // this page plays and measures the calm sound effects (the game's default is now Outrun, where the game plays the notes: test/outrun.html)
+// OUTRUN (the game's default) or the calm set (?classic): render() switches the module per render (test/outrun.html has the Outrun scenes with levels over time)
 const OLD_URL = './_old_music.js', Old = await import(/* @vite-ignore */ OLD_URL).then(m => m.Mus).catch(() => null);
 const Tidy = await import(/* @vite-ignore */ './_tidy_music.js').then(m => m.Mus).catch(() => null);
-if (!Old) { document.getElementById('ab').style.display = 'none'; document.getElementById('abNote').style.display = 'none'; }
+if (!Old) document.querySelector('#ab [data-v=old]').style.display = 'none';
 if (!Tidy) document.querySelector('#ab [data-v=tidy]').style.display = 'none';
 window.Mus = Mus;
 const $ = id => document.getElementById(id);
@@ -81,20 +82,29 @@ const SC = ['QUARK', 'NUCLEUS', 'ATOM', 'PROTEIN', 'CELL', 'XENOBOT', 'SWARM', '
 SC.forEach((n, i) => { const o = document.createElement('option'); o.value = i; o.textContent = n; $('tier').appendChild(o); });
 $('tier').value = 4;
 $('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
-let which = 'new';
-$('ab').onclick = e => { const v = e.target.dataset.v; if (!v) return; which = v; [...$('ab').children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); };
+let which = 'ow';
+const isOw = () => which === 'ow';
+$('ab').onclick = e => { const v = e.target.dataset.v; if (!v) return; which = v; [...$('ab').children].forEach(b => b.classList.toggle('on', b.dataset.v === v)); mark(); };
 const mod = () => which === 'old' && Old ? Old : which === 'tidy' && Tidy ? Tidy : Mus;
 
 // events: [[time, fn(M)]]. music: tick the score too. boss: [from, to] seconds the apex is in the fight
-async function render(M, tier, secs, events, music, boss) {
-  const sr = 44100, ctx = new OfflineAudioContext(1, sr * secs | 0, sr), dt = .025;
-  M._attach(ctx, tier, 1); M.setMusic(!!music);
+// ow: the Outrun set (only the current module has it). There the beat's clock always runs, because your notes snap to
+// it and a held weapon only sounds on its riff's steps; MUSIC off mutes the beat, not the clock.
+// One render at a time: every render drives the same module (and switches it between Outrun and calm), and the page's
+// own renders at load (density) used to overlap a button pressed straight away, which left the beat unmuted in it.
+let queue = Promise.resolve();
+function render(...a) { const p = queue.then(() => render0(...a)); queue = p.catch(() => {}); return p; }
+async function render0(M, tier, secs, events, music, boss, ow = isOw()) {
+  const sr = 44100, ctx = new OfflineAudioContext(2, sr * secs | 0, sr), dt = .025;
+  ow = ow && M === Mus; if (M === Mus) Mus.outrun(ow);
+  try { M.setMusic(!!music); } catch (e) {}   // before the attach, so a muted beat is silent from the first sample
+  M._attach(ctx, tier, 1); M.setMusic(!!music); if (M._ready) await M._ready();
   const ev = events.slice().sort((a, b) => a[0] - b[0]);
   const tick = t => {
     while (ev.length && ev[0][0] <= t + 1e-6) ev.shift()[1](M);
     const inB = boss && t >= boss[0] && t < boss[1];
     if (boss) M.boss(inB, false);
-    M.set(.6, 0); if (music) M._tick();
+    M.set(.6, 0); if (music || ow) M._tick();
   };
   tick(0);
   for (let k = 1; k * dt < secs - .05; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(() => { tick(t); ctx.resume(); }); }
@@ -111,7 +121,8 @@ function phoneBand(d, sr = 44100) {
 const loud50 = d => { const W = 2205; let q = 0, best = 0; for (let i = 0; i < d.length; i++) { q += d[i] * d[i]; if (i >= W) q -= d[i - W] * d[i - W]; if (q > best) best = q; } return +(10 * Math.log10(best / W + 1e-12)).toFixed(1); };
 // a sound's loudness: the loudest 50 ms, all of it and the phone band; its length (to 40 dB under its peak); the phone's share of its energy
 function loud(buf) {
-  const d = buf.getChannelData(0); let pk = 0; for (const x of d) pk = Math.max(pk, Math.abs(x));
+  const L = buf.getChannelData(0), Rr = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L, d = new Float32Array(L.length); for (let i = 0; i < d.length; i++) d[i] = (L[i] + Rr[i]) / 2;
+  let pk = 0; for (const x of d) pk = Math.max(pk, Math.abs(x));
   const th = pk * .01; let a = 0, b = d.length - 1; while (a < b && Math.abs(d[a]) < th) a++; while (b > a && Math.abs(d[b]) < th) b--;
   const ph = phoneBand(d); let eA = 0, eP = 0; for (let i = 0; i < d.length; i++) { eA += d[i] * d[i]; eP += ph[i] * ph[i]; }
   return { db: loud50(d), ph: loud50(ph), share: Math.round(100 * eP / (eA || 1)), ms: Math.round((b - a) / 44.1), peak: +(20 * Math.log10(pk + 1e-9)).toFixed(1) };
@@ -121,22 +132,22 @@ function loud(buf) {
 const SFX = [
   { k: 'pickup', label: 'Food', sub: 'a run of 8', ev: () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => [.05 + i * .14, m => m.pickup(i)]), one: m => m.pickup(0) },
   { k: 'eat', label: 'Eat', sub: 'swallow a creature', one: m => m.eat() },
-  { k: 'bump', label: 'Bump', sub: 'the apex bumps you', one: m => m.bump() },
+  { k: 'bump', label: 'Bump', sub: 'the apex bumps you', mute: true, one: m => m.bump() },
   { k: 'dash', label: 'Dash', one: m => m.dash() },
   { k: 'hit', label: 'Hit', sub: 'you get hurt', one: m => m.hit() },
   { k: 'zap', label: 'Shot lands', sub: 'yours', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .22, m => m.zap()]), one: m => m.zap() },
   { k: 'zapA', label: 'Escort lands', sub: 'an escort\'s', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .19, m => m.zap(true)]), one: m => m.zap(true) },
   { k: 'clank', label: 'Weak point hit', ev: () => [0, 1, 2, 3].map(i => [.05 + i * .3, m => m.clank()]), one: m => m.clank() },
   { k: 'crack', label: 'Weak point breaks', one: m => m.crack() },
-  { k: 'boom', label: 'Apex attack', sub: 'slam, burst, spit', one: m => m.boom() },
+  { k: 'boom', label: 'Apex attack', sub: 'slam, burst, spit', mute: true, one: m => m.boom() },
   { k: 'build', label: 'Build', sub: 'a recipe piece', one: m => m.build() },
   { k: 'power', label: 'Power-up', one: m => m.power() },
   { k: 'catch', label: 'Species caught', one: m => m.catch(false) },
   { k: 'catchR', label: 'Rare caught', one: m => m.catch(true) },
-  { k: 'rise', label: 'Rise', sub: 'apex arrives, events', one: m => m.rise() },
-  { k: 'warp', label: 'Warp', sub: 'loop wraps', one: m => m.warp() },
-  { k: 'flip', label: 'Flip', sub: 'EAT IT', one: m => m.flip() },
-  { k: 'kill', label: 'Apex eaten', one: m => { m.boss(true); m.boss(false); } },
+  { k: 'rise', label: 'Rise', sub: 'apex arrives, events', long: true, one: m => m.rise() },
+  { k: 'warp', label: 'Warp', sub: 'loop wraps', long: true, one: m => m.warp() },
+  { k: 'flip', label: 'Flip', sub: 'EAT IT', long: true, one: m => m.flip() },
+  { k: 'kill', label: 'Apex eaten', long: true, one: m => { m.boss(true); m.boss(false); } },
 ];
 // ---- real play: a few seconds of the game, scripted from how often game.js calls each sound
 const R = (seed => () => (seed = (seed * 9301 + 49297) % 233280) / 233280);
@@ -199,14 +210,19 @@ function play(b, mk) {
 const button = (host, label, sub) => { const b = document.createElement('button'); b.innerHTML = `${label}${sub ? `<small>${sub}</small>` : ''}`; $(host).appendChild(b); return b; };
 const tierV = () => +$('tier').value, musV = () => $('mus').checked;
 for (const s of SCENES) { const b = button('scenes', s.label, s.sub); b.onclick = play(b, M => render(M, tierV(), s.secs, s.ev(tierV()), musV(), s.boss)); }
-for (const s of SFX) { const b = button('sfx', s.label, s.sub); b.onclick = play(b, M => render(M, tierV(), s.ev ? 2.2 : 2.2, s.ev ? s.ev() : [[.05, s.one]], musV())); }
-NAMES.forEach((n, i) => { const b = button('weap', n, SC[i]); b.onclick = play(b, M => render(M, i, 2.4, burst(i), musV())); });
+// Outrun's stingers are phrases on the beat (a run, a fill, a chord a beat later), so they get a longer render there
+const secsOf = s => isOw() ? (s.long ? 5.5 : 2.8) : 2.2;
+for (const s of SFX) { const b = button('sfx', s.label, s.sub); s.b = b; b.onclick = play(b, M => render(M, tierV(), secsOf(s), s.ev ? s.ev() : [[.05, s.one]], musV())); }
+NAMES.forEach((n, i) => { const b = button('weap', n, SC[i]); b.onclick = play(b, M => render(M, i, isOw() ? 3 : 2.4, burst(i), musV())); });
+// the sounds Outrun removed (the apex makes no sound of its own there)
+function mark() { for (const s of SFX) if (s.mute) { s.b.classList.toggle('mute', isOw()); s.b.querySelector('small').textContent = isOw() ? 'no sound in Outrun' : s.sub; } }
+mark();
 
 // ---- levels: every sound alone, no music, at one scale (weapons at their own)
-window.measure = async (tier = 4, noOld) => {
-  const out = [], O = noOld ? null : Old;
-  const go = async (M, t, f) => M ? loud(await render(M, t, 2.2, [[0, f]], false)) : null;
-  for (const s of SFX) out.push({ k: s.k, label: s.label, neu: await go(Mus, tier, s.one), old: await go(O, tier, s.one) });
+window.measure = async (tier = 4, noOld, ow = isOw()) => {
+  const out = [], O = noOld || ow ? null : Old;
+  const go = async (M, t, f, long) => M ? loud(await render(M, t, ow ? (long ? 5.5 : 2.8) : 2.2, [[ow ? .05 : 0, f]], false, null, ow)) : null;
+  for (const s of SFX) out.push({ k: s.k, label: s.label, neu: await go(Mus, tier, s.one, s.long), old: await go(O, tier, s.one) });
   for (let i = 0; i < 14; i++) { const f = m => m.weapon(i, false); out.push({ k: 'w' + i, label: NAMES[i], neu: await go(Mus, i, f), old: await go(O, i, f) }); }
   return out;
 };
@@ -218,7 +234,7 @@ window.TARGET = TARGET;
 // returns the new tables to paste into music.js
 window.autotrim = async (tier = 4, passes = 2) => {
   for (let p = 0; p < passes; p++) {
-    for (const r of await measure(tier, true)) {
+    for (const r of await measure(tier, true, false)) {   // (the calm set: these tables are its trims)
       const k = /^w\d+$/.test(r.k) ? 'weapon' : r.k, tg = TARGET[k];
       if (tg == null) continue;
       const d = +(tg - r.neu.ph).toFixed(1);
@@ -233,18 +249,18 @@ window.density = async (tier = 4) => {
   for (const [name, M] of [['calm', Mus], ['tidy', Tidy], ['before', Old]]) {
     if (!M || !M._n) continue;
     out[name] = [];
-    for (const sc of SCENES) { const n0 = M._n(); await render(M, tier, sc.secs, sc.ev(tier), false, sc.boss); out[name].push(+((M._n() - n0) / sc.secs).toFixed(1)); }
+    for (const sc of SCENES) { const n0 = M._n(); await render(M, tier, sc.secs, sc.ev(tier), false, sc.boss, false); out[name].push(+((M._n() - n0) / sc.secs).toFixed(1)); }
   }
   return out;
 };
-const showDensity = () => density(tierV()).then(d => { $('dens').textContent = `Sounds per second at ${SC[tierV()]} (Roaming / Scrap / Apex fight): ` + Object.entries(d).map(([k, v]) => `${k.toUpperCase()} ${v.join(' / ')}`).join(' · '); });
+const showDensity = () => density(tierV()).then(d => { $('dens').textContent = `The older sets, sounds per second at ${SC[tierV()]} (Roaming / Scrap / Apex fight): ` + Object.entries(d).map(([k, v]) => `${k.toUpperCase()} ${v.join(' / ')}`).join(' · '); });
 showDensity(); $('tier').addEventListener('change', showDensity);
 // the music alone for reference: loudest 50 ms over 8 s at the groove
-window.measureMusic = async (tier = 4, M = Mus) => loud(await render(M, tier, 8, [], true));
+window.measureMusic = async (tier = 4, M = Mus, ow = isOw()) => loud(await render(M, tier, 8, [], true, null, ow));
 function table(rows) {
   const lo = -60, hi = -15, x = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
   $('lv').innerHTML = '<tr><th>Sound</th><th class="n">All</th><th class="n">Phone</th><th class="n">Phone %</th><th class="n">ms</th><th class="n">Target</th><th class="n">Before</th><th></th></tr>' + rows.map(r => {
-    const n = r.neu, o = r.old, tg = r.k ? TARGET[/^w\d+$/.test(r.k) ? 'weapon' : r.k === 'catchR' ? 'catch' : r.k] : null;
+    const n = r.neu, o = r.old, tg = r.k && !isOw() ? TARGET[/^w\d+$/.test(r.k) ? 'weapon' : r.k === 'catchR' ? 'catch' : r.k] : null;
     return `<tr><td>${r.label}</td><td class="n">${n.db}</td><td class="n">${n.ph}</td><td class="n">${n.share}</td><td class="n">${n.ms}</td><td class="n">${tg ?? ''}</td><td class="n">${o ? o.ph : ''}</td>` +
       `<td class="meter"><div class="m"><i style="width:${x(n.ph)}%"></i>${o ? `<b style="left:${x(o.ph)}%"></b>` : ''}</div></td></tr>`;
   }).join('');
@@ -253,7 +269,7 @@ $('measure').onclick = async () => {
   $('status').textContent = 'RENDERING…';
   const rows = await measure(tierV()), mu = await measureMusic(tierV());
   rows.unshift({ label: 'Music (reference)', neu: mu, old: null });
-  table(rows); $('status').textContent = SC[tierV()];
+  table(rows); $('status').textContent = SC[tierV()] + (isOw() ? ' · OUTRUN' : ' · CALM');
 };
 </script>
 </body></html>
