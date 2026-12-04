@@ -60,6 +60,8 @@ function scene(kind, secs, w) {
   if (kind === 'sting') { add(2, 'hit'); add(3.5, 'hit'); add(6, 'rise'); add(10, 'flip'); add(14, 'warp'); add(17, 'boss', true); add(21, 'boss', false); add(21, 'eat'); add(21, 'build'); }
   // your dash over the beat, then the apex arrives and three times locks its lane (bump) and lunges: those two make no sound now
   if (kind === 'dash') { [2, 3.4, 4.8, 6.6, 7.4].forEach(t => add(t, 'dash')); graze(5.3, 4); add(9, 'boss', true); fire(10, 12.5, .2); [[13, .95], [17, .85], [21, .75]].forEach(([t, w]) => { add(t, 'bump'); add(t + w, 'dash', true); }); add(19.3, 'boom'); add(24, 'dash'); }
+  // a scale change as the game plays it: you hunt the apex, eat it at 6 s, the zoom starts 1.2 s later (setTier and the rise), then the next scale
+  if (kind === 'change') { add(.3, 'boss', true); add(.5, 'flip'); fire(1.5, 5.6, .2); graze(3, 4); add(6, 'boss', false); add(6, 'eat'); add(6, 'build'); add(7.2, 'setTier', (w + 1) % 14); add(7.2, 'rise'); graze(11.4, 4); fire(13, 15.5, .22); graze(16, 3); }
   return ev.sort((x, y) => x.t - y.t);
 }
 // spec: { tier, ow, snap, secs, from, to, scene, parts, phone }
@@ -70,9 +72,10 @@ async function render(spec) {
   Mus.outrun(!!spec.ow); Mus._attach(ctx, tier, 1); await Mus._ready();
   oscCtx = ctx; oscN = 0;
   const ev = spec.scene ? scene(spec.scene, secs, tier % 14) : []; let e = 0;
-  const tick = t => { const i = spec.from + (spec.to - spec.from) * t / secs; Mus.set(i, 0); Mus._tick(); while (e < ev.length && ev[e].t <= t) { const x = ev[e++]; Mus[x.f](...x.a); } };
-  tick(0);
-  for (let k = 1; k * dt < secs - .2; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(() => { tick(t); ctx.resume(); }); }
+  // (a scale change renders the next scale's notes: the render waits for them, as the game's clock would not)
+  const tick = async t => { const i = spec.inten ? spec.inten(t) : spec.from + (spec.to - spec.from) * t / secs; Mus.set(i, 0); Mus._tick(); while (e < ev.length && ev[e].t <= t) { const x = ev[e++]; Mus[x.f](...x.a); if (x.f === 'setTier') await Mus._ready(); } };
+  await tick(0);
+  for (let k = 1; k * dt < secs - .2; k++) { const t = +(k * dt).toFixed(3); ctx.suspend(t).then(async () => { await tick(t); ctx.resume(); }); }
   const buf = await ctx.startRendering(); oscCtx = null;
   return { buf, osc: +(oscN / secs).toFixed(1) };
 }
@@ -90,6 +93,8 @@ function stats(buf, t0 = 0, t1 = 1e9) {
 }
 window.renderStats = async spec => { const r = await render(spec); return { ...stats(r.buf), osc: r.osc }; };
 // the same, in windows of seconds: wins = [[from, to], ...] → [rms, phone-band level] per window
+// the level over time: [seconds, rms, phone-band level] every `step` seconds from t0 to t1
+window.renderEnv = async (spec, t0, t1, step = .2) => { const r = await render(spec), out = []; for (let t = t0; t < t1 - 1e-6; t += step) { const x = stats(r.buf, t, t + step); out.push([+t.toFixed(2), x.rms, x.hi]); } return out; };
 window.renderWins = async (spec, wins) => { const r = await render(spec); return wins.map(([a, b]) => { const x = stats(r.buf, a, b); return [x.rms, x.hi]; }); };
 const SCENES = [
   ['Roaming', 'food here and there, a few shots', { scene: 'roam', from: .15, to: .5, secs: 20 }],
@@ -98,6 +103,7 @@ const SCENES = [
   ['Beat alone', 'no one playing: sparse → climax', { from: 0, to: 1, secs: 32 }],
   ['Hits and stingers', 'hit · hit · rise · flip · warp · the apex eaten', { scene: 'sting', from: .5, to: .6, secs: 25 }],
   ['Apex fight', 'it arrives → drive → ratchet → you hunt it → eaten', { scene: 'apex', from: .55, to: .95, secs: 44 }],
+  ['Scale change', 'you hunt the apex · eaten at 6 s · the zoom · the next scale', { scene: 'change', secs: 19, inten: t => t < 7.2 ? .95 : Math.min(.5, (t - 7.2) * .03) }],
   ['Dash', 'your dash × 5 · then the apex arrives, locks on and lunges × 3 (silent now)', { scene: 'dash', from: .5, to: .6, secs: 27 }],
 ];
 window.SCENES = SCENES;
