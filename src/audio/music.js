@@ -757,8 +757,8 @@ export const Mus = (() => {
   // arp, the chords pumping on the kick; FULL the theme on the gliding saw lead with its echo, 16th hats, a crash a phrase,
   // toms into the next; CLIMAX the lead an octave up with a harmony. Chords are buffers rendered in makeVoice and
   // played at the right pitch (playbackRate follows key and loop changes); only bass, lead and plucks are live.
-  function owStep(s, t, q, p, d, hunt) {   // hunt: the apex fight's last stage (owApex), the climax with the tune on the lead
-    const sp = S(), O = sp.ow, V = voice, st = studio, H = V.owH, bar = owCi(p), b = base(), k = hunt ? 3 : sec, m = sp.mode, n = m.length, P = O.parts || {}, B = O.beat || {};
+  function owStep(s, t, q, p, d, hunt, fk) {   // hunt: the apex fight's last stage (owApex), the climax with the tune on the lead; fk: a section the fight asks for
+    const sp = S(), O = sp.ow, V = voice, st = studio, H = V.owH, bar = owCi(p), b = base() + apexRat, k = hunt ? 3 : fk ?? sec, m = sp.mode, n = m.length, P = O.parts || {}, B = O.beat || {};
     // PLAY (O.play): a beat and a bass only (Bob, 2026-12-03: "lets not have the soft chords under"); the game plays the
     // rest (jam below). A part can still be forced on or off (parts: 1 / 0)
     const play = !!O.play, on = x => P[x] != null ? P[x] !== 0 : !(play && (x === 'chords' || (x === 'lead' && !hunt) || x === 'arp'));
@@ -808,16 +808,23 @@ export const Mus = (() => {
       const i = k >= 2 ? q : q >> 1;
       if (N) playBuf(ac, N.get('a' + (V.owBase + ch[i % ch.length] + V.owArp + (k >= 2 && i % 8 >= 4 ? 12 : 0))), st.arp, t, O.arpG ?? .14, rate, i % 2 ? .35 : -.35);
     }
-    if (danger > .12 && !hunt && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), st.drums, .85);
+    if (danger > .12 && !hunt && fk == null && (s % 16 === 0 || s % 16 === 3)) kick(t, (.35 + .4 * danger) * (s % 16 ? .7 : 1), st.drums, .85);
   }
   // ---- the apex fight, OUTRUN · PLAY (2026-12-03, Bob: "now do the apex fight in this style"). The scale's own beat
-  // stops and the apex brings its own; you still play the notes (jam), and its weak points and attacks play too.
+  // stops and the apex brings its own; you still play the notes (jam). (That was v50-v52: see THE SCALE'S BEAT STAYS below.)
   //  0 arrival (6 s): a heartbeat kick over a low held root, nothing else
   //  1 the drive (to 20 s): four on the floor, an ostinato bass on the bar's root (root, octave, fifth, seventh), offbeat hats
   //  2 the ratchet: 16th hats and the gated snare; the bass and every note you play step up a semitone every 4 bars
   //    (to +3), each step under a riser
   //  3 the hunt (you outgrew it): back in key, the scale's own beat at its climax, and the tune plays itself on the lead
   // A stage starts on a bar line (the hunt on a beat), after a tom fill. Levels: OW_APEX on top of the scale's own trim.
+  // THE SCALE'S BEAT STAYS (APEX.own; 2026-12-03, Bob: "the boss music really fucks with our new music"). The apex no
+  // longer brings a beat of its own: the scale's beat and bass never stop, and the fight is that beat's own arc.
+  //  0 arrival: the scale's sparse section (soft kick, hats, long bass roots) with a heartbeat's second thump
+  //  1 the drive: the scale's beat at its fullest, in on a crash after a tom fill
+  //  2 the ratchet: the same, with extra hats; the bass and every played note still step up a semitone every 4 bars
+  //  3 the hunt: as before (the tune on the lead)
+  const APEX = { own: true };   // test hook (Mus._apex): own off plays the apex's own beat, as v50-v52 did
   const apexAt = bt => prey ? 3 : bt < 6 ? 0 : bt < 20 ? 1 : 2;
   function owApex(s, t, q, p, d, bt) {
     const V = voice, O = V.ow, st = studio, H = V.owH, B = O.beat || {}, bar = owCi(p), G = OW_APEX * (PH.phone ? OW_APEX_PHONE : 1) * (O.apexG ?? 1), want = apexAt(bt);
@@ -827,9 +834,15 @@ export const Mus = (() => {
       apexStage = want;
     }
     if (apexStage === 3) { apexRat = 0; return owStep(s, t, q, p, d, true); }
-    if (q >= 12 && owKit && !prey && apexAt(bt + (16 - q) * d) > apexStage) playBuf(ac, owKit.toms[[0, 1, 1, 2][q - 12]], st.drums, t, .3 * G);   // a fill into the next stage
+    const own = APEX.own;
+    if (q >= 12 && owKit && !prey && apexAt(bt + (16 - q) * d) > apexStage && !(own && apexStage >= 1 && p === 7)) playBuf(ac, owKit.toms[[0, 1, 1, 2][q - 12]], st.drums, t, .3 * G);   // a fill into the next stage (the scale's beat has its own at the end of a phrase)
     if (apexStage === 0) {
       apexRat = 0;
+      if (own) {
+        owStep(s, t, q, p, d, false, 0);
+        if (q === 3 || q === 11) { kick(t, .26 * G, st.drums, .85); if (owKit) playBuf(ac, owKit.click, st.drums, t, .3 * G); }
+        return;
+      }
       if (q === 0 || q === 3 || q === 8 || q === 11) { kick(t, (q % 8 ? .32 : .48) * G, st.drums, .85); if (owKit) playBuf(ac, owKit.click, st.drums, t, (q % 8 ? .35 : .6) * G); }
       if (q === 0) bassNote(ac, st.bass, t, base() + H.bass[bar], 15 * d, { g: .042 * G, cut: 320, env: 2, q: 2, envT: .3 });
       return;
@@ -843,6 +856,11 @@ export const Mus = (() => {
       apexBars++;
     }
     if (!hard) apexRat = 0;
+    if (own) {
+      owStep(s, t, q, p, d, false, 3);
+      if (hard && (O.hold === 2 ? q % 4 === 2 : q % 2 === 1)) hat(t, .035 * G, st.drums);
+      return;
+    }
     if (q % 4 === 0) { kick(t, (hard ? .36 : .3) * G, st.drums, B.kr || 1); if (owKit) playBuf(ac, owKit.click, st.drums, t, .5 * G); }
     if (q % 4 === 2) hat(t, (hard ? .09 : .07) * G, st.drums, 2);
     if (hard && q % 2 === 1) hat(t, .035 * G, st.drums);
@@ -860,8 +878,9 @@ export const Mus = (() => {
   //  your weapon = the scale's riff up the bar's chord; held fire sounds only on the riff's steps (jamGun)
   //  a shot landing = a hi-hat tick · eating = the bar's chord as a gated stab over a thump
   //  recipe piece / power-up / species caught = a run up the bar's chord, in 16ths
-  //  the apex fight has its own beat (owApex) and its own notes (jamClank, jamCrack, jamBoom)
-  //  hits and stingers: jamHit, jamModeRun (rise, warp), jamFlip, jamKill.  Dash and bump stay as they are.
+  //  the apex fight (owApex) is the scale's own beat. The apex itself makes no sound (Bob, 2026-12-03: "lets just remove
+  //  them. don't think we need them"): a hit on a weak point ticks like any shot landing, a weak point breaking is jamCrack
+  //  hits and stingers: jamHit, jamModeRun (rise, warp), jamFlip, jamKill · your dash: jamDash
   const JAM = { snap: true };   // test hook (Mus._jam): snap off plays every note the moment it happens
   let jamLast = {};
   const jam = () => voice && voice.ow && voice.ow.play && studio && voice.owN && (offline || ac.state === 'running') ? voice : null;
@@ -913,26 +932,11 @@ export const Mus = (() => {
       s.connect(e); e.connect(studio.pStab); s.start(ts, .04); s.stop(ts + .22);
     });
   }
-  // The apex fight's own notes. A weak point hit: a metal bell climbing the bar's chord, a step a hit (a pause starts it
-  // again). A weak point breaking: the chord, a crash and the toms falling away. The apex's attacks: the low tom, a low
-  // gated snare and a growl on the tonic, at once (a threat is never moved to the beat).
-  function jamClank(J) {
-    const ts = slot('clank', 2); if (ts == null) return;
-    if (ts - (jamLast.clankT ?? -9) > 1.5) jamLast.clankN = 0; jamLast.clankT = ts;
-    const ch = J.owH.chords[owCi(where(ts).p)], L = ch.length, i = (jamLast.clankN = (jamLast.clankN || 0) + 1) - 1, j = i % (L * 2);
-    let m = base() + apexRat + ch[j % L] + 12 * (j / L | 0) + J.owArp; while (m > 93) m -= 12;
-    fmNote(ac, studio.pBell, ts, m, { g: .05 * (J.ow.noteG ?? 1), ratio: 1.41, index: 2.4, indexEnd: .3, modT: .05, len: .11, pan: i % 2 ? .2 : -.2 });
-    hat(ts, .03, studio.pPerc);
-  }
+  // a weak point breaking: the bar's chord, a crash and the toms falling away
   function jamCrack(J) {
     const ts = slot('crack', 4) ?? now(), d = spb();
     jamStab(J, ts, 1.15); crash(ts, .12, studio.pPerc); kick(ts, .35, studio.pPerc);
     if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .32 - i * .04));
-  }
-  function jamBoom(J) {
-    const t = now(); let m = base() + apexRat; while (m < 45) m += 12; while (m > 56) m -= 12;
-    if (owKit) { playBuf(ac, owKit.toms[2], studio.pPerc, t, .5, .8); playBuf(ac, owKit.snare, studio.pPerc, t, .32, .6); }
-    fmNote(ac, studio.pLead, t, m, { g: .07 * (J.ow.noteG ?? 1), ratio: .5, index: 5, indexEnd: .6, modT: .09, len: .13 });
   }
   function jamRun(J, name, n, bell) {
     const ts = slot(name, 4); if (ts == null) return;
@@ -952,7 +956,7 @@ export const Mus = (() => {
   //    and a kick two beats on
   //  kill (the apex is eaten; the eat stab and the recipe run sound with it): crash, kick and the toms falling, then the
   //    chord again with bells on top a beat on
-  const STING = { hit: 2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
+  const STING = { hit: 2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
   function jamHit(J) {
     const t = now(), k = (J.ow.noteG ?? 1) * STING.hit; let m = base() + apexRat; while (m < 57) m += 12; while (m > 68) m -= 12;
     if (owKit) { playBuf(ac, owKit.snare, studio.pPerc, t, .6 * STING.hit, .85); playBuf(ac, owKit.toms[2], studio.pPerc, t, .45 * STING.hit, .9); }
@@ -983,6 +987,23 @@ export const Mus = (() => {
     jamStab(J, tc, 1.1 * K); crash(tc, .1 * K, studio.pPerc);
     ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, tc + i * .012, m, { g: .04 * k, ratio: 3.5, index: 1.6, len: .55, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
     stingUntil = tc + .6;
+  }
+  // Your dash, OUTRUN · PLAY (2026-12-03, Bob: "now do dash and bump in this style", then "sounds good"). At once, never
+  // moved to the beat (a dash is felt in the hand): the high tom bent up an octave and a pluck that zips up to the top
+  // note of the bar's chord, under a breath of air. The apex locking its lane (bump) and lunging (dash(true)) had sounds
+  // here too (two ticks and a riser; toms bent down and falling air): removed with the rest of the apex's own sounds.
+  function bend(buf, out, t, g, r0, r1, dur, pan = 0) {   // a rendered sound played with its pitch sliding from r0 to r1
+    if (!buf) return;
+    const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = buf; e.gain.value = g;
+    s.playbackRate.setValueAtTime(r0, t); s.playbackRate.exponentialRampToValueAtTime(r1, t + dur);
+    s.connect(e); if (pan) { const p = ac.createStereoPanner(); p.pan.value = pan; e.connect(p); p.connect(out); } else e.connect(out);
+    s.start(t);
+  }
+  function jamDash(J) {
+    const t = now(), K = STING.dash, ch = J.owH.chords[owCi(where(t).p)], r = jamRate(J);
+    if (owKit) bend(owKit.toms[0], studio.pPerc, t, .34 * K, 1, 2, .09);
+    bend(J.owN.get('a' + (J.owBase + ch[ch.length - 1] + J.owArp)), studio.pArp, t, .16 * K * (J.ow.noteG ?? 1), r * .5, r, .07, (jamLast.dashN = !jamLast.dashN) ? .3 : -.3);
+    swell(t, .22, .06 * K, 1200, 6000, .55, studio.pPerc);
   }
   // the apex predator: 0 heartbeat and a low drone, 1 the drive comes in, 2 the ostinato ratchets up a
   // semitone every 4 bars, 3 (you outgrew it) a hunt: back to the tonic, everything open, the theme on top
@@ -1075,6 +1096,7 @@ export const Mus = (() => {
     outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
     get outrunOn() { return owOn; },
     _jam: JAM,   // test hook: { snap } (see jam())
+    _apex: APEX,   // test hook: { own } (see owApex)
     _sting: STING,   // test hook: the hits' and stingers' levels
     _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
@@ -1100,10 +1122,10 @@ export const Mus = (() => {
     eat() { const J = jam(); if (J) return jamEat(J); if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
     build() { const J = jam(); if (J) return jamRun(J, 'build', 4); if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
     hit() { if (!gate('hit', 0.12)) return; const J = jam(); if (J) return jamHit(J); duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
-    boom() { if (!gate('boom', 0.15)) return; const J = jam(); if (J) return jamBoom(J); duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks
-    clank() { const J = jam(); if (J) return jamClank(J); if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit
+    boom() { if (jam() || !gate('boom', 0.15)) return; duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks: silent in the Outrun set, ?classic only
+    clank() { const J = jam(); if (J) return jamZap(J); if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit: in the Outrun set the hi-hat tick of any shot landing
     crack() { if (!gate('crack', 0.2)) return; const J = jam(); if (J) return jamCrack(J); duck(-9, .3); via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
-    dash() { if (!gate('dash', 0.08)) return; via('dash', SFX_DB.dash, () => { noise(now(), .22, .06, 1600, noiseBuf, .8); }); },   // a softer, lower whoosh (CALM; was a 3 kHz hiss)
+    dash(apex) { if (!gate(apex ? 'lunge' : 'dash', 0.08)) return; const J = jam(); if (J) return apex ? undefined : jamDash(J); via('dash', SFX_DB.dash, () => { noise(now(), .22, .06, 1600, noiseBuf, .8); }); },   // you dash; apex: the apex lunges (boss.js), silent in the Outrun set. ?classic: a soft whoosh for both
     shot() { if (!gate('shot', 0.05)) return; via('shot', SFX_DB.shot, () => { const t = now(); pluck(mtof(base() + 36), t, .07, .025, 'square', false); }); },
     // weapon shots on the chip (see chip()): short, dry, every step in the key. i: the hand-made weapon (a generated
     // scale passes the one its weapon was made from). strong: a charged shot, a little louder and one step higher
@@ -1136,7 +1158,7 @@ export const Mus = (() => {
     power() { const J = jam(); if (J) return jamRun(J, 'power', 6); if (!gate('power', 0.2)) return; duck(-6, .25); via('power', SFX_DB.power, () => { const t = now(); chord(0, 1, 2, 3, 4).forEach((n, i) => pluck(mtof(base() + 24 + n), t + i * .05, .4, .06, 'triangle')); }); },   // triangles since CALM (they were squares)
     // a species caught: a glassy rising arpeggio; a rare one adds a high sparkle
     catch(rare) { const J = jam(); if (J) return jamRun(J, 'catch', rare ? 8 : 6, true); if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
-    bump() { if (!gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // an octave up since 2026-12-03 (it sat round 200 Hz, under a phone)
+    bump() { if (jam() || !gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // the apex locks its lane: silent in the Outrun set. ?classic: a pop (an octave up since 2026-12-03: it sat round 200 Hz, under a phone)
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
     rise() { if (!gate('rise', 0.5)) return; const J = jam(); if (J) return jamModeRun(J, 'rise', 8); duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
     // the loop wraps: a long run up two octaves of the mode (2026-12-03: it was sawtooths in minor thirds from 82 Hz, in no key)

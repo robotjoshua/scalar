@@ -122,6 +122,29 @@ let daily = null, shareWant = false, shareMsg = null;
 const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
 const APEX_AT = .6, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
+// KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
+// levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
+// After QUARK's first pass a scale has LOCKS() locks on the way to the apex's arrival. Your growth stops at a lock until
+// you hold its key, and a recipe completed AT the lock forges it (before the lock a recipe is what it always was: score
+// and a little growth; pieces you already hold when you reach the lock count, so it pays to arrive with some). Keys
+// forged ahead were tried first and cost the test bot no time at all. The last lock is the arrival itself: the apex
+// comes once you are big enough and hold every key. The score follows (musicAt): each stretch
+// between locks is a part of the music, so a key moves it on: sparse then groove up to the first lock, full after the
+// first key, the climax after the second, and the third calls the apex (the fight has its own arc, music.js owApex).
+// Measured with test/bot.cjs against no locks (6 tiers, 6 runs each): 2 locks x1.23 to the end of the scale, 3 locks
+// x1.29 (x1.40 to the apex arriving). The bot collects a recipe in about 10 s; a person will take longer at a lock.
+let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
+const LOCKS = () => tier === 0 && loop === 1 ? 0 : 3;
+const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
+const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
+const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
+const KEY_MUSIC = { 1: [[0, .6]], 2: [[0, .42], [.5, .72]], 3: [[0, .42], [.5, .72], [.8, .95]] };   // the score's intensity over each stretch (music.js nextSection: groove from .2, full from .48, climax from .78)
+function musicAt() {
+  const K = LOCKS();
+  if (!K || boss || bossDead) return clamp((P.mass - 1) / (GOAL() - 1), 0, 1);
+  const all = forged >= K, [i0, i1] = KEY_MUSIC[K][Math.min(forged, K - 1)], a = all ? 1 : lockAt(forged), b = all ? APEX() : lockAt(forged + 1);
+  return i0 + (i1 - i0) * clamp((P.mass - a) / (b - a), 0, 1);
+}
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
 function setupTier(fade = false) {
@@ -129,7 +152,7 @@ function setupTier(fade = false) {
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
   cam.x = cam.y = 0;
-  held = []; recipe = TIERS[tier].recipe(loop); flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
+  held = []; recipe = TIERS[tier].recipe(loop); forged = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
@@ -257,7 +280,9 @@ function feed(dm) { grow(dm * GROW); }
 function grow(dm) {   // (DIVISION: each half is smaller)
   let m = P.mass + dm;
   if (dm > 0 && boss && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
+  if (dm > 0 && lockOn() && m > lockAt(forged + 1)) m = Math.max(P.mass, lockAt(forged + 1));   // a lock: no bigger until its key is forged (KEYS, above)
   P.mass = Math.max(.6, m); P.r = rOf(P.mass) * ruleRK();
+  if (lockOn() && P.mass >= lockAt(forged + 1) - .011) lockSeen = forged + 1;
 }
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
 function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
@@ -332,7 +357,7 @@ addEventListener('keydown', e => {
   if (k === 'e' || k === 'q') wantBoost = true;
   if (k === 'm') { SET.music = !SET.music; Mus.setMusic(SET.music); saveSet(); }
   if (k === 'f' || k === 'j') firing = true;
-  if (k === 'n' && e.shiftKey && state === 'play' && !trans) grow(GOAL() - P.mass + .01);
+  if (k === 'n' && e.shiftKey && state === 'play' && !trans) { forged = LOCKS(); grow(GOAL() - P.mass + .01); }
   if (k === 'g' && e.shiftKey && state === 'play' && !trans) grow(3);
   if (k === 'l' && e.shiftKey && state === 'play' && !overT) loseLife();
   if (k === 'k' && e.shiftKey && state === 'play' && boss) eatApex();
@@ -374,7 +399,7 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 // ------------------------------------------------------------------ update
 function update(rdt) {
   T += rdt;
-  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); capCool = Math.max(0, capCool - rdt);
+  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
   if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
@@ -591,6 +616,7 @@ function update(rdt) {
   // --- build
   if (held.length >= recipe.length) {
     const mlt = bumpCombo();
+    if (locked()) { forged++; keyT = 2.6; }   // a recipe built at a lock is its key
     score += Math.round(150 * (tier + 1) * loop * mlt); feed(1.5);
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
     burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
@@ -656,7 +682,7 @@ function update(rdt) {
     flipped = true; slow = .9; Mus.flip();
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.4, col: COL.wht }); rings.push({ x: P.x, y: P.y, r: P.r * 1.5, t: 0, dur: 1.8, col: TIERS[tier].col });
   }
-  Mus.set(clamp((P.mass - 1) / (GOAL() - 1), 0, 1), danger);
+  Mus.set(musicAt(), danger);
 
   // flow streaks
   for (const s of streaks) {
@@ -668,7 +694,7 @@ function update(rdt) {
   rings = rings.filter(r => (r.t += dt) < r.dur);
   topUp();
 
-  if (!boss && !bossDead && P.mass >= APEX()) spawnBoss();
+  if (!boss && !bossDead && P.mass >= APEX() && forged >= LOCKS()) spawnBoss();
   if (boss) updateBoss(dt);
   if (chunks.length) updateChunks(dt);
   if (bossDead > 0) { const z = zoomable(); if (z) pullBack(rdt); if ((bossDead -= dt) <= (z ? .6 : 0)) { bossDead = 0; if (z) zoomStart(); else if (finaleDue()) startFinale(); else levelClear(); } }   // every scale zooms out into the next; GALAXY's apex in the first loop is the ending; past it, the end card
@@ -1738,11 +1764,20 @@ function renderHUD() {
     const prog = clamp((P.mass - 1) / (APEX() - 1), 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
     ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
+    for (let i = 1, K = LOCKS(); i <= K; i++) {   // the locks: a tick with a block under it, a faint tick once its key is forged
+      const x = Math.min(W - 6, W * i / K), open = forged >= i, at = !open && i === forged + 1 && locked();
+      ctx.fillStyle = rgba(COL.wht, open ? .3 : at ? .75 + .25 * Math.sin(T * 9) : .9); ctx.fillRect(x - 1, 0, 2, open ? 6 : 9);
+      if (!open) { ctx.fillRect(x - 4, 9, 8, 6); ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fillRect(x - 1, 11, 2, 2); }
+    }
     for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { const ok = P.r > e.r * 1.08; ctx.fillStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)';
       if (SET.marks && !ok) { const x = W * fm; ctx.beginPath(); ctx.moveTo(x - 3.5, 3); ctx.lineTo(x + 3.5, 3); ctx.lineTo(x, 10); ctx.closePath(); ctx.fill(); } else ctx.fillRect(W * fm - 1, 0, 2, 7); } }   // danger marks: a hunter still bigger than you is a tooth
   }
   // off-screen arrows: the apex (red while it can eat you) and the current event
   if (boss) edgeArrow(boss.x, boss.y, boss.r, boss.prey ? TI.col : [255, 70, 60]);
+  if (locked()) {   // at a lock: point at the nearest piece the recipe still needs
+    let bp = null, bd = 1e9; for (const p of pieces) { if (p.dead || !isNeeded(p.type)) continue; const d = Math.hypot(p.x - P.x, p.y - P.y); if (d < bd) { bd = d; bp = p; } }
+    if (bp) edgeArrow(bp.x, bp.y, bp.r, COL.wht, 1);
+  }
   const em = eventMark(EV); if (em) edgeArrow(em.x, em.y, em.r, em.danger ? [255, 70, 60] : COL.wht, 1);
   // name + score
   ctx.textBaseline = 'top'; ctx.textAlign = 'left';
@@ -1839,10 +1874,14 @@ function renderHUD() {
   for (let i = 0; i < n; i++) {
     const x = x0 + i * (sz + gap) + sz / 2, y = y0 + sz / 2;
     const got = TI.ordered ? i < held.length : held.filter(h => h.type === recipe[i]).length > recipe.slice(0, i).filter(r => r === recipe[i]).length;
-    drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : .3, .6);
+    drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : locked() ? .55 + .3 * Math.sin(T * 6) : .3, .6);
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
   ctx.restore();
+  if (!boss && LOCKS()) {   // the lock's caption, under the recipe
+    const K = LOCKS(), txt = keyT > 0 ? `KEY ${forged} OF ${K} FORGED` : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
+    if (txt) { ctx.globalAlpha = keyT > 0 ? Math.min(1, keyT * 2) : 1; caption(txt, W / 2, y0 + sz + 16, .85, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
+  }
   tutDraw();
   if (clearCard) renderClearCard();
   drawControls();
@@ -2794,4 +2833,4 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
   hurt: () => { if (P) { P.inv = 0; hit({ x: P.x + 10, y: P.y }); } },   // test hook: take a hit
-  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, enemies: enemies.length, foods: foods.length }) };
+  get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, keys: forged, locks: LOCKS(), locked: !!P && locked(), enemies: enemies.length, foods: foods.length }) };
