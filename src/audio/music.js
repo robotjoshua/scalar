@@ -23,7 +23,7 @@ export const Mus = (() => {
   let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0, sfxIn = null, bed = null, sfxWet = false, bedLog = [];
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
   let owOn = OW_URL, studio = null, owKit = null, owPend = [], owPrev = null, apexStage = -1, apexRat = 0, apexBars = 0;
-  let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
+  let trimNodes = {}, pickRun = 0, pickLast = -9, sec = 0, intro = 0, bossT0 = -1, prey = false, welcome = false, arpOn = true, LB = null, mSend = null, sfxL = null, userMix = {};
   const _ = null, SCALE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22];
   const mtof = m => 440 * 2 ** ((m - 69) / 12);
   const MODE = {
@@ -450,7 +450,7 @@ export const Mus = (() => {
     }
     fin(d, .0004); norm(d);
     studio = null; owKit = null; if (owOn) owStudio();   // the Outrun studio and drum kit, only built while Outrun is on
-    setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; bossT0 = -1; prey = false;
+    setPattern(); voice = makeVoice(tier); nextT = ac.currentTime + .1; sec = 0; intro = 0; welcome = false; bossT0 = -1; prey = false;
     trimNodes = {}; applyMix(.001);
   }
   // the mix: a level per layer (1 = as written), the page's or test's levels x the scale row's own `mix`
@@ -542,7 +542,7 @@ export const Mus = (() => {
       const v = voice; v.vg.forEach(g => { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.setTargetAtTime(0, t, .7); });
       v.srcs.forEach(o => { try { o.stop(t + 4); } catch (e) {} }); if (v.srcs[0]) v.srcs[0].onended = () => v.vg.forEach(g => g.disconnect());
     }
-    setPattern(); voice = makeVoice(tier); step = 0; sec = 0; bossT0 = -1; prey = false; applyMix(.8);
+    setPattern(); voice = makeVoice(tier); step = had && voice.ow && voice.ow.play ? 112 : 0; welcome = step > 0; sec = 0; bossT0 = -1; prey = false; apexStage = -1; apexRat = 0; applyMix(.8);   // (Outrun: the bridge is the last bar of the eight, so the scale lands on the first bar of its chords)
     if (had) {
       intro = 16;   // pad only for a bar, then everything comes in on the downbeat
       swell(t + .02, 16 * spb() + .1, .07, 400, 3600, .97, LB.tex);
@@ -679,6 +679,7 @@ export const Mus = (() => {
     let k = sec;
     while (k < 3 && inten >= up[k]) k++;
     while (k > 0 && inten < down[k - 1]) k--;
+    if (welcome) { if (inten >= up[0]) welcome = false; else k = Math.max(k, 1); }   // just arrived over the bridge (owBridge): the scale opens on its groove, not its sparse section
     return k;
   }
   function playStep0(s, t) {
@@ -688,9 +689,10 @@ export const Mus = (() => {
       sec = nextSection();
       voice.oscs.forEach((o, k) => o.frequency.setTargetAtTime(mtof(root + voice.po + sp.pad.iv[k]), t, sp.pad.glide || .03));
     }
-    if (intro > 0) {   // the bar after a scale change: pad and riser only
+    if (intro > 0) {   // the bar after a scale change. Classic: pad and riser only. Outrun: the bridge (owBridge)
       intro--;
-      if (intro === 0) { crash(t + d, .09, LB.beatH); kick(t + d, .5, LB.beatK); }
+      if (voice.ow && voice.ow.play && studio) owBridge(15 - intro, t, d);
+      else if (intro === 0) { crash(t + d, .09, LB.beatH); kick(t + d, .5, LB.beatK); }
       return;
     }
     // apex layer timing: how long it has been here
@@ -757,6 +759,30 @@ export const Mus = (() => {
   // arp, the chords pumping on the kick; FULL the theme on the gliding saw lead with its echo, 16th hats, a crash a phrase,
   // toms into the next; CLIMAX the lead an octave up with a harmony. Chords are buffers rendered in makeVoice and
   // played at the right pitch (playbackRate follows key and loop changes); only bass, lead and plucks are live.
+  // The bridge between scales, OUTRUN · PLAY (2026-12-03, Bob: "everything sounds great but the transitions between
+  // level abruptly end"). The old scale's beat stopped dead where the zoom starts, then came a bar of nothing, a crash
+  // and the new scale at its sparsest (and the rise that opens the zoom played as the old calm plucks, because the new
+  // scale's notes were still rendering). Now that bar is a bridge at the new tempo with no pitches of its own, under
+  // the rise's run up the new mode: kick on the beat, hats in 8ths then 16ths, toms falling through the last two beats,
+  // a riser the whole way; then the new scale lands on its downbeat: crash, kick, its first chord and bells on top.
+  // And it opens on its groove (`welcome`, in nextSection) until the level's own intensity reaches it: straight into
+  // the sparse section the level fell 10 dB after the landing (PLANET into STAR, 25), which still read as the music
+  // ending. The sparse section is now only the start of a run and the start of a scale you were sent back to.
+  // Levels in STING (bridge, land).
+  function owBridge(i, t, d) {
+    const st = studio, K = STING.bridge;
+    if (i % 4 === 0) { kick(t, .3 * K, st.drums); if (owKit) playBuf(ac, owKit.click, st.drums, t, .4 * K); }
+    if (i >= 8 || i % 2 === 0) hat(t, (.05 + .003 * i) * K, st.drums);
+    if (i >= 8 && owKit) { const tom = [0, -1, 0, -1, 1, 1, 2, 2][i - 8]; if (tom >= 0) playBuf(ac, owKit.toms[tom], st.drums, t, (.26 + .025 * (i - 8)) * K); }
+    if (i === 0) swell(t, 16 * d, .03 * K, 500, 5000, .97, st.drums);
+    if (i === 15) owLand(t + d);
+  }
+  function owLand(t) {
+    const V = voice, K = STING.land, k = (V.ow.noteG ?? 1) * K, ch = V.owH.chords[0], b = base() + V.owArp + 12;
+    crash(t, .1 * K, studio.pPerc); kick(t, .4 * K, studio.pPerc); if (owKit) playBuf(ac, owKit.click, studio.pPerc, t, .5 * K);
+    if (V.owCh) jamStab(V, t, .9 * K);   // (its chords may still be rendering: the bells need none)
+    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, t + i * .012, m, { g: .04 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
+  }
   function owStep(s, t, q, p, d, hunt, fk) {   // hunt: the apex fight's last stage (owApex), the climax with the tune on the lead; fk: a section the fight asks for
     const sp = S(), O = sp.ow, V = voice, st = studio, H = V.owH, bar = owCi(p), b = base() + apexRat, k = hunt ? 3 : fk ?? sec, m = sp.mode, n = m.length, P = O.parts || {}, B = O.beat || {};
     // PLAY (O.play): a beat and a bass only (Bob, 2026-12-03: "lets not have the soft chords under"); the game plays the
@@ -883,7 +909,10 @@ export const Mus = (() => {
   //  hits and stingers: jamHit, jamModeRun (rise, warp), jamFlip, jamKill · your dash: jamDash
   const JAM = { snap: true };   // test hook (Mus._jam): snap off plays every note the moment it happens
   let jamLast = {};
-  const jam = () => voice && voice.ow && voice.ow.play && studio && voice.owN && (offline || ac.state === 'running') ? voice : null;
+  // jamV: the Outrun voice even while its notes are still rendering (the moment after a scale change): enough for the
+  // sounds that need none of them, the lead and the bells (rise, warp). jam: once its notes are there.
+  const jamV = () => voice && voice.ow && voice.ow.play && studio && (offline || ac.state === 'running') ? voice : null;
+  const jam = () => { const v = jamV(); return v && v.owN ? v : null; };
   // the first place on the grid (32nds: at most ~70 ms away) at or after now. One `name` sound per `per` 16ths: if its
   // place is taken it moves to the next free 16th, and is dropped (null) if that is more than a 16th and a half away
   function slot(name, per = 1) {
@@ -956,7 +985,7 @@ export const Mus = (() => {
   //    and a kick two beats on
   //  kill (the apex is eaten; the eat stab and the recipe run sound with it): crash, kick and the toms falling, then the
   //    chord again with bells on top a beat on
-  const STING = { hit: 2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
+  const STING = { hit: 2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1, bridge: 1, land: 1.5 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
   function jamHit(J) {
     const t = now(), k = (J.ow.noteG ?? 1) * STING.hit; let m = base() + apexRat; while (m < 57) m += 12; while (m > 68) m -= 12;
     if (owKit) { playBuf(ac, owKit.snare, studio.pPerc, t, .6 * STING.hit, .85); playBuf(ac, owKit.toms[2], studio.pPerc, t, .45 * STING.hit, .9); }
@@ -1160,7 +1189,7 @@ export const Mus = (() => {
     catch(rare) { const J = jam(); if (J) return jamRun(J, 'catch', rare ? 8 : 6, true); if (!gate('catch', 0.3)) return; duck(-6, .4); via('catch', SFX_DB.catch, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 4, 5, 6).forEach((n, i) => pluck(mtof(r + n), t + i * .055, .6, .045, 'triangle')); if (rare) chord(7, 8, 9, 10).forEach((n, i) => pluck(mtof(r + n), t + .36 + i * .07, .8, .035, 'sine')); }); },
     bump() { if (jam() || !gate('bump', 0.08)) return; via('bump', SFX_DB.bump, () => { pop(now(), mtof(base() + 19), .3, .04, .2); }); },   // the apex locks its lane: silent in the Outrun set. ?classic: a pop (an octave up since 2026-12-03: it sat round 200 Hz, under a phone)
     // a rising run up this scale's own mode (apex arrival, its charge, level events)
-    rise() { if (!gate('rise', 0.5)) return; const J = jam(); if (J) return jamModeRun(J, 'rise', 8); duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
+    rise() { if (!gate('rise', 0.5)) return; const J = jamV(); if (J) return jamModeRun(J, 'rise', 8); duck(-5, .5); via('rise', SFX_DB.rise, () => { const t = now(), m = S().mode, n = m.length; for (let i = 0; i < 8; i++) pluck(mtof(base() + 12 + deg(m, i + 1)), t + i * .11, .5, .05); }); },
     // the loop wraps: a long run up two octaves of the mode (2026-12-03: it was sawtooths in minor thirds from 82 Hz, in no key)
     warp() { if (!gate('warp', 0.8)) return; const J = jam(); if (J) return jamModeRun(J, 'warp', 2 * J.sp.mode.length + 1, true); duck(-5, .6); via('warp', SFX_DB.warp, () => { const t = now(), m = S().mode; for (let i = 0; i <= 2 * m.length; i++) pluck(mtof(base() + 12 + deg(m, i)), t + i * .07, .4, .05, 'triangle'); }); },
   };
