@@ -19,6 +19,8 @@ import { makeStudio } from './fx.js';
 const OW_URL = (() => { try { return !/[?&]classic\b/.test(location.search); } catch (e) { return true; } })();
 export const Mus = (() => {
   let ac = null, offline = false, master, mix, send, musG, sfxG, cur, bossG, bossF, bassBus, voice = null;
+  let stalls = 0;   // test hook: how often the beat stalled and its notes were skipped
+  const AHEAD = .25;   // how far ahead the beat is queued (see sched)
   let mOn = true, sOn = true, nextT = 0, step = 0, tier = 0, loopN = 1, key = 0, inten = 0, danger = 0;
   let PULSE = null, lfsrL = null, lfsrS = null, chipIn = null, shotN = 0, sfxIn = null, bed = null, sfxWet = false, bedLog = [];
   let noiseBuf = null, windBuf = null, kickBuf = null, hatBuf = null, crashBuf = null, snareBuf = null, patA = [], patB = [], bossOn = false, bossLive = false, lastSet = -9, stingUntil = 0;
@@ -1141,9 +1143,13 @@ export const Mus = (() => {
     // or quitting to the title mid-fight lets it fade without any extra calls from the game
     bossLive = bossOn && t - lastSet < .6;
     // After a stall (background tab, suspended context, a slow frame) the clock has run ahead.
-    // Catching up would fire every missed note at once as one loud burst: skip them instead.
-    if (nextT < t) nextT = t + .05;
-    while (nextT < t + .12) { playStep(step, nextT + (step % 2 && !voice.ow ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 128; }
+    // Catching up would fire every missed note at once as one loud burst: skip them instead, but count the skipped
+    // 16ths into `step`, so the beat comes back on its own place in the bar (2026-12-04, Bob: the music on the late and
+    // generated scales was "choppy, cutting out parts"; it used to pick up wherever it was, out of step with the bar).
+    if (nextT < t) { stalls++; const miss = Math.ceil((t + .02 - nextT) / d); nextT += miss * d; step = (step + miss) % 128; }
+    // AHEAD: how far ahead notes are queued. It was .12 s: at the generated scales' march tempo (up to ~150 bpm, a
+    // 16th is ~.1 s) any frame longer than about a tenth of a second on a phone dropped notes.
+    while (nextT < t + AHEAD) { playStep(step, nextT + (step % 2 && !voice.ow ? (voice.sp.swing || 0) * d : 0)); nextT += d; step = (step + 1) % 128; }
     voice.f.frequency.setTargetAtTime(P.cut + inten * P.open * (1 - danger * .6), t, .3);
     voice.lf.frequency.setTargetAtTime(voice.L.cut * (.7 + .15 * sec), t, .5);
     // the level grows with the section too (the limiter would otherwise flatten the build), trimmed per scale
@@ -1197,7 +1203,7 @@ export const Mus = (() => {
     boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (v || quiet || !gate('kill', 1)) return; const J = jam(); if (J) return jamKill(J); duck(-10, .8); via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
     _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; ringing = []; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; jamLast = {}; apexStage = -1; apexRat = 0; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
-    _tick: () => sched(), _n: () => viaN,
+    _tick: () => sched(), _n: () => viaN, _stalls: () => stalls,
     _ready: () => Promise.all(owPend.splice(0)),   // test hook: wait for the Outrun chords and kit to finish rendering
     outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
     get outrunOn() { return owOn; },
