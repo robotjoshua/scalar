@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SCALAR tempo</title>
+<script>try { if (localStorage.getItem('sfx_theme') === 'light') document.documentElement.classList.add('light'); } catch (e) {}</script>
+<style>
+  html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+  *::-webkit-scrollbar { width: 0; height: 0; display: none; }
+  :root { --bg: #000; --fg: #fff; --mid: #808080; --faint: #333; }
+  html.light { --bg: #fff; --fg: #000; --mid: #777; --faint: #ddd; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px 'IBM Plex Sans', Arial, sans-serif; font-variant-numeric: tabular-nums; padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 11px; letter-spacing: .25em; font-weight: 700; margin: 0 0 12px; }
+  h2 { font-size: 11px; letter-spacing: .25em; font-weight: 500; margin: 24px 0 10px; color: var(--mid); }
+  p { color: var(--mid); font-size: 12px; max-width: 640px; line-height: 1.5; }
+  button { background: var(--bg); color: var(--fg); border: 1px solid var(--fg); padding: 12px 14px; font: inherit; font-size: 11px; letter-spacing: .18em; text-transform: uppercase; cursor: pointer; text-align: left; }
+  button.on { background: var(--fg); color: var(--bg); }
+  #theme { padding: 6px 10px; }
+  small { display: block; opacity: .6; letter-spacing: .05em; text-transform: none; margin-top: 4px; }
+  .curves { display: grid; grid-template-columns: 1fr; gap: 8px; max-width: 900px; }
+  .ctrl { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  svg { width: 100%; max-width: 900px; height: auto; display: block; margin-top: 8px; }
+  svg text { fill: var(--mid); font: 10px 'IBM Plex Sans', Arial, sans-serif; letter-spacing: .12em; }
+  svg .name { cursor: pointer; }
+  svg .grid { stroke: var(--faint); stroke-width: 1; }
+  svg .cur { fill: var(--fg); }
+  #now { font-size: 22px; font-weight: 300; letter-spacing: .08em; margin-top: 16px; min-height: 1.3em; }
+  #now b { font-weight: 700; }
+  #stat { font-size: 11px; letter-spacing: .08em; color: var(--mid); margin-top: 6px; min-height: 1.2em; }
+  @media (min-width: 900px) { body { padding: 32px 48px; } .curves { grid-template-columns: repeat(3, 1fr); } }
+</style></head>
+<body>
+<header><h1>SCALAR · TEMPO CURVE · ALL 14 SCALES</h1><button id="theme">LIGHT / DARK</button></header>
+<p>Each scale's beat at the tempo a curve gives it, with food and your weapon playing the notes, so you hear how the run's speed rises and falls. PLAY THROUGH goes quark to galaxy, 10 s a scale, through the real bridge between scales. Click a scale's name on the chart to start there (to hear one change, like QUARK into NUCLEUS). Only the tempo changes: beats, tunes and sounds are the game's own.</p>
+<h2>CURVE</h2><div class="curves" id="curves"></div>
+<svg id="chart" viewBox="0 0 900 250"></svg>
+<div class="ctrl"><button id="play">PLAY THROUGH</button><button id="stop">STOP</button><button id="hold">HOLD THIS SCALE</button></div>
+<div id="now"></div><div id="stat"></div>
+<script type="module">
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+import { Mus } from '../src/audio/music.js';
+window.Mus = Mus;
+const $ = id => document.getElementById(id);
+$('theme').onclick = () => { const l = document.documentElement.classList.toggle('light'); try { localStorage.setItem('sfx_theme', l ? 'light' : 'dark'); } catch (e) {} };
+const NAMES = ['QUARK', 'NUCLEUS', 'ATOM', 'PROTEIN', 'CELL', 'XENOBOT', 'SWARM', 'ORGANISM', 'LATTICE', 'SERPENT', 'VORTEX', 'PLANET', 'STAR', 'GALAXY'];
+const PEAK = [4, 10, 13], REST = [5, 11];
+// the curves (bpm per scale). NOW is the game today; the others fix the sag into the peaks
+const CURVES = [
+  { k: 'now', name: 'NOW', line: 'The game today: fast QUARK, slowing to SERPENT at 90, then a jump back up.', bpm: NAMES.map((n, i) => (Mus.scales[i].ow && Mus.scales[i].ow.bpm) || Mus.scales[i].bpm), dash: '' },
+  { k: 'climb', name: 'A · CLIMB', line: 'QUARK starts calmer (120). Each act climbs into its peak, the breathers dip. GALAXY is the fastest.', bpm: [120, 124, 128, 132, 138, 118, 124, 128, 132, 136, 142, 124, 134, 146], dash: '8 5' },
+  { k: 'keep', name: 'B · KEEP QUARK', line: 'QUARK keeps its 140. A dip into the middle of each act, then up into the peak. No big jumps.', bpm: [140, 136, 128, 124, 132, 112, 120, 118, 124, 128, 136, 120, 132, 140], dash: '2 4' },
+];
+let cur = 1, playing = false, at = 0, t0 = 0, hold = false, timer = null, foodT = 0, gunT = 0, note = 0;
+CURVES.forEach((c, i) => { const b = document.createElement('button'); b.innerHTML = `${c.name}<small>${c.line}</small>`; b.onclick = () => { cur = i; draw(); if (playing) startAt(at); }; c.btn = b; $('curves').appendChild(b); });
+const X = i => 60 + i * (820 / 13), Y = v => 210 - (v - 80) * 2.6;
+function draw() {
+  CURVES.forEach((c, i) => c.btn.classList.toggle('on', i === cur));
+  let s = '';
+  for (const v of [90, 100, 110, 120, 130, 140, 150]) s += `<line class="grid" x1="50" x2="890" y1="${Y(v)}" y2="${Y(v)}"/><text x="14" y="${Y(v) + 3}">${v}</text>`;
+  PEAK.forEach(i => s += `<text x="${X(i)}" y="12" text-anchor="middle">PEAK</text>`);
+  REST.forEach(i => s += `<text x="${X(i)}" y="12" text-anchor="middle">REST</text>`);
+  CURVES.forEach((c, j) => {
+    const on = j === cur, pts = c.bpm.map((v, i) => `${X(i)},${Y(v)}`).join(' ');
+    s += `<polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="${on ? 2.5 : 1}" stroke-dasharray="${c.dash}" opacity="${on ? 1 : .35}"/>`;
+    if (on) c.bpm.forEach((v, i) => s += `<circle cx="${X(i)}" cy="${Y(v)}" r="${playing && i === at ? 6 : 3}" class="${playing && i === at ? 'cur' : ''}" fill="${playing && i === at ? '' : 'var(--bg)'}" stroke="currentColor" stroke-width="1.5"/><text x="${X(i)}" y="${Y(v) - 10}" text-anchor="middle">${v}</text>`);
+  });
+  NAMES.forEach((n, i) => s += `<text class="name" data-i="${i}" x="${X(i)}" y="240" text-anchor="middle" style="${playing && i === at ? 'fill:currentColor;font-weight:700' : ''}">${n}</text>`);
+  $('chart').innerHTML = s; $('chart').style.color = getComputedStyle(document.body).color;
+  $('chart').querySelectorAll('.name').forEach(e => e.onclick = () => startAt(+e.dataset.i));
+}
+// set every scale's Outrun tempo from the curve (read when a scale starts, so a change lands at the next scale)
+function apply() { CURVES[cur].bpm.forEach((v, i) => { if (Mus.scales[i].ow) Mus.scales[i].ow.bpm = v; else Mus.scales[i].bpm = v; }); }
+function startAt(i) {
+  apply(); Mus.init(); Mus.unlock && Mus.unlock(); Mus.setMusic(true); Mus.setSfx(true);
+  // the same scale again keeps its voice, so step off it and back to rebuild it at the new tempo
+  if (Mus._state().tier === i) Mus.setTier(i === 0 ? 1 : 0);
+  Mus.setTier(i, 1); if (playing) Mus.rise();
+  at = i; t0 = performance.now(); playing = true; foodT = gunT = 0; note = 0;
+  if (!timer) timer = setInterval(tick, 50);
+  draw();
+}
+function tick() {
+  if (!playing) return;
+  const s = (performance.now() - t0) / 1000;
+  Mus.set(Math.min(.95, .3 + s / 10 * .65), 0);   // the level builds over the scale, as growing does in the game
+  // food in little runs, the weapon in bursts, so the notes you play sit on the beat
+  if (s > foodT) { Mus.pickup(note, note); note++; foodT = s + (note % 5 === 0 ? 1.1 : .28); }
+  if (s > 3 && s % 5 < 2 && s > gunT) { Mus.weapon(at, false); gunT = s + .2; }
+  const bpm = CURVES[cur].bpm[at];
+  $('now').innerHTML = `<b>${NAMES[at]}</b>  ${bpm} BPM`;
+  $('stat').textContent = hold ? 'HOLDING THIS SCALE' : `NEXT ${at < 13 ? NAMES[at + 1] + '  ' + CURVES[cur].bpm[at + 1] + ' BPM  IN ' + Math.max(0, 10 - s).toFixed(0) + ' S' : '· END OF THE RUN'}`;
+  if (!hold && s >= 10) { if (at < 13) startAt(at + 1); else stop(); }
+}
+function stop() { playing = false; Mus.set(0, 0); Mus.setMusic(false); Mus.setSfx(false); $('now').textContent = ''; $('stat').textContent = 'STOPPED'; draw(); }
+$('play').onclick = () => startAt(0);
+$('stop').onclick = stop;
+$('hold').onclick = () => { hold = !hold; $('hold').classList.toggle('on', hold); t0 = performance.now(); };
+draw();
+</script>
+</body></html>

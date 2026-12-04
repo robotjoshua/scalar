@@ -134,7 +134,8 @@ const rOf = m => R0 * Math.sqrt(m);
 // Measured with test/bot.cjs against no locks (6 tiers, 6 runs each): 2 locks x1.23 to the end of the scale, 3 locks
 // x1.29 (x1.40 to the apex arriving). The bot collects a recipe in about 10 s; a person will take longer at a lock.
 let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
-const LOCKS = () => tier === 0 && loop === 1 ? 0 : 3;
+// locks come in one a scale (2026-12-04, Bob: "it kinda jumps when you first scale up"): QUARK 0, NUCLEUS 1, ATOM 2, then 3
+const LOCKS = () => loop === 1 && tier < 3 ? tier : 3;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet

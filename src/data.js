@@ -49,7 +49,7 @@ export const SPECIAL_ENEMY = {
 export const enemyForm = ti => SPECIAL_ENEMY[ti] || FORMS[ti + 1];
 
 export const TIERS = [
-  { name: 'QUARK', boss: 'chaser', scale: '10⁻¹⁸ m', col: COL.red, food: COL.cream, pieces: ['qr', 'qg', 'qb'], recipe: () => ['qr', 'qg', 'qb'] },
+  { name: 'QUARK', boss: 'chaser', bossK: .6, scale: '10⁻¹⁸ m', col: COL.red, food: COL.cream, pieces: ['qr', 'qg', 'qb'], recipe: () => ['qr', 'qg', 'qb'] },
   { name: 'NUCLEUS', boss: 'turret', scale: '10⁻¹⁵ m', col: COL.amb, food: COL.cyn, pieces: ['p', 'n', 'e'], recipe: () => ['p', 'p', 'n', 'n', 'e'] },
   { name: 'ATOM', boss: 'devourer', scale: '10⁻¹⁰ m', col: COL.org, food: COL.cream, pieces: ['C', 'N', 'O', 'H'], recipe: () => ['N', 'C', 'C', 'O', 'O'] },
   { name: 'PROTEIN', boss: 'spawner', scale: '10⁻⁹ m', col: COL.vio, food: COL.gold, pieces: ['a0', 'a1', 'a2', 'a3'], ordered: true, recipe: L => Array.from({ length: 4 + (L > 1 ? 1 : 0) }, () => 'a' + (Math.random() * 4 | 0)) },
@@ -76,30 +76,32 @@ export const NT = TIERS.length;
 //   prey   small edible enemies spawned close to you at the start
 //   hz     terrain pieces (overrides HZ[i].n)
 // Three peaks (CELL, VORTEX, GALAXY), each followed by a breather (XENOBOT, PLANET, and the loop back to QUARK).
+// Goals evened out 2026-12-04 (Bob: "level tempo problem"; bot lengths ran 68-226 s): ATOM 25 → 29, SWARM 32 → 38,
+// PLANET 38 → 46, STAR 48 → 42, GALAXY 55 → 41.
 // Difficulty (2026-12-03, Bob: "we need to increase our difficulty, it was too easy", everywhere, "noticeably": about a
 // third harder). Applied on top of the CURVE rows below (and the generated ones, src/gen/scales.js) by harden():
-// hunters a little faster, lunging more often, one more on the field from NUCLEUS on, and they notice you from further;
+// hunters a little faster, lunging more often, one more on the field from ATOM on (NUCLEUS until 2026-12-04), and they notice you from further;
 // a hit takes more of you and spills less back; the bottom of a scale is a wider danger zone; the apex has more health,
 // keeps more hunters round it, its shots fly faster, and a hit at its floor now costs a life.
 export const HARD = { spd: 1.08, cd: .82, ne: 1, range: 540, hitK: .28, spill: 5, lifeAt: 1.4, floorLife: true, apexHp: 1.3, bullet: 1.12 };
 // k: how much of it (generated scales take half: they already run on loop 2's faster, fuller field, and at full
 // strength their peak scales stalled the bot for 300 s; their peaks also skip the extra hunter)
-export const harden = (c, i, k = 1) => Object.assign(c, { spd: c.spd * (1 + (HARD.spd - 1) * k), cd: c.cd * (1 - (1 - HARD.cd) * k), ne: c.ne + (i > 0 && !(k < 1 && c.peak) ? HARD.ne : 0) });
+export const harden = (c, i, k = 1) => Object.assign(c, { spd: c.spd * (1 + (HARD.spd - 1) * k), cd: c.cd * (1 - (1 - HARD.cd) * k), ne: c.ne + (i > 1 && !(k < 1 && c.peak) ? HARD.ne : 0) });
 export const CURVE = [
   { goal: 20, ne: 4,  lo: 2.5, hi: 8,  spd: .85, lunge: 1.7, cd: 4.6, grav: 1,   prey: 2, hz: 3 },  // QUARK     onboarding
   { goal: 20, ne: 5,  lo: 3,   hi: 10, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1, hz: 4 },  // NUCLEUS
-  { goal: 25, ne: 5,  lo: 3.5, hi: 12, spd: .97, lunge: 2.0, cd: 4.0, grav: 1,   prey: 0 },         // ATOM
+  { goal: 29, ne: 5,  lo: 3.5, hi: 12, spd: .97, lunge: 2.0, cd: 4.0, grav: 1,   prey: 0 },         // ATOM
   { goal: 30, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // PROTEIN
   { goal: 35, ne: 9,  lo: 4.5, hi: 18, spd: 1.12, lunge: 2.6, cd: 2.6, grav: 1,  prey: 0, peak: 1 }, // CELL      peak 1
   { goal: 28, ne: 5,  lo: 4,   hi: 12, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1 },         // XENOBOT   breather
-  { goal: 32, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // SWARM
+  { goal: 38, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // SWARM
   { goal: 35, ne: 7,  lo: 4.5, hi: 15, spd: 1.02, lunge: 2.2, cd: 3.6, grav: 1,  prey: 0 },         // ORGANISM
   { goal: 38, ne: 7,  lo: 4.5, hi: 17, spd: 1.04, lunge: 2.2, cd: 3.5, grav: 1,  prey: 0 },         // LATTICE
   { goal: 40, ne: 8,  lo: 4.5, hi: 18, spd: 1.05, lunge: 2.3, cd: 3.4, grav: 1,  prey: 0 },         // SERPENT
   { goal: 50, ne: 11, lo: 6,   hi: 26, spd: 1.2, lunge: 2.8, cd: 2.3, grav: 1,   prey: 0, peak: 1 }, // VORTEX    peak 2
-  { goal: 38, ne: 6,  lo: 4.5, hi: 15, spd: .9,  lunge: 2.1, cd: 3.8, grav: .75, prey: 2, hz: 6 }, // PLANET    breather
-  { goal: 48, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
-  { goal: 55, ne: 10, lo: 6,   hi: 26, spd: 1.2, lunge: 2.1, cd: 3.6, grav: 1.15, prey: 0, peak: 1 },  // GALAXY    peak 3 (eased 2026-12-03, Bob: "way too hard": ne 12, spd 1.3, grav 1.6)
+  { goal: 46, ne: 6,  lo: 4.5, hi: 15, spd: .9,  lunge: 2.1, cd: 3.8, grav: .75, prey: 2, hz: 6 }, // PLANET    breather
+  { goal: 42, ne: 8,  lo: 5,   hi: 20, spd: 1.05, lunge: 2.1, cd: 3.6, grav: 1,  prey: 0 },         // STAR
+  { goal: 41, ne: 10, lo: 6,   hi: 26, spd: 1.2, lunge: 2.1, cd: 3.6, grav: 1.15, prey: 0, peak: 1 },  // GALAXY    peak 3 (eased 2026-12-03, Bob: "way too hard": ne 12, spd 1.3, grav 1.6)
 ];
 CURVE.forEach((c, i) => harden(c, i));   // (not forEach(harden): its third argument, the array, landed in k and made every speed NaN in v44)
 // (HARD above: hand-made rows here, generated ones in src/gen/scales.js)
@@ -142,7 +144,7 @@ export const HZ = [
   { kind: 'wall', n: 6, col: [190, 160, 110] },            // organism: stones
   { kind: 'slow', n: 6, col: [110, 240, 200] },            // lattice: crystal fields
   { kind: 'pull', n: 3, col: [210, 130, 255] },            // serpent: gravity knots
-  { kind: 'zap', n: 6, col: [255, 245, 150] },             // vortex: lightning walls
+  { kind: 'zap', n: 3, col: [255, 245, 150] },             // vortex: lightning walls (6 until 2026-12-04: TIDES shoved you into them, 7-13 hits a scale)
   { kind: 'rock', n: 10, col: [220, 190, 150] },           // planet: asteroids
   { kind: 'drain', n: 4, col: [255, 200, 80], pulse: 1 },  // star: flare zones
   { kind: 'pull', n: 3, col: [255, 140, 70], core: 1 },    // galaxy: black-hole storms

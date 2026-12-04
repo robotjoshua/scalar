@@ -149,3 +149,37 @@ export function bellNote(ac, out, t, m, o = {}) {
   }
   return { end, cut(at) { if (at >= end - .08) return; for (const [car, mod, a] of nodes) { try { a.gain.cancelScheduledValues(at); a.gain.setTargetAtTime(0, at, .02); car.stop(at + .15); mod.stop(at + .15); } catch (e) {} } } };
 }
+
+// Lead-synth voices for the bell notes (2026-12-04, Bob: "can we do something with the glass bells. lead synth?").
+// The same calls as bellNote (food's tune, the theme's head, shards, warp, kill, landing) and the same { end, cut }.
+//   lead   a plain mono saw lead: two saws 3 cents apart, a small filter dip after the strike. No sub, no vibrato,
+//          no glide (Bob, the same day: "the lead is getting too fancy"). Food still plays it one note at a time.
+//   pluck  a synth pluck: two wide saws, the filter snapping shut, no sustain; a quick bright note, stereo spread.
+//   square a square lead: a square and a quieter square an octave up, softly filtered, held with a vibrato.
+// SYN_G: each voice's level against the glass bell, set on test/lead.html (the same tune alone, equal RMS).
+export const SYN_G = { lead: .66, pluck: .95, square: .44 };
+export function synthNote(ac, out, t, m, kind, o = {}) {
+  const f0 = mtof(m), g = (o.g || .03) * (SYN_G[kind] ?? .3) * (o.gk ?? 1), dur = o.dur ?? Math.min(.55, Math.max(.18, (o.len || .3) * 1.4));
+  const pk = kind === 'pluck', rel = pk ? .05 : .14, end = t + dur + rel * 5, nodes = [];
+  const flt = ac.createBiquadFilter(), a = ac.createGain(), p = ac.createStereoPanner();
+  flt.type = 'lowpass'; flt.Q.value = pk ? 3 : 1;
+  const top = Math.min(9000, f0 * (pk ? 14 : kind === 'lead' ? 4.5 : 5)), low = Math.min(5000, f0 * (pk ? 2 : 3));
+  flt.frequency.setValueAtTime(top, t); flt.frequency.setTargetAtTime(low, t + .005, pk ? .06 : .12);
+  a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + (pk ? .002 : .006));
+  if (pk) a.gain.setTargetAtTime(0, t + .002, .11 + (o.len || .3) * .25);
+  else { a.gain.setTargetAtTime(g * .72, t + .01, .12); a.gain.setValueAtTime(g * .72, t + dur); a.gain.setTargetAtTime(0, t + dur, rel); }
+  p.pan.value = Math.max(-1, Math.min(1, o.pan || 0));
+  const vg = ac.createGain(); vg.gain.setValueAtTime(0, t); vg.gain.linearRampToValueAtTime(pk || kind === 'lead' ? 0 : 12, t + Math.min(dur, .35));
+  if (o.lfo) o.lfo.connect(vg);
+  const glide = 0;   // no glide (2026-12-04, Bob: the lead was getting too fancy)
+  const osc = (type, ratio, det, lvl) => {
+    const os = ac.createOscillator(), og = ac.createGain(); os.type = type; os.detune.value = det; og.gain.value = lvl;
+    if (glide) { os.frequency.setValueAtTime(mtof(o.prev) * ratio, t); os.frequency.exponentialRampToValueAtTime(f0 * ratio, t + glide); } else os.frequency.value = f0 * ratio;
+    vg.connect(os.detune); os.connect(og); og.connect(flt); os.start(t); os.stop(end + .05); nodes.push(os);
+  };
+  if (kind === 'square') { osc('square', 1, 0, 1); osc('square', 2, 4, .28); }
+  else { osc('sawtooth', 1, pk ? -11 : -3, 1); osc('sawtooth', 1, pk ? 11 : 3, 1); }
+  flt.connect(a); a.connect(p); p.connect(out);
+  const fin = end + .1; setTimeout(() => { try { if (o.lfo) o.lfo.disconnect(vg); } catch (e) {} }, Math.max(0, (fin - ac.currentTime) * 1000 + 500));
+  return { end, cut(at) { if (at >= end - .05) return; try { a.gain.cancelScheduledValues(at); a.gain.setTargetAtTime(0, at, pk ? .01 : .025); for (const os of nodes) os.stop(at + .15); } catch (e) {} } };
+}
