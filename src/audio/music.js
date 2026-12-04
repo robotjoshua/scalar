@@ -153,8 +153,8 @@ export const Mus = (() => {
   //  beat.k kick · s snare · h closed hat · o open hat:  x from the groove on · f from full on · c climax only · g a ghost (full on)
   //  beat.b bass: r root · o its octave · h the chord's third · f its fifth · l a long root.  b0 / h0: the sparse section's
   //  bass and hats.  kr / sr: kick and snare pitch.  gun: the FM pluck your weapon plays.  food: the FM bell food plays the
-  //  tune on.  riff: the steps held fire sounds on (see jamGun).  bpm: where the Outrun tempo is not the row's own.  hold: bars per chord (2 for the half-time scales, which
-  //  are written at double tempo so the grid the game's notes snap to stays fine).  noteG: the played notes' level, where
+  //  tune on.  riff: the steps held fire sounds on (see jamGun).  bpm: where the Outrun tempo is not the row's own.  theme: where the Outrun tune is not the row's own.  hold: bars per chord (2 for a half-time scale
+  //  written at double tempo, so the grid the game's notes snap to stays fine; no row uses it since 2026-12-04).  noteG: the played notes' level, where
   //  a sparse beat's trim would lift them too far.  apexG: the apex fight's beat and bass, where a scale's trim leaves it off the rest.  vol / volPhone: level trims (dB),
   //  measured against today's score by test/outrun.html (autolevel()).  chords / bass: only where written by hand (CELL);
   //  otherwise they come from the row's own mode and bar roots (owHarm), so generated scales get them too.
@@ -164,7 +164,14 @@ export const Mus = (() => {
   // ring at once, and the oldest is faded out (a fiftieth of a second) when one more starts. About 40 oscillators at
   // the worst, where the old plink's worst was about 30. Only a long bloom of food reaches it.
   const RING_MAX = 10; let ringing = [];
-  const OW_LEAD = { w: 'sawtooth', w2: 'square', g: .06, cut: 3200, det: 7, glide: .05, vib: 12, reg: 74 };
+  // The lead (the hunt's tune, the rise, the flip, the recipe runs), one voice for every scale. Darker since 2026-12-04
+  // (Bob, after the album: "the lead needs to not be so bright in all of them"). It was a saw and a square through a
+  // 3.2 kHz filter, and the hunt played the tune an octave up (`high`), so its notes sat at 1-2 kHz for the whole hunt
+  // (STAR's reached B6). Now a saw and a triangle through LEAD_CUT, less vibrato, and no octave lift (lift: octaves the
+  // climax raises the tune; the harmony under its second half stays). The lead alone in the hunt, QUARK / NUCLEUS / STAR:
+  // energy above 2 kHz -8 / -9 / -7 dB of the whole -> -17 / -18 / -16, above 4 kHz -19 / -21 / -18 -> -33 / -35 / -33,
+  // its level the same on QUARK and NUCLEUS (g .06 -> .066 makes up for the filter).
+  const OW_LEAD = { w: 'sawtooth', w2: 'triangle', g: .066, cut: 1900, q: .8, det: 6, glide: .05, vib: 10, reg: 74, lift: 0 };
   const OW_DEF = { play: true, lead: OW_LEAD, duck: .5, b0: 'l...l...l...l...', h0: '..x...x...x...x.', gun: { ratio: 2, index: 1.6, len: .12 }, food: { ratio: 3.5, index: 1.5, len: .26 } };
   const OW_RIFF = 'x.x...x.x.x...x.';   // the weapon's riff where a row has none
   const OW_APEX = 1.35, OW_APEX_PHONE = 1.35;   // the apex fight's beat and bass (owApex), on top of the scale's own trim; the second on the phone setting too
@@ -187,21 +194,43 @@ export const Mus = (() => {
       gun: { ratio: 1, index: 3, len: .06 }, food: { ratio: 1.41, index: 1.2, len: .2 } },
     SWARM: { vol: -1.2, volPhone: 5.6, riff: 'x..x..x.x.....x.', beat: { k: 'x..x......x.....', s: '....x.......x...', h: 'xxfxxxfxxxfxxxfx', o: '..........f.....', b: 'r.rr.r.or.rr.rof', kr: 1.08 },   // busy hats, a restless bass
       gun: { ratio: 3, index: 2.5, len: .08 }, food: { ratio: 2, index: 1.8, len: .2 } },
-    ORGANISM: { vol: 2.5, volPhone: 6.8, riff: 'x...x.x...x.x...', beat: { k: 'x.........x.....', s: '....x.......x...', h: 'f.x.f.x.f.x.f.x.', o: '', b: 'r...h...f...h...r...h...f...o...' },   // a walking bass
+    // ORGANISM (2026-12-04, Bob: "lets make organism different. like our other songs. sounds doppy"). It was the
+    // happy one: F major pentatonic over F, Bb, D, C, a bass walking root-third-fifth-third in quarter notes at 100 bpm,
+    // two kicks a bar, and a tune going up and down the pentatonic like a nursery rhyme. Now it sits on the relative
+    // minor: the same five notes over Dm7 · Bbmaj7 · F · Csus2 (chords and bass by hand, as CELL's), so the tune and
+    // everything you play read as D minor pentatonic. 112 bpm; a kick that fills in to four on the floor from the full
+    // section on; the bass in driving eighths with an octave lift; a new tune around D (theme). ?classic keeps the old one.
+    ORGANISM: { vol: 0, volPhone: 6, bpm: 112, riff: 'x...x.x...x.x...', theme: '4 . 4 5 . 4 . 3 4 - - . 2 - 3 -   4 . 4 5 . 4 . 6 7 - 6 - 5 - 4 -',
+      chords: [[12, 16, 19, 21], [12, 16, 17, 21], [12, 14, 16, 19], [14, 19, 21, 26]], bass: [-3, -7, 0, -5],
+      beat: { k: 'x...f.x.x...f...', s: '....x.......x...', h: 'x.xgx.xgx.xgx.xg', o: '......f.......f.', b: 'r.r.r.o.r.r.r.o.' },
       gun: { ratio: 1, index: 1, len: .16 }, food: { ratio: 1, index: 1.2, len: .3 } },
-    // Highway: heavier, driving
+    // Highway: heavier, driving (PLANET, STAR and GALAXY: see the note over PLANET)
     LATTICE: { vol: 0, volPhone: 6.8, riff: 'x.x.....x.x.x...', beat: { k: 'x.....x.x.......', s: '....x.......x...', h: 'x.f.x.f.x.f.x.f.', o: '..............f.', b: 'r.r.o.r.r.r.o.r.' },
       gun: { ratio: 4, index: 1.2, len: .15 }, food: { ratio: 5, index: 1, len: .3 } },
     SERPENT: { vol: 1.2, volPhone: 7.4, riff: 'x..x....x..x.x..', beat: { k: 'x..x....x..x....', s: '....x.......x..g', h: 'f.f.f.f.f.f.f.f.', o: '......x.......x.', b: 'r..r..o.r..r..f.', kr: .92 },   // slinky
       gun: { ratio: 2, index: 2.4, len: .12 }, food: { ratio: 3, index: 1.4, len: .28 } },
     VORTEX: { vol: 0.9, volPhone: 5.6, riff: 'x...x.x.x...x.x.', beat: { k: 'x.......x.x.....', s: '....x.......x...', h: 'ffgfffgfffgfffgf', o: '..x...x...x...x.', b: 'r...r.o...r.r.o.', kr: .92 },
       gun: { ratio: .5, index: 3, len: .12 }, food: { ratio: 3.5, index: 1.4, len: .28 } },
-    PLANET: { vol: 1.2, volPhone: 6.8, riff: 'x.....x.x.......', beat: { k: 'x.........x.x...', s: '........x.......', h: 'x.f.x.f.x.f.x.f.', o: '', b: 'l.......r.r.o...', kr: .82, sr: .85 }, b0: 'l.......l.......', h0: '....x.......x...',   // half time, the heaviest
+    // The last three (2026-12-04, Bob after the album: "i really like quark and its energy. nuleus has good melody.
+    // planet star galaxy need to be changed"). They were the half-time ones: 84, 74 and 62 bpm backbeats, a kick or
+    // two a bar, long bass roots, and tunes of 7, 7 and 4 long notes. Now each drives like QUARK (a kick on every
+    // beat, a bass in 16ths or 8ths, a backbeat snare) at its own tempo, and each has a tune of its own in NUCLEUS's
+    // shape: a short figure with a rhythm, said twice, the second time with a different ending (theme: the Outrun
+    // set's own; ?classic keeps the row's slow one). Same keys, modes and chords as before. No more hold: 2.
+    //  PLANET 120: the heavy one. A galloping bass (1 . & a), a low kick and snare; the tune leaps a fifth and walks down.
+    //  STAR 132: the anthem. Straight eighths in the bass, open hats off the beat; the tune climbs the chord to the octave.
+    //  GALAXY 126: the finale. The bass bounces root and octave in 16ths; the tune falls like glass through the Lydian fourth.
+    // Trims by autolevel() on test/outrun.html, as for the others. The notes you play against the beat (phone band,
+    // Roaming / Fight): PLANET -5.9 / -3.1, STAR -3.8 / -0.9, GALAXY -3.4 / +0.2 dB (QUARK -7.4 / -4.2, VORTEX -2.6 / +0.9),
+    // so noteG and apexG, which made up for the sparse beats' big trims, are gone from STAR and GALAXY.
+    PLANET: { vol: -3.8, volPhone: 6, bpm: 120, riff: 'x.....x.x...x...', theme: '0 . 4 . 4 3 2 . 0 - - . . . 2 .   0 . 4 . 4 6 5 . 4 - - - . . . .',
+      beat: { k: 'x...x...x...x.c.', s: '....x.......x...', h: 'f.xff.xff.xff.xf', o: '', b: 'r.rrr.rrr.rrr.ro', kr: .82, sr: .85 },
       gun: { ratio: 1, index: 2.6, len: .14 }, food: { ratio: 2, index: 1.5, len: .3 } },
-    // Sunset: slow and vast (half time, written at double tempo)
-    STAR: { apexG: 0.85, vol: 2.2, volPhone: 9.4, riff: 'x...x...x.......x...x.....x.....', noteG: .8, bpm: 148, hold: 2, beat: { k: 'x...........x.......x...........', s: '................x...............', h: 'x.f.x.f.x.f.x.f.', o: '', b: 'l.......r...o...l.......r...f...', sr: .8 }, b0: 'l...............', h0: '....x.......x...',
+    STAR: { vol: -0.9, volPhone: 9.2, bpm: 132, riff: 'x...x...x.....x.', theme: '0 . 2 . 4 - - 2 4 . 5 . 4 - - .   0 . 2 . 4 - - 4 7 - 6 - 5 - 4 -',
+      beat: { k: 'x...x...x...x...', s: '....x.......x..g', h: 'x.xfx.xfx.xfx.xf', o: '..f...f...f...f.', b: 'r.r.r.r.r.r.f.o.' },
       gun: { ratio: 2, index: 1.2, len: .2 }, food: { ratio: 3.5, index: 1.3, len: .35 } },
-    GALAXY: { apexG: 0.85, vol: 2.8, volPhone: 9.8, riff: 'x.....x.....x...x.......x.......', noteG: .75, bpm: 124, hold: 2, beat: { k: 'x.........x.....x...............', s: '................x...............', h: 'x...x...x...x...', o: '............f...', b: 'l...........r...l.......o.......', kr: .88, sr: .75 }, b0: 'l...............', h0: '....x.......x...',
+    GALAXY: { vol: -2, volPhone: 7, bpm: 126, riff: 'x..x..x...x..x..', theme: '7 . 6 . 4 . 3 . 4 - - . 2 - - .   7 . 6 . 4 . 3 . 4 - 6 - 7 - - -',
+      beat: { k: 'x...x...x...x...', s: '....x.......x...', h: 'ffxfffxfffxfffxf', o: '..............f.', b: 'rorororororororo' },
       gun: { ratio: 3.5, index: 1, len: .25 }, food: { ratio: 4, index: 1, len: .4 } },
   };
   SCALES.forEach(r => { if (OW_ROWS[r.name]) r.ow = { ...OW_DEF, ...OW_ROWS[r.name] }; });
@@ -266,13 +295,15 @@ export const Mus = (() => {
   }
   const themeCache = new WeakMap();
   function themeOf(sp, i) {
-    let T = themeCache.get(sp);
+    const O = owRow(sp), str = (O && O.theme) || sp.theme || DEF_THEME;   // ow.theme: the Outrun set's own tune (?classic keeps the row's)
+    let C = themeCache.get(sp); if (!C) themeCache.set(sp, C = new Map());
+    let T = C.get(str);
     if (!T) {
-      let notes = parseTheme(sp.theme || DEF_THEME);
+      let notes = parseTheme(str);
       if (i >= HAND) notes = mutate(notes, hashStr(sp.name + ':' + sp.root + ':' + sp.bpm));
       const slots = Array(32).fill(null); notes.forEach(x => { slots[x.s] = x; });
       T = { notes, slots, last: notes[notes.length - 1], heads: new Set(notes.slice(0, 3)) };
-      themeCache.set(sp, T);
+      C.set(str, T);
     }
     return T;
   }
@@ -825,7 +856,7 @@ export const Mus = (() => {
         let dd = x.d, o = V.owLo;
         if (v === 'seq') dd += n > 6 ? 2 : 1;
         if (v === 'answer' && x === T.last) dd = n * Math.round(dd / n);
-        if (v === 'high') o += 12;
+        if (v === 'high') o += 12 * (O.lead.lift ?? 1);
         const mm = b + o + deg(m, dd), len = Math.max(.1, x.len * d * .95);
         if (v === 'head') ring(st.bell, t, mm + 12, { g: O.bellG ?? .035, ratio: 3.5, index: 2.2, len: .35 });
         else {
