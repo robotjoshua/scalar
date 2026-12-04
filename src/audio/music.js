@@ -10,7 +10,7 @@
 // Mixed for a phone speaker: bass and kick go through a saturator so their harmonics carry where the
 // speaker can't play the fundamental, pads sit an octave higher, and a limiter brings the level up.
 // ------------------------------------------------------------------ generative music
-import { renderChords, renderKit, renderNotes, playBuf, bassNote, leadNote, fmNote, bellNote } from './synth.js';
+import { renderChords, renderKit, renderNotes, playBuf, bassNote, leadNote, fmNote, bellNote, synthNote } from './synth.js';
 import { makeStudio } from './fx.js';
 // OUTRUN (2026-12-03, Bob picked the Outrun sound world; plan: ../plans/sound-overhaul-outrun.md). Being built a step at
 // a time behind a switch: `?outrun` in the URL (or Mus.outrun(true)) plays a scale row's `ow` score where it has one
@@ -159,7 +159,12 @@ export const Mus = (() => {
   //  measured against today's score by test/outrun.html (autolevel()).  chords / bass: only where written by hand (CELL);
   //  otherwise they come from the row's own mode and bar roots (owHarm), so generated scales get them too.
   // Every bell note the game plays (synth.js bellNote: the glass bell Bob picked 2026-12-03, in place of the FM plink).
-  const ring = (out, t, m, o) => bellNote(ac, out, t, m, o);
+  // BELL.kind (2026-12-04, Bob: "can we do something with the glass bells. lead synth?"): 'glass', or a lead-synth voice
+  // (synth.js synthNote: 'lead', 'pluck', 'square'), auditioned on test/lead.html (`Mus._bell`). The synth voices go to
+  // the lead's part (its echo and hall), the glass to the bell's.
+  const BELL = { kind: 'square', every: 4 };   // Bob's pick 2026-12-04: "square and mono"
+  const ring = (out, t, m, o) => BELL.kind === 'glass' ? bellNote(ac, out, t, m, o) : synthNote(ac, studio && out === studio.pBell ? studio.pLead : out, t, m, BELL.kind, { ...o, lfo: studio && studio.vib });
+  let monoPrev = null, monoT = -9;   // food on the mono lead glides from the last food note (within a phrase)
   // Food can come a 16th apart and a glass bell rings about 2.5 s on four oscillators: at most RING_MAX food notes
   // ring at once, and the oldest is faded out (a fiftieth of a second) when one more starts. About 40 oscillators at
   // the worst, where the old plink's worst was about 30. Only a long bloom of food reaches it.
@@ -459,7 +464,7 @@ export const Mus = (() => {
       const t = i / sr; ph += 2 * Math.PI * (50 + 130 * Math.exp(-t * 30)) / sr;
       d[i] = Math.sin(ph) * Math.exp(-t * 8) * .8 + Math.sin(ph * 2.02) * Math.exp(-t * 18) * .25
         + Math.sin(2 * Math.PI * 230 * t) * Math.exp(-t * 30) * .3                              // the knock, ~230 Hz
-        + Math.sin(2 * Math.PI * 1150 * t) * Math.exp(-t * 110) * .22 * Math.min(1, t / .0003)   // a clean tonal beater a phone speaker plays
+        + Math.sin(2 * Math.PI * 1380 * t) * Math.exp(-t * 110) * .22 * Math.min(1, t / .0003)   // a clean tonal beater a phone speaker plays (1150 until 2026-12-04: 5× the knock, a major third, wrong in a minor key; 6× is a fifth)
         + (Math.random() * 2 - 1) * Math.exp(-t * 400) * .08 * Math.min(1, t / .0005);         // a soft click, faded in
     }
     { let pk = 0; for (const v of d) pk = Math.max(pk, Math.abs(v)); for (let i = 0; i < d.length; i++) d[i] *= .95 / pk; }
@@ -687,7 +692,26 @@ export const Mus = (() => {
   const hat = (t, g, out, open = 1) => drum(hatBuf, t, g, 6500, out, open > 1 ? .9 : 1.05);
   const snare = (t, g, out) => drum(snareBuf, t, g, 140, out);
   const crash = (t, g, out) => drum(crashBuf, t, g, 3500, out);
-  function kick(t, g = 1, out = LB.apexKick, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = rate; e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
+  // The drums in tune (2026-12-04, Bob: "nucleus has an off key instrument in the back"). The kit's tonal parts were at
+  // fixed pitches: the kick's knock at 230 Hz (A#, a semitone under NUCLEUS's B, on every beat of its four on the floor),
+  // the snare's body settling at 170 Hz, the toms on G, D and A. Against the 14 keys that put the knock off key on 5
+  // scales, the snare on 4 and the toms on 5. Now each is played at the rate that lands it in the scale: the knock on the
+  // nearest root or fifth, the snare on the nearest root, third or fifth, each tom on the nearest note of the mode
+  // (following key changes and the apex ratchet). A row's kr / sr still say where to look (230 × kr, 170 × sr).
+  const TUNE = { on: true };   // test hook (Mus._tune): off plays the kit at its old fixed pitches, for a comparison
+  function inTune(f, degs) {
+    if (!TUNE.on) return 1;
+    const r = base() + apexRat, m = 69 + 12 * Math.log2(f / 440); let best = m, bd = 99;
+    for (const dg of degs) for (let o = -4; o <= 4; o++) { const x = r + dg + 12 * o; if (Math.abs(x - m) < bd) { bd = Math.abs(x - m); best = x; } }
+    return 2 ** ((best - m) / 12);
+  }
+  const fifthOf = () => S().mode.includes(7) ? [0, 7] : [0];
+  const kickRate = (k = 1) => k * inTune(230 * k, fifthOf());
+  const snRate = (k = 1) => { const md = S().mode; return k * inTune(170 * k, [0, md[2], ...(md.includes(7) ? [7] : [])]); };
+  const TOM_F = [196, 147, 110];
+  const tomRate = i => inTune(TOM_F[i], S().mode);
+  const tomHit = (i, out, t, g) => playBuf(ac, owKit.toms[i], out, t, g, tomRate(i));
+  function kick(t, g = 1, out = LB.apexKick, rate = 1) { const s = ac.createBufferSource(), e = ac.createGain(); s.buffer = kickBuf; s.playbackRate.value = kickRate(rate); e.gain.value = g; s.connect(e); e.connect(out); s.start(t); }
   // a noise band that swells up and back down over dur, filter sweeping with it (wind, risers)
   function swell(t, dur, g, f0, f1, peak = .5, out = cur) {
     const s = ac.createBufferSource(), f = ac.createBiquadFilter(), e = ac.createGain();
@@ -811,7 +835,7 @@ export const Mus = (() => {
     const st = studio, K = STING.bridge;
     if (i % 4 === 0) { kick(t, .3 * K, st.drums); if (owKit) playBuf(ac, owKit.click, st.drums, t, .4 * K); }
     if (i >= 8 || i % 2 === 0) hat(t, (.05 + .003 * i) * K, st.drums);
-    if (i >= 8 && owKit) { const tom = [0, -1, 0, -1, 1, 1, 2, 2][i - 8]; if (tom >= 0) playBuf(ac, owKit.toms[tom], st.drums, t, (.26 + .025 * (i - 8)) * K); }
+    if (i >= 8 && owKit) { const tom = [0, -1, 0, -1, 1, 1, 2, 2][i - 8]; if (tom >= 0) tomHit(tom, st.drums, t, (.26 + .025 * (i - 8)) * K); }
     if (i === 0) swell(t, 16 * d, .03 * K, 500, 5000, .97, st.drums);
     if (i === 15) owLand(t + d);
   }
@@ -840,11 +864,11 @@ export const Mus = (() => {
       } else {
         let g = lv(kc);
         if (g) { kick(t, (k === 1 ? .28 : .34) * g, st.drums, kr); if (owKit) playBuf(ac, owKit.click, st.drums, t, (O.clickG ?? .5) * g); st.duck(t, O.duck ?? .5, d * 3); }
-        g = lv(at(B.s || '....x.......x...')); if (g && owKit) playBuf(ac, owKit.snare, st.drums, t, (O.snareG ?? .85) * (k === 1 ? .8 : 1) * g, B.sr || 1);
+        g = lv(at(B.s || '....x.......x...')); if (g && owKit) playBuf(ac, owKit.snare, st.drums, t, (O.snareG ?? .85) * (k === 1 ? .8 : 1) * g, snRate(B.sr || 1));
         g = lv(at(B.o)); if (g) hat(t, (.08 + .04 * inten) * g, st.drums, 2);
         g = lv(at(B.h)); if (g) hat(t, .04 * g, st.drums);
         if (k >= 2 && p === 0 && q === 0) crash(t, .07, st.drums);
-        if (p === 7 && q >= 12 && owKit) { if (k >= 2) playBuf(ac, owKit.toms[[0, 1, 1, 2][q - 12]], st.drums, t, .28); else if (q === 14) playBuf(ac, owKit.snare, st.drums, t, .05); }
+        if (p === 7 && q >= 12 && owKit) { if (k >= 2) tomHit([0, 1, 1, 2][q - 12], st.drums, t, .28); else if (q === 14) playBuf(ac, owKit.snare, st.drums, t, .05, snRate()); }
         if (k >= 2 && p === 7 && q === 0) swell(t, 16 * d, .025, 500, 4000, .95, st.drums);
       }
     }
@@ -905,7 +929,7 @@ export const Mus = (() => {
     }
     if (apexStage === 3) { apexRat = 0; return owStep(s, t, q, p, d, true); }
     const own = APEX.own;
-    if (q >= 12 && owKit && !prey && apexAt(bt + (16 - q) * d) > apexStage && !(own && apexStage >= 1 && p === 7)) playBuf(ac, owKit.toms[[0, 1, 1, 2][q - 12]], st.drums, t, .3 * G);   // a fill into the next stage (the scale's beat has its own at the end of a phrase)
+    if (q >= 12 && owKit && !prey && apexAt(bt + (16 - q) * d) > apexStage && !(own && apexStage >= 1 && p === 7)) tomHit([0, 1, 1, 2][q - 12], st.drums, t, .3 * G);   // a fill into the next stage (the scale's beat has its own at the end of a phrase)
     if (apexStage === 0) {
       apexRat = 0;
       if (own) {
@@ -934,7 +958,7 @@ export const Mus = (() => {
     if (q % 4 === 0) { kick(t, (hard ? .36 : .3) * G, st.drums, B.kr || 1); if (owKit) playBuf(ac, owKit.click, st.drums, t, .5 * G); }
     if (q % 4 === 2) hat(t, (hard ? .09 : .07) * G, st.drums, 2);
     if (hard && q % 2 === 1) hat(t, .035 * G, st.drums);
-    if (hard && q % 8 === 4 && owKit) playBuf(ac, owKit.snare, st.drums, t, .8 * G, B.sr || 1);
+    if (hard && q % 8 === 4 && owKit) playBuf(ac, owKit.snare, st.drums, t, .8 * G, snRate(B.sr || 1));
     const oe = owBpm() < 95 ? 1 : 2;
     if (s % oe === 0 && V.owN) {
       const o = [0, 0, 12, 0, H.fifth[bar], 0, H.sev[bar], 12][(s / oe | 0) % 8];
@@ -970,13 +994,17 @@ export const Mus = (() => {
   function where(ts) { const back = Math.ceil((nextT - ts) / spb() - 1e-3), s = ((step - back) % 128 + 128) % 128; return { q: s % 16, p: (s / 16 | 0) % 8 }; }
   const jamRate = J => 2 ** ((base() - J.owBase + apexRat) / 12);   // apexRat: the apex fight's ratchet lifts every played note with it
   function jamFood(J, note) {   // note: the place in the tune a trail's food carries (game.js foodTrail); loose food carries on from the last one
-    const ts = slot('food'); if (ts == null) return;
+    // a synth voice plays food at most every BELL.every 16ths (4 = once a beat, Bob's pick after "too many notes"); the rest are silent
+    const ts = slot('food', BELL.kind === 'glass' ? 1 : BELL.every); if (ts == null) return;
     if (note != null) pickRun = note; else if (ts - pickLast > 2.2) pickRun = 0;
     pickLast = ts;
     const T = J.T, x = T.notes[pickRun++ % T.notes.length];
     const F = J.ow.food || OW_DEF.food;
-    ringing = ringing.filter(v => v.end > ts); if (ringing.length >= RING_MAX) ringing.shift().cut(ts);
-    ringing.push(ring(studio.pBell, ts, base() + apexRat + J.owLo + deg(J.sp.mode, x.d), { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: pickRun % 2 ? -.25 : .25 }));
+    const m = base() + apexRat + J.owLo + deg(J.sp.mode, x.d), mono = BELL.kind === 'lead' || BELL.kind === 'square';
+    ringing = ringing.filter(v => v.end > ts);
+    if (mono) { for (const v of ringing) v.cut(ts); ringing = []; } else if (ringing.length >= RING_MAX) ringing.shift().cut(ts);   // the mono lead: one note at a time
+    const prev = mono && ts - monoT < .9 ? monoPrev : null; monoPrev = m; monoT = ts;
+    ringing.push(ring(studio.pBell, ts, m, { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: mono ? 0 : pickRun % 2 ? -.25 : .25, prev }));
   }
   // Your weapon (2026-12-03, Bob: the weapons need to be "less constant"): held fire no longer sounds every shot. It plays
   // the scale's riff (ow.riff, 16ths like the beat's patterns): a shot sounds on the next step the riff marks, if that is
@@ -1018,7 +1046,7 @@ export const Mus = (() => {
     const ts = slot('crack', 4) ?? now(), d = spb(), ch = J.owH.chords[owCi(where(ts).p)], k = (J.ow.noteG ?? 1) * STING.crack, b = base() + apexRat + J.owArp + 12;
     crash(ts, .12, studio.pPerc); kick(ts, .35, studio.pPerc);
     [...ch].reverse().forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; ring(studio.pBell, ts + i * d / 2, m, { g: .05 * k, ratio: 3.5, index: 2.2, len: .3, pan: i % 2 ? .4 : -.4 }); });
-    if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .32 - i * .04));
+    if (owKit) [0, 1, 2].forEach(i => tomHit(i, studio.pPerc, ts + (i + 1) * d, .32 - i * .04));
   }
   function jamRun(J, name, n, bell) {
     const ts = slot(name, 4); if (ts == null) return;
@@ -1053,7 +1081,7 @@ export const Mus = (() => {
     kick(ts, .4 * F, studio.pPerc); crash(ts, .1 * F, studio.pPerc);
     for (let i = 0; i < 6; i++) leadNote(ac, studio.pLead, ts + i * d, b + ch[i % ch.length] + 12 * (i / ch.length | 0), d * .9, { ...L, g: L.g * k, glide: 0, lfo: studio.vib });
     swell(ts, 7.5 * d, .035 * F, 700, 4000, .93, studio.pPerc);
-    if (owKit) [0, 1].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (6 + i) * d, .3 * F));
+    if (owKit) [0, 1].forEach(i => tomHit(i, studio.pPerc, ts + (6 + i) * d, .3 * F));
     leadNote(ac, studio.pLead, tc, b + ch[6 % ch.length] + 12 * (6 / ch.length | 0), d * 4, { ...L, g: L.g * k * 1.1, glide: 0, lfo: studio.vib });   // the run's next note, held (it was the chord stab)
     crash(tc, .14 * F, studio.pPerc); kick(tc, .45 * F, studio.pPerc);
     stingUntil = tc + .5;
@@ -1061,7 +1089,7 @@ export const Mus = (() => {
   function jamKill(J) {
     const d = spb(), ts = slot('kill', 8) ?? now(), ch = J.owH.chords[owCi(where(ts).p)], K = STING.kill, k = (J.ow.noteG ?? 1) * K, b = base() + apexRat + J.owArp + 12, tc = ts + 4 * d;
     crash(ts, .16 * K, studio.pPerc); kick(ts, .5 * K, studio.pPerc);
-    if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .3 * K));
+    if (owKit) [0, 1, 2].forEach(i => tomHit(i, studio.pPerc, ts + (i + 1) * d, .3 * K));
     crash(tc, .1 * K, studio.pPerc); kick(tc, .3 * K, studio.pPerc);
     ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; ring(studio.pBell, tc + i * .012, m, { g: .055 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
     stingUntil = tc + .6;
@@ -1174,6 +1202,8 @@ export const Mus = (() => {
     outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
     get outrunOn() { return owOn; },
     _jam: JAM,   // test hook: { snap } (see jam())
+    _bell: BELL,   // test hook: { kind } the voice of every bell note (test/lead.html)
+    _tune: TUNE,   // test hook: { on } the drums in tune with the scale (off: the old fixed pitches)
     _apex: APEX,   // test hook: { own } (see owApex)
     _sting: STING, _ticks: TICK,   //  test hook: the hits' and stingers' levels
     _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
