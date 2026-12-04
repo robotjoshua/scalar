@@ -10,7 +10,7 @@
 // Mixed for a phone speaker: bass and kick go through a saturator so their harmonics carry where the
 // speaker can't play the fundamental, pads sit an octave higher, and a limiter brings the level up.
 // ------------------------------------------------------------------ generative music
-import { renderChords, renderKit, renderNotes, playBuf, bassNote, leadNote, fmNote } from './synth.js';
+import { renderChords, renderKit, renderNotes, playBuf, bassNote, leadNote, fmNote, bellNote } from './synth.js';
 import { makeStudio } from './fx.js';
 // OUTRUN (2026-12-03, Bob picked the Outrun sound world; plan: ../plans/sound-overhaul-outrun.md). Being built a step at
 // a time behind a switch: `?outrun` in the URL (or Mus.outrun(true)) plays a scale row's `ow` score where it has one
@@ -158,6 +158,12 @@ export const Mus = (() => {
   //  a sparse beat's trim would lift them too far.  apexG: the apex fight's beat and bass, where a scale's trim leaves it off the rest.  vol / volPhone: level trims (dB),
   //  measured against today's score by test/outrun.html (autolevel()).  chords / bass: only where written by hand (CELL);
   //  otherwise they come from the row's own mode and bar roots (owHarm), so generated scales get them too.
+  // Every bell note the game plays (synth.js bellNote: the glass bell Bob picked 2026-12-03, in place of the FM plink).
+  const ring = (out, t, m, o) => bellNote(ac, out, t, m, o);
+  // Food can come a 16th apart and a glass bell rings about 2.5 s on four oscillators: at most RING_MAX food notes
+  // ring at once, and the oldest is faded out (a fiftieth of a second) when one more starts. About 40 oscillators at
+  // the worst, where the old plink's worst was about 30. Only a long bloom of food reaches it.
+  const RING_MAX = 10; let ringing = [];
   const OW_LEAD = { w: 'sawtooth', w2: 'square', g: .06, cut: 3200, det: 7, glide: .05, vib: 12, reg: 74 };
   const OW_DEF = { play: true, lead: OW_LEAD, duck: .5, b0: 'l...l...l...l...', h0: '..x...x...x...x.', gun: { ratio: 2, index: 1.6, len: .12 }, food: { ratio: 3.5, index: 1.5, len: .26 } };
   const OW_RIFF = 'x.x...x.x.x...x.';   // the weapon's riff where a row has none
@@ -765,7 +771,7 @@ export const Mus = (() => {
   // scale's notes were still rendering). Now that bar is a bridge at the new tempo with no pitches of its own, under
   // the rise's run up the new mode: kick on the beat, hats in 8ths then 16ths, toms falling through the last two beats,
   // a riser the whole way; then the new scale lands on its downbeat: crash, kick and its first chord on bells (the
-  // chord stab under them went with the rest, see jamEat).
+  // chord stab under them went with the rest, see the note over jamCrack).
   // And it opens on its groove (`welcome`, in nextSection) until the level's own intensity reaches it: straight into
   // the sparse section the level fell 10 dB after the landing (PLANET into STAR, 25), which still read as the music
   // ending. The sparse section is now only the start of a run and the start of a scale you were sent back to.
@@ -781,7 +787,7 @@ export const Mus = (() => {
   function owLand(t) {
     const V = voice, K = STING.land, k = (V.ow.noteG ?? 1) * K, ch = V.owH.chords[0], b = base() + V.owArp + 12;
     crash(t, .1 * K, studio.pPerc); kick(t, .4 * K, studio.pPerc); if (owKit) playBuf(ac, owKit.click, studio.pPerc, t, .5 * K);
-    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, t + i * .012, m, { g: .055 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
+    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; ring(studio.pBell, t + i * .012, m, { g: .055 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
   }
   function owStep(s, t, q, p, d, hunt, fk) {   // hunt: the apex fight's last stage (owApex), the climax with the tune on the lead; fk: a section the fight asks for
     const sp = S(), O = sp.ow, V = voice, st = studio, H = V.owH, bar = owCi(p), b = base() + apexRat, k = hunt ? 3 : fk ?? sec, m = sp.mode, n = m.length, P = O.parts || {}, B = O.beat || {};
@@ -821,7 +827,7 @@ export const Mus = (() => {
         if (v === 'answer' && x === T.last) dd = n * Math.round(dd / n);
         if (v === 'high') o += 12;
         const mm = b + o + deg(m, dd), len = Math.max(.1, x.len * d * .95);
-        if (v === 'head') fmNote(ac, st.bell, t, mm + 12, { g: O.bellG ?? .035, ratio: 3.5, index: 2.2, len: .35 });
+        if (v === 'head') ring(st.bell, t, mm + 12, { g: O.bellG ?? .035, ratio: 3.5, index: 2.2, len: .35 });
         else {
           leadNote(ac, st.lead, t, mm, len, { ...O.lead, g: O.lead.g * (hunt ? .75 : 1), lfo: st.vib }, owPrev); owPrev = mm;
           if (v === 'high' && p >= 4) leadNote(ac, st.lead, t, b + o + deg(m, dd - (n > 6 ? 2 : 1)), len, { ...O.lead, g: O.lead.g * (hunt ? .38 : .5), glide: 0, lfo: st.vib });
@@ -902,12 +908,11 @@ export const Mus = (() => {
   //  food = the scale's tune, one note a food, on an FM bell. Food lies in trails, one phrase of the tune each, and a
   //  trail's food plays its own note; loose food carries on from there (a pause starts the tune again)
   //  your weapon = the scale's riff up the bar's chord; held fire sounds only on the riff's steps (jamGun)
-  //  a shot landing = a hi-hat tick (an escort's a little louder, a weak point hit a harder tick with a click) · eating = a gulp:
-  //  a thump, the low tom bent down and two quick plucks up the bar's chord
+  //  a shot landing = a hi-hat tick (an escort's a little louder, a weak point hit a harder tick with a click) · eating makes no sound (see below)
   //  recipe piece / power-up / species caught = a run up the bar's chord, in 16ths
   //  the apex fight (owApex) is the scale's own beat. The apex itself makes no sound (Bob, 2026-12-03: "lets just remove
   //  them. don't think we need them"): a hit on a weak point ticks like any shot landing, a weak point breaking is jamCrack
-  //  hits and stingers: jamHit, jamModeRun (rise, warp), jamFlip, jamKill · your dash: jamDash
+  //  stingers: jamModeRun (rise, warp), jamFlip, jamKill · your dash: jamDash · being hit makes no sound (see below)
   const JAM = { snap: true };   // test hook (Mus._jam): snap off plays every note the moment it happens
   let jamLast = {};
   // jamV: the Outrun voice even while its notes are still rendering (the moment after a scale change): enough for the
@@ -932,7 +937,8 @@ export const Mus = (() => {
     pickLast = ts;
     const T = J.T, x = T.notes[pickRun++ % T.notes.length];
     const F = J.ow.food || OW_DEF.food;
-    fmNote(ac, studio.pBell, ts, base() + apexRat + J.owLo + deg(J.sp.mode, x.d), { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: pickRun % 2 ? -.25 : .25 });
+    ringing = ringing.filter(v => v.end > ts); if (ringing.length >= RING_MAX) ringing.shift().cut(ts);
+    ringing.push(ring(studio.pBell, ts, base() + apexRat + J.owLo + deg(J.sp.mode, x.d), { g: (J.ow.foodG ?? .05) * (J.ow.noteG ?? 1), ratio: F.ratio, index: F.index, len: F.len, pan: pickRun % 2 ? -.25 : .25 }));
   }
   // Your weapon (2026-12-03, Bob: the weapons need to be "less constant"): held fire no longer sounds every shot. It plays
   // the scale's riff (ow.riff, 16ths like the beat's patterns): a shot sounds on the next step the riff marks, if that is
@@ -961,19 +967,19 @@ export const Mus = (() => {
   // anothying. sounds like steve winwoods"). The bar's chord on gated saws, cut dead after a fifth of a second (jamStab),
   // was the eat, the weak point breaking, the end of the flip, the kill and the landing after a scale change: one
   // synth-brass stab on everything. It is gone, and each of the five has its own shape:
-  //  eat: a gulp. A thump, the low tom bent down, and two quick plucks up the bar's chord (its lowest note, then its third one)
+  //  eat: (was a gulp: a thump, the low tom bent down, two quick plucks up the bar's chord. Removed, see below)
   //  a weak point breaks: a crash and a kick, bells falling down the bar's chord like shards, and the toms falling away
   //  flip: the lead's run up the chord ends on its next note, held (jamFlip) · kill and landing: the bells alone (jamKill, owLand)
-  function jamEat(J) {
-    const ts = slot('eat', 2); if (ts == null) return;
-    const ch = J.owH.chords[owCi(where(ts).p)], g = (J.ow.gunG ?? .125) * (J.ow.noteG ?? 1) * STING.eat;
-    kick(ts, .3, studio.pPerc); if (owKit) bend(owKit.toms[2], studio.pPerc, ts, .3 * STING.eat, 1.25, .72, .13);
-    [ch[0], ch[Math.min(2, ch.length - 1)]].forEach((x, n) => playBuf(ac, J.owN.get('a' + (J.owBase + x + J.owArp)), studio.pArp, ts + n * .06, g * (n ? 1 : .8), jamRate(J), n ? .2 : -.2));
-  }
+  // No eat and no hit sound (2026-12-03, Bob, after hearing the album: "lets take out the hit sounds", "and eat", "there
+  // is a thud i keep hear on nucleaus at 0:19", which was the eat's kick and low tom; then "take them out of the game
+  // too"). Both were a thud (a kick and the low tom) with a few notes on top, at once or on the next 16th, over a beat
+  // that already has a kick. In the Outrun set Mus.eat() and Mus.hit() are silent, from the first moment (jamV, not jam:
+  // the calm pop-pop must not sound while a scale's notes are still rendering). ?classic keeps its own. The kill keeps
+  // its bells, crash and toms (jamKill); only the eat that sounded with it is gone.
   function jamCrack(J) {
     const ts = slot('crack', 4) ?? now(), d = spb(), ch = J.owH.chords[owCi(where(ts).p)], k = (J.ow.noteG ?? 1) * STING.crack, b = base() + apexRat + J.owArp + 12;
     crash(ts, .12, studio.pPerc); kick(ts, .35, studio.pPerc);
-    [...ch].reverse().forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, ts + i * d / 2, m, { g: .05 * k, ratio: 3.5, index: 2.2, len: .3, pan: i % 2 ? .4 : -.4 }); });
+    [...ch].reverse().forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; ring(studio.pBell, ts + i * d / 2, m, { g: .05 * k, ratio: 3.5, index: 2.2, len: .3, pan: i % 2 ? .4 : -.4 }); });
     if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .32 - i * .04));
   }
   function jamRun(J, name, n, bell) {
@@ -981,34 +987,25 @@ export const Mus = (() => {
     const O = J.ow, d = spb(), ch = J.owH.chords[owCi(where(ts).p)], b = base() + apexRat, L = O.lead || OW_LEAD;
     for (let i = 0; i < n; i++) {
       const m = b + ch[i % ch.length] + 12 * (i / ch.length | 0) + J.owArp, t = ts + i * d;
-      if (bell) fmNote(ac, studio.pBell, t, m, { g: .05 * (O.noteG ?? 1), ratio: 3.5, index: 2, len: .3, pan: i % 2 ? .3 : -.3 });
+      if (bell) ring(studio.pBell, t, m, { g: .05 * (O.noteG ?? 1), ratio: 3.5, index: 2, len: .3, pan: i % 2 ? .3 : -.3 });
       else leadNote(ac, studio.pLead, t, m, d * .9, { ...L, g: L.g * .9 * (O.noteG ?? 1), glide: 0, lfo: studio.vib });
     }
   }
   // Hits and stingers, OUTRUN · PLAY (2026-12-03, Bob: "now do the hits and stingers in this style"). The studio's own
-  // voices, in the bar's chord or the scale's mode; all but the hit land on the beat's grid.
-  //  you were hit: a thud (kick and the low tom) under a round note that falls an octave onto the tonic. At once, never moved
+  // voices, in the bar's chord or the scale's mode, on the beat's grid.
+  //  you were hit: no sound (removed, see the note over jamCrack)
   //  rise (the apex arrives, a banner, a level event): a run up the mode on the lead in 16ths over a riser, the top note held
   //  warp (the loop wraps): two octaves of the mode on bells over a riser
   //  flip (you are the bigger one now): kick and crash, six notes up the bar's chord, two toms, then the run's next
   //    note held, a crash and a kick two beats on
-  //  kill (the apex is eaten; the eat and the recipe run sound with it): crash, kick and the toms falling, then the
+  //  kill (the apex is eaten; the recipe run sounds with it): crash, kick and the toms falling, then the
   //    bar's chord on bells with a crash and a kick a beat on
-  const STING = { hit: 1.2, rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1, bridge: 1, land: 1.5, eat: 1, crack: 1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
-  const HIT = { kick: .24, tom: .32, note: .085, cut: 1600 };   // (Mus._hit) the thud and the note, times STING.hit
-  function jamHit(J) {
-    const t = now(), k = (J.ow.noteG ?? 1) * STING.hit; let m = base() + apexRat; while (m < 57) m += 12; while (m > 68) m -= 12;
-    // Softened 2026-12-03 (Bob: "hit should be less abrasive"). It was the gated snare at full, the low tom and a bright
-    // saw falling an octave: the loudest sound in the set, and mostly noise and buzz. Now a thud (the kick and the low tom)
-    // under a rounder note, two triangles through a low filter, falling the same octave onto the tonic. No snare.
-    kick(t, HIT.kick * STING.hit, studio.pPerc); if (owKit) playBuf(ac, owKit.toms[2], studio.pPerc, t, HIT.tom * STING.hit, .9);
-    leadNote(ac, studio.pLead, t, m, .2, { w: 'triangle', w2: 'triangle', det: 5, cut: HIT.cut, q: .7, g: HIT.note * k, glide: .16, vib: 0, rel: .08, lfo: studio.vib }, m + 12);
-  }
+  const STING = { rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1, bridge: 1, land: 1.5, crack: 1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
   function jamModeRun(J, name, n, bell) {
     const ts = slot(name, 4) ?? now(), d = spb(), m = J.sp.mode, L = J.ow.lead || OW_LEAD, k = (J.ow.noteG ?? 1) * (bell ? STING.warp : STING.rise), b = base() + apexRat + J.owLo;
     for (let i = 0; i < n; i++) {
       const last = i === n - 1, t = ts + i * d; let mm = b + deg(m, i); while (mm > 98) mm -= 12;
-      if (bell) fmNote(ac, studio.pBell, t, mm, { g: .045 * k, ratio: 3.5, index: 1.8, len: last ? .5 : .22, pan: i % 2 ? .3 : -.3 });
+      if (bell) ring(studio.pBell, t, mm, { g: .045 * k, ratio: 3.5, index: 1.8, len: last ? .5 : .22, pan: i % 2 ? .3 : -.3 });
       else leadNote(ac, studio.pLead, t, mm, last ? d * 4 : d * .9, { ...L, g: L.g * .9 * k, glide: 0, lfo: studio.vib });
     }
     swell(ts, n * d + .1, .03 * (bell ? STING.warp : STING.rise), 500, 4500, .95, studio.pPerc);
@@ -1028,7 +1025,7 @@ export const Mus = (() => {
     crash(ts, .16 * K, studio.pPerc); kick(ts, .5 * K, studio.pPerc);
     if (owKit) [0, 1, 2].forEach(i => playBuf(ac, owKit.toms[i], studio.pPerc, ts + (i + 1) * d, .3 * K));
     crash(tc, .1 * K, studio.pPerc); kick(tc, .3 * K, studio.pPerc);
-    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; fmNote(ac, studio.pBell, tc + i * .012, m, { g: .055 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
+    ch.forEach((x, i) => { let m = b + x; while (m > 96) m -= 12; ring(studio.pBell, tc + i * .012, m, { g: .055 * k, ratio: 3.5, index: 1.6, len: .8, pan: ch.length > 1 ? i / (ch.length - 1) * 1.2 - .6 : 0 }); });
     stingUntil = tc + .6;
   }
   // Your dash, OUTRUN · PLAY (2026-12-03, Bob: "now do dash and bump in this style", then "sounds good"). At once, never
@@ -1133,14 +1130,14 @@ export const Mus = (() => {
     flip() { key = 2; if (bossOn) prey = true; if (!gate('flip', 1)) return; const J = jam(); if (J) return jamFlip(J); duck(-10, .8); via('flip', SFX_DB.flip, flipSting); },
     boss(v, quiet) { v = !!v; if (v === bossOn) return; bossOn = v; prey = false; if (v || quiet || !gate('kill', 1)) return; const J = jam(); if (J) return jamKill(J); duck(-10, .8); via('kill', SFX_DB.kill, killSting); },   // quiet: the apex left without dying (you lost a life)
     // test hooks (test/audio.html): run the score on an OfflineAudioContext, ticking sched by hand
-    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; jamLast = {}; apexStage = -1; apexRat = 0; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
+    _attach(ctx, t = 0, lp = 1) { offline = true; ac = ctx; ringing = []; tier = t < SCALES.length ? t : t % HAND; if (tier >= HAND) triumph(SCALES[tier]); loopN = lp; key = 0; bossOn = bossLive = false; lastSet = -9; stingUntil = 0; step = 0; pickRun = 0; pickLast = -9; shotN = 0; bedLog = []; jamLast = {}; apexStage = -1; apexRat = 0; sfxWet = false; for (const k in lastHit) delete lastHit[k]; build(); },
     _tick: () => sched(), _n: () => viaN,
     _ready: () => Promise.all(owPend.splice(0)),   // test hook: wait for the Outrun chords and kit to finish rendering
     outrun(v) { v = !!v; if (v === owOn) return; owOn = v; if (v) owStudio(); if (ac) swapVoice(); },   // the Outrun switch (on by default; ?classic turns it off)
     get outrunOn() { return owOn; },
     _jam: JAM,   // test hook: { snap } (see jam())
     _apex: APEX,   // test hook: { own } (see owApex)
-    _sting: STING, _ticks: TICK, _hit: HIT,   // test hook: the hits' and stingers' levels
+    _sting: STING, _ticks: TICK,   //  test hook: the hits' and stingers' levels
     _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
@@ -1162,9 +1159,9 @@ export const Mus = (() => {
       pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
       via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + k), .38 / (1 + pickRun * .9), .08, 0, 1.2, .008), bed);
     },
-    eat() { const J = jam(); if (J) return jamEat(J); if (!gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03)
+    eat() { if (jamV() || !gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03): ?classic only, silent in the Outrun set
     build() { const J = jam(); if (J) return jamRun(J, 'build', 4); if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
-    hit() { if (!gate('hit', 0.12)) return; const J = jam(); if (J) return jamHit(J); duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit
+    hit() { if (jamV() || !gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit: ?classic only, silent in the Outrun set
     boom() { if (jam() || !gate('boom', 0.15)) return; duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks: silent in the Outrun set, ?classic only
     clank() { const J = jam(); if (J) return jamWeak(J); if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit: in the Outrun set a harder tick than a shot landing (jamWeak)
     crack() { if (!gate('crack', 0.2)) return; const J = jam(); if (J) return jamCrack(J); duck(-9, .3); via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks

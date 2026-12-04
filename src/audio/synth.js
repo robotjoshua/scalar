@@ -123,3 +123,29 @@ export function fmNote(ac, out, t, m, o = {}) {
   if (o.pan) { const p = ac.createStereoPanner(); p.pan.value = o.pan; a.connect(p); p.connect(out); } else a.connect(out);
   car.start(t); mod.start(t); car.stop(t + len * 6 + .05); mod.stop(t + len * 6 + .05);
 }
+
+// The bell (2026-12-03, Bob: "lets make our bells something better"; of five on a listening page, the old FM plink and
+// four new ones, he picked "glass. replace all"). Everything the game plays on a bell goes through here: food (the
+// scale's tune), the theme's head, the shards of a breaking weak point, warp, the kill and the landing.
+// The 80s FM bell: two FM pairs a few cents apart, one left and one right, so it shimmers; the strike is bright and
+// clears in under a tenth of a second to a long, pure ring. A scale's own food settings still colour it: `len` is how
+// long it rings (2.2 × as long as the old plink did), `index` how bright the strike is, `ratio` its overtone.
+// BELL_G: its level against the old bell, set so the same tune alone measures the same (LUFS, CELL and SWARM).
+// Returns { cut(at) }: stop this note early with a short fade (music.js caps how many food notes ring at once).
+const BELL_G = .65;
+export function bellNote(ac, out, t, m, o = {}) {
+  const f = mtof(m), len = o.len || .3, g = (o.g || .03) * BELL_G * .62, R = o.ratio || 3.5, tc = len * 2.2, att = .003;
+  const br = Math.min(1.6, Math.max(.5, (o.index ?? 1.5) / 1.5)), t1 = t + att + tc * 3.6, end = t1 + tc * .8, nodes = [];
+  for (const sd of [-1, 1]) {
+    const car = ac.createOscillator(), mod = ac.createOscillator(), mg = ac.createGain(), a = ac.createGain(), p = ac.createStereoPanner();
+    car.frequency.value = f * (1 + sd * .0016); mod.frequency.value = f * R * (1 + sd * .0016);
+    mg.gain.setValueAtTime(f * 1.9 * br, t); mg.gain.setTargetAtTime(f * .12, t, .07 + len * .12);
+    // rings down by itself; from 31 dB under the strike a straight fade to nothing, so the note ends and frees its oscillators
+    a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g, t + att); a.gain.setTargetAtTime(0, t + att, tc);
+    a.gain.setValueAtTime(g * Math.exp(-3.6), t1); a.gain.linearRampToValueAtTime(0, end);
+    p.pan.value = Math.max(-1, Math.min(1, (o.pan || 0) + sd * .45));
+    mod.connect(mg); mg.connect(car.frequency); car.connect(a); a.connect(p); p.connect(out);
+    car.start(t); mod.start(t); car.stop(end + .02); mod.stop(end + .02); nodes.push([car, mod, a]);
+  }
+  return { end, cut(at) { if (at >= end - .08) return; for (const [car, mod, a] of nodes) { try { a.gain.cancelScheduledValues(at); a.gain.setTargetAtTime(0, at, .02); car.stop(at + .15); mod.stop(at + .15); } catch (e) {} } } };
+}

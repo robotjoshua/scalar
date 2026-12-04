@@ -49,7 +49,7 @@
     <label><input type="checkbox" id="mus" checked> music</label>
     <label><input type="checkbox" id="phone"> phone speaker</label>
   </div>
-  <p id="abNote">OUTRUN is the game now: each scale has a beat and you play the notes, snapped to it. With MUSIC off you hear your notes alone, still on the beat's grid. Two sounds were removed from it and are greyed out (the apex's bump and its attacks). CALM is the older set, which the game plays with ?classic. TIDY and BEFORE are earlier passes of it (test/_tidy_music.js, test/_old_music.js).</p>
+  <p id="abNote">OUTRUN is the game now: each scale has a beat and you play the notes, snapped to it. With MUSIC off you hear your notes alone, still on the beat's grid. Four sounds were removed from it and are greyed out (eating and being hit, and the apex's bump and its attacks). CALM is the older set, which the game plays with ?classic. TIDY and BEFORE are earlier passes of it (test/_tidy_music.js, test/_old_music.js).</p>
   <p>PHONE SPEAKER cuts the lows (under ~350 Hz) a phone can't play, so a laptop sounds closer to an iPhone.</p>
 </div>
 <main>
@@ -131,10 +131,10 @@ function loud(buf) {
 // ---- every sound effect, as the game calls it
 const SFX = [
   { k: 'pickup', label: 'Food', sub: 'a run of 8', ev: () => [0, 1, 2, 3, 4, 5, 6, 7].map(i => [.05 + i * .14, m => m.pickup(i)]), one: m => m.pickup(0) },
-  { k: 'eat', label: 'Eat', sub: 'swallow a creature', one: m => m.eat() },
+  { k: 'eat', label: 'Eat', sub: 'swallow a creature', mute: true, one: m => m.eat() },
   { k: 'bump', label: 'Bump', sub: 'the apex bumps you', mute: true, one: m => m.bump() },
   { k: 'dash', label: 'Dash', one: m => m.dash() },
-  { k: 'hit', label: 'Hit', sub: 'you get hurt', one: m => m.hit() },
+  { k: 'hit', label: 'Hit', sub: 'you get hurt', mute: true, one: m => m.hit() },
   { k: 'zap', label: 'Shot lands', sub: 'yours', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .22, m => m.zap()]), one: m => m.zap() },
   { k: 'zapA', label: 'Escort lands', sub: 'an escort\'s', ev: () => [0, 1, 2, 3, 4, 5].map(i => [.05 + i * .19, m => m.zap(true)]), one: m => m.zap(true) },
   { k: 'clank', label: 'Weak point hit', ev: () => [0, 1, 2, 3].map(i => [.05 + i * .3, m => m.clank()]), one: m => m.clank() },
