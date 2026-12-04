@@ -849,7 +849,7 @@ export const Mus = (() => {
       }
     }
     // the theme
-    const v = plan(k, p), T = V.T;
+    const v = hunt ? (p >= 6 ? 'answer' : 'main') : plan(k, p), T = V.T;   // the hunt: the tune as written, then its answer (see A CALMER END)
     if (v && t >= stingUntil && on('lead')) {
       const x = T.slots[(p % 2) * 16 + q];
       if (x && (v !== 'head' || T.heads.has(x))) {
@@ -887,7 +887,14 @@ export const Mus = (() => {
   //  1 the drive: the scale's beat at its fullest, in on a crash after a tom fill
   //  2 the ratchet: the same, with extra hats; the bass and every played note still step up a semitone every 4 bars
   //  3 the hunt: as before (the tune on the lead)
-  const APEX = { own: true };   // test hook (Mus._apex): own off plays the apex's own beat, as v50-v52 did
+  // A CALMER END (2026-12-04, Bob, after the album: "lets also tone the the complexicty of the songs. seems to get to
+  // crazy towards the end"). A scale's end is the fight, and it piled up: the beat at its fullest, then the ratchet's
+  // extra 16th hats and three key changes (a semitone on entering it, another every 4 bars, each under a riser and a
+  // crash), then the hunt with the tune on the lead in three shapes (the tune, the tune a step up, the tune with a
+  // harmony under it) while your weapon and the food bells keep playing. Now:
+  //  the ratchet is ONE step up, held (APEX.steps; it was up to 3), with no risers and no extra hats (APEX.hats)
+  //  the hunt plays the tune as written, three times, then its answer: no step up, no harmony (owStep)
+  const APEX = { own: true, steps: 1, hats: false };   // test hook (Mus._apex): own off plays the apex's own beat, as v50-v52 did; steps: semitones the ratchet climbs; hats: its extra 16th hats
   const apexAt = bt => prey ? 3 : bt < 6 ? 0 : bt < 20 ? 1 : 2;
   function owApex(s, t, q, p, d, bt) {
     const V = voice, O = V.ow, st = studio, H = V.owH, B = O.beat || {}, bar = owCi(p), G = OW_APEX * (PH.phone ? OW_APEX_PHONE : 1) * (O.apexG ?? 1), want = apexAt(bt);
@@ -912,16 +919,16 @@ export const Mus = (() => {
     }
     const hard = apexStage === 2;
     if (hard && q === 0) {   // the ratchet: up a semitone every 4 bars
-      const r = Math.min(3, 1 + (apexBars >> 2));
+      const r = Math.min(APEX.steps, 1 + (apexBars >> 2));
       if (r !== apexRat && apexBars) crash(t, .07 * G, st.drums);
       apexRat = r;
-      if (apexBars % 4 === 0 && r < 3) swell(t, 64 * d, .03 * G, 400, 5000, .98, st.drums);
+      if (apexBars % 4 === 0 && r < APEX.steps) swell(t, 64 * d, .03 * G, 400, 5000, .98, st.drums);
       apexBars++;
     }
     if (!hard) apexRat = 0;
     if (own) {
       owStep(s, t, q, p, d, false, 3);
-      if (hard && (O.hold === 2 ? q % 4 === 2 : q % 2 === 1)) hat(t, .035 * G, st.drums);
+      if (hard && APEX.hats && (O.hold === 2 ? q % 4 === 2 : q % 2 === 1)) hat(t, .035 * G, st.drums);
       return;
     }
     if (q % 4 === 0) { kick(t, (hard ? .36 : .3) * G, st.drums, B.kr || 1); if (owKit) playBuf(ac, owKit.click, st.drums, t, .5 * G); }
