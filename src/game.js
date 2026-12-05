@@ -10,7 +10,7 @@ import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
 import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName } from './render/species.js';
-import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleRK, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf } from './rules.js';
+import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf } from './rules.js';
 import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
 import { today, dailyStats, markPlayed, saveDailyBest, saveDailyRun, loadDailyRun, clearDailyRun, drawShareCard, shareText } from './daily.js';
@@ -291,13 +291,13 @@ function isNeeded(type) {
   if (TIERS[tier].ordered) return recipe[held.length] === type;
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
-const GROW = .85;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush"); feed() applies it
+const GROW = .77;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77); feed() applies it
 function feed(dm) { grow(dm * GROW); }
-function grow(dm) {   // (DIVISION: each half is smaller)
+function grow(dm) {
   let m = P.mass + dm;
   if (dm > 0 && boss && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
   if (dm > 0 && lockOn() && m > lockAt(forged + 1)) m = Math.max(P.mass, lockAt(forged + 1));   // a lock: no bigger until its key is forged (KEYS, above)
-  P.mass = Math.max(.6, m); P.r = rOf(P.mass) * ruleRK();
+  P.mass = Math.max(.6, m); P.r = rOf(P.mass);
   if (lockOn() && P.mass >= lockAt(forged + 1) - .011) lockSeen = forged + 1;
 }
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
@@ -892,7 +892,7 @@ const G = {
 };
 // what the rules of reality (src/rules.js) can touch
 const RG = Object.create(G, Object.getOwnPropertyDescriptors({ feed: dm => feed(dm), eatEnemy: e => eatEnemy(e), damage: (e, d, kx, ky, x, y) => damage(e, d, kx, ky, x, y), rOf,
-  spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, setAllies: a => { allies = a; } }));
+  spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, asHero: f => asHero(tier, f), setAllies: a => { allies = a; } }));
 // the apex predator arrives; the level carries on around it
 // ARRIVAL (2026-12-05, Bob: "when the boss appears they much larger and center of focus"): a shot of its own. The world
 // slows, the camera swings over to the apex while its name is up, then settles on framing you both (bossFrame). You

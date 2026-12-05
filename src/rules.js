@@ -14,7 +14,7 @@ export const RULES = {
   fission: { name: 'FISSION', line: 'SHOT HUNTERS SPLIT IN TWO' },
   leap: { name: 'QUANTUM LEAP', line: 'YOUR DASH JUMPS' },
   lock: { name: 'LOCK AND KEY', line: 'YOU EAT ONLY WITH YOUR FRONT' },
-  divide: { name: 'DIVISION', line: 'DASH TO SPLIT  ·  BOTH HALVES EAT' },
+  divide: { name: 'DIVISION', line: 'DASH TO SPLIT  ·  YOUR TWIN HUNTS FOR YOU' },
   bud: { name: 'REPLICATION', line: 'EVERY 12 FOOD BUDS A COPY OF YOU' },
   flock: { name: 'FLOCKING', line: 'FOOD FLIES IN FLOCKS' },
   still: { name: 'CAMOUFLAGE', line: 'KEEP STILL AND HUNTERS LOSE YOU' },
@@ -31,7 +31,7 @@ export const lawOf = k => RULES[k] || LAWS[k];
 const OFF = typeof location !== 'undefined' && /[?&]norules/.test(location.search);   // ?norules: the hand-made scales play without them (for comparisons)
 
 // tuning
-const LEAP_D = 330, SPLIT_K = .71, SPLIT_T = 3.6, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
+const LEAP_D = 330, SPLIT_K = .71, TWIN_T = 4.5, TWIN_SEEK = 340, TWIN_SP = 1.15, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
 
 const S = { k: null, tail: [], twin: null, ghost: null, path: [], beads: [], fed: 0, still: 0, flocks: [], ix: 0, iy: 0 };
 export function ruleReset(G) {
@@ -40,8 +40,6 @@ export function ruleReset(G) {
   S.flocks = S.k === 'flock' ? Array.from({ length: 5 }, (_, i) => { const a = i * TAU / 5 + rnd(-.3, .3), d = rnd(300, 750); return { x: Math.cos(a) * d, y: Math.sin(a) * d, h: rnd(0, TAU), turn: rnd(-.5, .5) }; }) : [];
 }
 export const ruleOn = k => S.k === k;
-// your size while divided (grow() multiplies by it)
-export const ruleRK = () => S.twin ? SPLIT_K : 1;
 // your alpha: camouflaged, you fade
 export const ruleAlpha = () => S.k === 'still' ? 1 - .7 * clamp((S.still - STILL_T) / .4, 0, 1) : 1;
 export const hidden = () => S.k === 'still' && S.still > STILL_T;
@@ -64,10 +62,9 @@ export function ruleDash(G, dx, dy) {
     G.burst(P.x, P.y, col, 12, 220, .35); G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .5, col: COL.wht, blast: 60 });
     P.x = x; P.y = y; P.vx = dx * 380; P.vy = dy * 380;
     G.ring({ x, y, r: P.r * 1.6, t: 0, dur: .45, col, blast: -P.r });
-  } else if (S.k === 'divide' && !S.twin) {   // DIVISION: half of you shoots off and eats on its own
-    const sp = 1000 * (R0 / P.r) ** .1;
-    S.twin = { x: P.x + dx * P.r, y: P.y + dy * P.r, vx: dx * sp, vy: dy * sp, t: 0, h: Math.atan2(dy, dx) };
-    P.vx = -dx * 160; P.vy = -dy * 160; P.r = G.rOf(P.mass) * SPLIT_K;
+  } else if (S.k === 'divide' && !S.twin) {   // DIVISION: you dash as usual and a twin buds off to one side (twinUpdate)
+    const sp = 520 * (R0 / P.r) ** .1, s = Math.random() < .5 ? 1 : -1, ax = -dy * s - dx * .4, ay = dx * s - dy * .4, am = Math.hypot(ax, ay) || 1;
+    S.twin = { x: P.x - dx * P.r * .6, y: P.y - dy * P.r * .6, vx: ax / am * sp, vy: ay / am * sp, t: 0, h: Math.atan2(ay, ax), home: false, tgt: null, re: 0, hurt: 0 };
     G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .5, col, blast: 40 });
   }
 }
@@ -148,7 +145,7 @@ export function ruleUpdate(G, dt, ix, iy, spd) {
     case 'flock': flockUpdate(G, dt); break;
     case 'bud': for (const a of G.allies) if (a.bud && (a.bud -= dt) <= 0) { a.dead = true; G.burst(a.x, a.y, TIERS[G.tier].col, 10, 160, .4); } if (G.allies.some(a => a.dead)) G.setAllies(G.allies.filter(a => !a.dead)); break;
   }
-  if (S.twin) twinUpdate(G, dt, ix, iy, spd);
+  if (S.twin) twinUpdate(G, dt, spd);
 }
 
 // BODY: your path is your body; a hunter that crosses it is cut (loses a third of itself)
@@ -216,34 +213,50 @@ function flockUpdate(G, dt) {
   }
 }
 
-// DIVISION: the other half steers with you, eats on its own, and comes back after SPLIT_T seconds
-function twinUpdate(G, dt, ix, iy, spd) {
-  const P = G.P, w = S.twin; w.t += dt;
-  const r = G.rOf(P.mass) * SPLIT_K; P.r = r;
-  if (w.t < .35) { const k = Math.exp(-dt * 2); w.vx *= k; w.vy *= k; }
-  else if (w.t < SPLIT_T) { const k = 1 - Math.exp(-dt * 9); w.vx += (ix * spd - w.vx) * k; w.vy += (iy * spd - w.vy) * k; }
-  else { const dx = P.x - w.x, dy = P.y - w.y, d = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-dt * 6); w.vx += (dx / d * 700 - w.vx) * k; w.vy += (dy / d * 700 - w.vy) * k; }
+// DIVISION (reworked 2026-12-05, Bob: "the dash were you split yourself needs to be reworked"; he picked a dash plus a
+// helper twin). It was: the dash threw you backwards, a twin copied your stick for 3.6 s, both halves were .71 of your
+// size, and a hit on the twin was a hit on you. Now the dash is the usual dash; the twin (SPLIT_K of your radius, you
+// stay full size) hunts on its own for TWIN_T seconds, the nearest food or prey it can swallow within TWIN_SEEK of it
+// and of you, then swims home and merges. A hunter or the apex touching it only sends it home early.
+function twinPick(G, w, r) {
+  const P = G.P; let best = null, bd = TWIN_SEEK;
+  for (const f of G.foods) { if (f.dead) continue; const d = Math.hypot(f.x - w.x, f.y - w.y); if (d < bd && Math.hypot(f.x - P.x, f.y - P.y) < TWIN_SEEK) { bd = d; best = f; } }
+  for (const e of G.enemies) { if (e.dead || r <= e.r * 1.08) continue; const d = Math.hypot(e.x - w.x, e.y - w.y) * .7; if (d < bd && Math.hypot(e.x - P.x, e.y - P.y) < TWIN_SEEK) { bd = d; best = e; } }   // prey counts as nearer: it is worth more
+  return best;
+}
+function twinUpdate(G, dt, spd) {
+  const P = G.P, w = S.twin, r = P.r * SPLIT_K; w.t += dt; w.hurt = Math.max(0, w.hurt - dt);
+  if (w.t > TWIN_T) w.home = true;
+  let tx = null, ty = null, v = spd * TWIN_SP;
+  if (w.home) { tx = P.x; ty = P.y; v = Math.max(v * 1.3, 700); }
+  else if (w.t > .3) {
+    if ((w.re -= dt) <= 0 || (w.tgt && w.tgt.dead)) { w.re = .25; w.tgt = twinPick(G, w, r); }
+    if (w.tgt) { tx = w.tgt.x; ty = w.tgt.y; }
+    else { const d = Math.hypot(P.x - w.x, P.y - w.y); tx = P.x; ty = P.y; v *= Math.min(1, Math.max(0, d - P.r * 3) / 200); }   // nothing to hunt: it keeps near you
+  }
+  if (tx !== null) { const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-dt * 6); w.vx += (dx / d * v - w.vx) * k; w.vy += (dy / d * v - w.vy) * k; }
+  else { const k = Math.exp(-dt * 2); w.vx *= k; w.vy *= k; }
   w.x += w.vx * dt; w.y += w.vy * dt;
   const rr = Math.hypot(w.x, w.y); if (rr > ARENA - r) { w.x *= (ARENA - r) / rr; w.y *= (ARENA - r) / rr; }
   if (Math.hypot(w.vx, w.vy) > 25) w.h = Math.atan2(w.vy, w.vx);
+  if (w.home) { if (Math.hypot(P.x - w.x, P.y - w.y) < P.r + r * .5) merge(G); return; }
   const mr = r * 2.2;
   for (const f of G.foods) {
     if (f.dead) continue; const d = Math.hypot(f.x - w.x, f.y - w.y);
     if (d < mr && d > 1) { const pull = 130 * dt / d; f.x -= (f.x - w.x) * pull; f.y -= (f.y - w.y) * pull; }
     if (d < r + f.r) { f.dead = true; G.feed(.09); G.burst(f.x, f.y, TIERS[G.tier].food, 4, 110, .3); }
   }
+  const sent = () => { w.home = true; w.hurt = .5; w.tgt = null; G.burst(w.x, w.y, COL.wht, 10, 200, .35); G.ring({ x: w.x, y: w.y, r, t: 0, dur: .4, col: COL.danger }); };
   for (const e of G.enemies) {
     if (e.dead) continue; const d = Math.hypot(e.x - w.x, e.y - w.y);
     if (r > e.r * 1.08 && d < r * .9 + e.r * .3) { e.x = P.x + (e.x - w.x); e.y = P.y + (e.y - w.y); G.eatEnemy(e); }   // (its gulp plays as if you ate it)
-    else if (e.r > r * 1.05 && d < e.r * .8 + r * .6 && P.inv <= 0) { merge(G); G.hit(e); return; }
+    else if (e.r > r * 1.05 && d < e.r * .8 + r * .6) { sent(); return; }
   }
   const b = G.boss;
-  if (b && !b.prey && P.inv <= 0 && Math.hypot(b.x - w.x, b.y - w.y) < b.r * .8 + r * .5) { merge(G); G.hit(b); return; }
-  if (w.t > SPLIT_T && Math.hypot(P.x - w.x, P.y - w.y) < r * 1.2) merge(G);
+  if (b && !b.prey && Math.hypot(b.x - w.x, b.y - w.y) < b.r * .8 + r * .5) sent();
 }
 function merge(G) {
-  const P = G.P, w = S.twin; S.twin = null; P.r = G.rOf(P.mass);
-  P.x = (P.x + w.x) / 2; P.y = (P.y + w.y) / 2;
+  const P = G.P; S.twin = null;
   G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .6, col: COL.wht, blast: 30 }); G.burst(P.x, P.y, TIERS[G.tier].col, 14, 200, .4);
 }
 
@@ -290,13 +303,13 @@ export function ruleDraw(G, pa) {
   }
   if (S.ghost) {   // QUANTUM LEAP: where you were, and a dotted smear to where you are
     const g = S.ghost, u = g.t / .5, a = (1 - u) * A;
-    drawForm(FORMS[G.tier], g.x0, g.y0, g.r * (1 + u * .5), T, g.h, 0, a * .6);
+    (G.asHero || (f => f()))(() => drawForm(FORMS[G.tier], g.x0, g.y0, g.r * (1 + u * .5), T, g.h, 0, a * .6));
     ctx.fillStyle = rgba(mix(col, COL.wht, .5), a);
     for (let i = 1; i < 14; i++) { const v = i / 14, x = g.x0 + (g.x1 - g.x0) * v + Math.sin(i * 12.9 + g.x0) * g.r * .3, y = g.y0 + (g.y1 - g.y0) * v + Math.cos(i * 7.3 + g.y0) * g.r * .3; ctx.beginPath(); ctx.arc(x, y, 2.2 * LW, 0, TAU); ctx.fill(); }
   }
   if (S.twin) {   // DIVISION: the other half, on a thread back to you
-    const w = S.twin;
-    drawForm(FORMS[G.tier], w.x, w.y, P.r, T + 1.3, w.h, 1, A);
+    const w = S.twin, a = A * (w.hurt > 0 && Math.sin(T * 40) > 0 ? .35 : 1);
+    (G.asHero || (f => f()))(() => drawForm(FORMS[G.tier], w.x, w.y, P.r * SPLIT_K, T + 1.3, w.h, 1, a));   // in your colour (game.js asHero)
     ctx.setLineDash([4 * LW, 6 * LW]); ctx.strokeStyle = rgba(col, .45 * A); ctx.lineWidth = 1.4 * LW;
     ctx.beginPath(); ctx.moveTo(P.x, P.y); ctx.lineTo(w.x, w.y); ctx.stroke(); ctx.setLineDash([]);
   }
