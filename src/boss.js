@@ -26,11 +26,11 @@ import { teeth } from './access.js';
 import { Mus } from './audio/music.js';
 
 export const KIND_NAME = { spawner: 'SPAWNER', chaser: 'CHASER', turret: 'TURRET', devourer: 'DEVOURER' };
-export const HINT = {
-  spawner: 'EAT ITS BROOD  ·  SHOOT THE OPEN VENTS  ·  EAT THE CHUNKS',
-  chaser: 'BAIT IT INTO THE WALL  ·  SHOOT ITS BACK  ·  EAT THE CHUNKS',
-  turret: 'SLIP THE BEAMS  ·  HIT THE EMITTERS WHILE THEY GLOW  ·  EAT THE CHUNKS',
-  devourer: 'SHOOT IT WHILE IT INHALES  ·  BEAT IT TO THE CHUNKS',
+export const HINT = {   // one line each (2026-12-05: a dash into an open weak point bites it, game.js biteWeak)
+  spawner: 'EAT ITS BROOD  ·  DASH INTO THE OPEN VENTS TO BITE',
+  chaser: 'BAIT IT INTO THE WALL  ·  DASH INTO ITS BACK TO BITE',
+  turret: 'SLIP THE BEAMS  ·  BITE OR SHOOT THE EMITTERS WHILE THEY GLOW',
+  devourer: 'SHOOT IT WHILE IT INHALES  ·  DASH IN TO BITE',
 };
 // sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
 // a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
@@ -198,7 +198,7 @@ const UPDATE = {
         if (hyp(e.x - b.x, e.y - b.y) < b.r * .9) {
           e.dead = true; e.eatenByPlayer = true;   // (no respawn during a boss either way)
           const lp = live(b); for (const p of lp) p.hp = Math.min(p.max, p.hp + p.max * .025);
-          G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .7, col: COL.danger }); Mus.eat();
+          G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .7, col: COL.danger }); Mus.eat(-1);
         }
       }
     }
@@ -323,7 +323,7 @@ function birth(G, b) {
   }
   b.gulp = .35;
   G.ring({ x: b.x, y: b.y, r: b.r, t: 0, dur: .9, col: TIERS[ti].col, blast: b.r * .7 });
-  G.burst(b.x, b.y, TIERS[ti].col, 30, b.r * 1.5, .6); Mus.eat(); G.shake = Math.max(G.shake, .45);
+  G.burst(b.x, b.y, TIERS[ti].col, 30, b.r * 1.5, .6); Mus.eat(-1); G.shake = Math.max(G.shake, .45);
 }
 function feed(G, b) {
   b.fed++; b.gulp = .22;
