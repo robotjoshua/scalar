@@ -2,7 +2,7 @@
 // the apex, time to eat it, the fight's length, hits taken and lives lost (practice restarts the scale: `resets`).
 // Avoids hunters (and spores and stinging trails), eats, aims perfectly at the nearest target or open weak point, dashes from close hunters, so it
 // is a lower bound on how hard a scale is for a person.
-//   node test/bot.cjs <tiers: 0-13 | 0,4,14> [rules|norules] [runs] [cap s] [base url]   ACTS=0: ?noacts, every hunter just chases
+//   node test/bot.cjs <tiers: 0-13 | 0,4,14> [rules|norules] [runs] [cap s] [base url]   ACTS=0: ?noacts, every hunter just chases; THUMB=1: ONE THUMB (no aim stick, fires straight ahead)
 // Playwright from PLAYWRIGHT or C:/Users/ROBOT/Desktop/CULTURE/node_modules/playwright.
 const { chromium } = require(process.env.PLAYWRIGHT || 'C:/Users/ROBOT/Desktop/CULTURE/node_modules/playwright');
 const [,, TIERS = '0-13', MODE = 'rules', RUNS = '3', CAP = '300', BASE = 'http://localhost:5173'] = process.argv;
@@ -33,12 +33,15 @@ const BOT = `(() => {
       for (const q of H.bBullets) { const dq = hp(q.x - P.x, q.y - P.y); if (dq < 160) { ax -= (q.x - P.x) / dq * 2; ay -= (q.y - P.y) / dq * 2; } }
       let wd = 1e9; for (const p of B.pts) { if (p.hp <= 0 || !H.wpOpen(p, P.x, P.y)) continue; const [px, py] = H.wpPos(p), dd = hp(px - P.x, py - P.y); if (dd < wd) { wd = dd; aim = [px, py]; } }
       if (!aim) aim = [B.x, B.y]; } }
+  if (${process.env.THUMB === '1'} && B && !B.prey && aim) {   // THUMB=1: ONE THUMB fires only straight ahead, so in a fight it points at what it wants to shoot while that is safe
+    const d = hp(aim[0] - P.x, aim[1] - P.y) || 1, db = hp(B.x - P.x, B.y - P.y), near = H.bBullets.some(q => hp(q.x - P.x, q.y - P.y) < 160);
+    if (!near && db > B.r + P.r * 2.2 && td > 120) { ax = (aim[0] - P.x) / d; ay = (aim[1] - P.y) / d; } }
   if (!aim) { let ed = 650; for (const e of H.enemies) { const d = hp(e.x - P.x, e.y - P.y) - e.r; if (d < ed) { ed = d; aim = [e.x + e.vx * .15, e.y + e.vy * .15]; } } }
   const pr = hp(P.x, P.y); if (pr > 900) { ax -= P.x / pr * (pr - 900) / 100; ay -= P.y / pr * (pr - 900) / 100; }
   for (const h of H.hazards) { if (h.kind !== 'wall') continue; const dx = h.x2 - h.x1, dy = h.y2 - h.y1, L2 = dx * dx + dy * dy, t = Math.max(0, Math.min(1, ((P.x - h.x1) * dx + (P.y - h.y1) * dy) / L2)), qx = h.x1 + dx * t, qy = h.y1 + dy * t, d = hp(P.x - qx, P.y - qy) || 1;
     if (d < P.r + 90) { const nx = (P.x - qx) / d, ny = (P.y - qy) / d, dot = ax * nx + ay * ny; if (dot < 0) { ax -= dot * nx; ay -= dot * ny; const tx = -ny, ty = nx, s = (ax * tx + ay * ty) >= 0 ? 1 : -1; ax += tx * s * Math.abs(dot) * .8; ay += ty * s * Math.abs(dot) * .8; } } }
   const m = hp(ax, ay), JR = H.JR; H.ms.id = 991; if (m > .01) { H.ms.dx = ax / m * JR; H.ms.dy = ay / m * JR; } else { H.ms.dx = H.ms.dy = 0; }
-  if (aim) { const a = Math.atan2(aim[1] - P.y, aim[0] - P.x); H.as.id = 992; H.as.dx = Math.cos(a) * JR; H.as.dy = Math.sin(a) * JR; } else { H.as.id = null; H.as.dx = H.as.dy = 0; }
+  if (aim && ${process.env.THUMB !== '1'}) { const a = Math.atan2(aim[1] - P.y, aim[0] - P.x); H.as.id = 992; H.as.dx = Math.cos(a) * JR; H.as.dy = Math.sin(a) * JR; } else { H.as.id = null; H.as.dx = H.as.dy = 0; }
   if (threat && td < 90 && P.dash <= 0) H.dash();
  }
  function step() {
@@ -57,7 +60,7 @@ const BOT = `(() => {
 (async () => {
   const b = await chromium.launch({ args: ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await b.newContext({ viewport: { width: 844, height: 390 } });
-  await ctx.addInitScript(() => { localStorage.setItem('scalar_settings', JSON.stringify({ music: false, sfx: false })); localStorage.setItem('scalar_tut', '{"EAT":1,"AVOID":1,"COLLECT":1}'); });
+  await ctx.addInitScript(THUMB => { localStorage.setItem('scalar_settings', JSON.stringify({ music: false, sfx: false, thumb: THUMB, thumbV: 2 })); localStorage.setItem('scalar_tut', '{"EAT":1,"AVOID":1,"COLLECT":1}'); }, process.env.THUMB === '1');
   await ctx.route(/\/src\/game\.js(\?.*)?$/, async r => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()) + '\n' + HOOK }); });
   const out = [];
   for (const t of list) for (let n = 0; n < +RUNS; n++) {

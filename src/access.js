@@ -1,6 +1,8 @@
 // Accessibility (2026-12-02, Bob: "make SCALAR playable by more people"). Three settings, all in SETTINGS:
-//   ONE THUMB: you only steer. The game picks a target (autoTarget) and fires for you; a quick tap dashes and
-//     BOOST is a single button by the stick. Two-stick play is unchanged.
+//   ONE THUMB: you only steer. You fire straight ahead, the way you are swimming, whenever a shot that way would hit a
+//     hunter or an apex weak point (autoTarget with S.ahead; since 2026-12-05, Bob: "shoot in direction you are
+//     going"; it used to turn and aim at targets round you). A quick tap dashes and BOOST is a single button by the
+//     stick. Two-stick play is unchanged.
 //   DANGER MARKS: threats read without colour. Anything that can eat you wears a ring of teeth (teeth), its
 //     bullets are spiked, the apex wears teeth outside its hatched band, a hit hatches the screen edge
 //     (hurtEdge). What you can eat keeps its dashed ring. On by default.
@@ -65,28 +67,32 @@ export function weaponRange(Wp, sc) {
 // Picks what to shoot, in this order: an open weak point of the apex (or its body once one point is left, or a
 // devourer that is inhaling); a hunter about to reach you; something you can eat (but not what is close enough to
 // just swallow); then hunters closing in. Keeps its target for a moment so the aim doesn't flick about.
-// S = { P, boss, enemies, wpPos, wpOpen, lastPoint, range, shotSp, dt }. Returns { x, y, r, e } or null.
+// S = { P, boss, enemies, wpPos, wpOpen, lastPoint, range, shotSp, dt, ahead }. Returns { x, y, r, e } or null.
+// With S.ahead (an angle: the way you are going) only what a shot fired straight that way would hit counts, and
+// prey is left alone (you would rather eat it, and every shot costs a little mass).
 let lock = null, lockT = 0;
 export function autoTarget(S) {
   const { P, boss, enemies, range } = S, hyp = Math.hypot;
   lockT = Math.max(0, lockT - S.dt);
-  const cands = [];   // [priority, distance, target]
+  const cands = [], ah = S.ahead, ux = Math.cos(ah ?? 0), uy = Math.sin(ah ?? 0);   // [priority, distance, target]
+  const inLine = (x, y, r) => { if (ah === undefined) return true; const dx = x - P.x, dy = y - P.y, f = dx * ux + dy * uy; return f > 0 && Math.abs(dx * uy - dy * ux) < r + P.r * .25 + 6; };
   if (boss && !boss.prey && boss.born > .5) {
     const last = S.lastPoint(boss), inhale = boss.kind === 'devourer' && boss.ph === 'inhale';
     for (const p of boss.pts) {
       if (p.hp <= 0 || !S.wpOpen(p, P.x, P.y)) continue;
       const [x, y] = S.wpPos(p), d = hyp(x - P.x, y - P.y);
-      if (d < range * 1.05) cands.push([0, d, { x, y, r: boss.r * .2, key: p }]);
+      if (d < range * 1.05 && inLine(x, y, boss.r * .2)) cands.push([0, d, { x, y, r: boss.r * .2, key: p }]);
     }
-    if ((last || inhale) && !cands.length) { const d = hyp(boss.x - P.x, boss.y - P.y) - boss.r * .6; if (d < range) cands.push([0, d, { x: boss.x, y: boss.y, r: boss.r * .5, key: boss, vx: boss.vx, vy: boss.vy }]); }
+    if ((last || inhale) && !cands.length) { const d = hyp(boss.x - P.x, boss.y - P.y) - boss.r * .6; if (d < range && inLine(boss.x, boss.y, boss.r * .6)) cands.push([0, d, { x: boss.x, y: boss.y, r: boss.r * .5, key: boss, vx: boss.vx, vy: boss.vy }]); }
+    else if (ah !== undefined && !cands.length) { const d = hyp(boss.x - P.x, boss.y - P.y) - boss.r * .8; if (d < range && inLine(boss.x, boss.y, boss.r * .8)) cands.push([1, d, { x: boss.x, y: boss.y, r: boss.r * .5, key: boss, vx: boss.vx, vy: boss.vy }]); }   // ahead: swimming at the apex fires at it (body shots knock its extra mass off)
   }
   for (const e of enemies) {
     if (e.dead || (e.born ?? 1) < .6) continue;
     const d = hyp(e.x - P.x, e.y - P.y), gap = d - e.r - P.r;
-    if (d - e.r * .6 > range) continue;
+    if (d - e.r * .6 > range || !inLine(e.x, e.y, e.r)) continue;
     const bigger = e.r > P.r * 1.05, edible = P.r > e.r * 1.08;
     if (bigger && e.chase && (gap < P.r * 1.5 + 90 || e.lunge > 0)) cands.push([1, gap, { x: e.x, y: e.y, r: e.r, e, key: e }]);
-    else if (edible && !e.school && gap > P.r * 1.6 + 40) cands.push([2, d, { x: e.x, y: e.y, r: e.r, e, key: e }]);
+    else if (edible && !e.school && gap > P.r * 1.6 + 40 && ah === undefined) cands.push([2, d, { x: e.x, y: e.y, r: e.r, e, key: e }]);
     else if (bigger && e.chase) cands.push([3, gap, { x: e.x, y: e.y, r: e.r, e, key: e }]);
   }
   if (!cands.length) { lock = null; return null; }
