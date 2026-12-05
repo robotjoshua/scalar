@@ -117,11 +117,11 @@ layout(location=0) in vec3 a_pos; layout(location=1) in vec3 a_uvl; layout(locat
 uniform vec2 u_res; out vec3 v_uvl; out vec4 v_col;
 void main(){ v_uvl = a_uvl; v_col = a_col; gl_Position = vec4(a_pos.x / u_res.x * 2. - 1., 1. - a_pos.y / u_res.y * 2., a_pos.z, 1.); }`;
 const LINE_FS = HDR + `
-in vec3 v_uvl; in vec4 v_col; out vec4 o;
+in vec3 v_uvl; in vec4 v_col; uniform float u_gain; out vec4 o;
 void main(){
   float u = v_uvl.x, v = v_uvl.y, L = v_uvl.z;
   if (u < 0.) { if (u * u + v * v > 1.) discard; } else if (u > L) { float w = u - L; if (w * w + v * v > 1.) discard; }
-  o = vec4(v_col.rgb * v_col.a, v_col.a);
+  o = vec4(v_col.rgb * v_col.a * u_gain, v_col.a);
 }`;
 const FILL_VS = HDR + `
 layout(location=0) in vec2 a_pos; layout(location=1) in vec3 a_g0; layout(location=2) in vec3 a_g1; layout(location=3) in vec4 a_clip;
@@ -133,6 +133,7 @@ void main(){ v_p = a_pos; v_g0 = a_g0; v_g1 = a_g1; v_clip = a_clip; v_c0 = a_c0
 const FILL_FS = HDR + `
 in vec2 v_p; flat in vec3 v_g0; flat in vec3 v_g1; flat in vec4 v_clip; flat in vec4 v_c0; flat in vec4 v_c1; flat in vec4 v_c2;
 out vec4 o;
+uniform float u_gain;
 void main(){
   vec4 c;
   if (v_g1.z < 0.) c = v_c0;
@@ -149,7 +150,7 @@ void main(){
     c = t <= t1 ? mix(v_c0, v_c1, t1 > 0. ? t / t1 : 1.) : mix(v_c1, v_c2, (t - t1) / max(1e-5, 1. - t1));
   }
   if (v_clip.z > 0.) c.a *= clamp(v_clip.z - length(v_p - v_clip.xy) + .5, 0., 1.);
-  o = vec4(c.rgb * c.a, c.a);
+  o = vec4(c.rgb * c.a * u_gain, c.a);
 }`;
 const QUAD_VS = HDR + `
 out vec2 v_uv; void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
@@ -161,16 +162,135 @@ in vec2 v_uv; uniform sampler2D u_t; uniform vec2 u_d; out vec4 o;
 void main(){ o = texture(u_t, v_uv) * .2270270270
   + (texture(u_t, v_uv + u_d * 1.3846153846) + texture(u_t, v_uv - u_d * 1.3846153846)) * .3162162162
   + (texture(u_t, v_uv + u_d * 3.2307692308) + texture(u_t, v_uv - u_d * 3.2307692308)) * .0702702703; }`;
+// The final pass. Besides bloom, vignette and tints it carries the screen effects (2026-12-05, prototype; each can be
+// switched off with ?fx=… / ?nofx, see FXQ): ripples and lenses bend where the frame is read from, a hit splits the
+// colours, the zoom between scales blurs toward the centre, a trail of the glow lingers, a faint per-scale pattern sits
+// under the world, highlights roll off softly instead of clipping, and a dither hides banding in the dark glows.
 const COMP_FS = HDR + `
-in vec2 v_uv; uniform sampler2D u_s, u_b1, u_b2; uniform vec3 u_k; uniform vec4 u_vig; uniform vec2 u_res; uniform vec4 u_t1, u_t2; out vec4 o;
+in vec2 v_uv; uniform sampler2D u_s, u_b1, u_b2, u_tr, u_bg; uniform vec3 u_k; uniform vec4 u_vig; uniform vec2 u_res; uniform vec4 u_t1, u_t2;
+uniform vec4 u_fx;      // x: soft highlights (the world was drawn at 1/x, see GAIN) · y: dither · z: trail strength · w: background on
+uniform vec4 u_fx2;     // x: colour split · y: zoom blur · zw: zoom centre (uv)
+uniform vec4 u_w[4];    // ripples: centre (px), radius (px), push (px)
+uniform vec4 u_l[4];    // lenses: centre (px), body radius (px), strength
+uniform float u_time; out vec4 o;
+vec3 S(vec2 uv) {
+  vec3 c = texture(u_s, uv).rgb;
+  if (u_k.z > 0.) {
+    vec3 b1 = texture(u_b1, uv).rgb;
+    c += b1 * u_k.x + texture(u_b2, uv).rgb * u_k.y;
+    if (u_fx.z > 0.) c += max(texture(u_tr, uv).rgb - b1, 0.) * u_fx.z;
+  }
+  return c;
+}
+// Headroom (2026-12-05): with soft highlights on, the world is drawn at half brightness into the usual 8-bit buffers
+// (GAIN), so overlapping glows can add up to 2 before they clip, and this pass doubles it back. Half-float buffers did
+// the same with no limit but cost ~3× the frame on SwiftShader and double the biggest buffer (iOS kills Safari's GPU
+// process over memory). The darkest steps are now 2/255 apart; the dither covers that.
+// a shoulder from .7 up: the brightest channel rolls off toward 1 and the others keep their share of it, so a hot core
+// stays its colour; very hot ones lean a little to white, as light does
+vec3 tone(vec3 c) {
+  float m = max(max(c.r, c.g), c.b);
+  if (m <= .7) return c;
+  float t = .7 + .3 * (1. - exp(-(m - .7) / .3));
+  return mix(c * (t / m), vec3(t), clamp((m - 1.) * .12, 0., .35));
+}
+float hash(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main(){
-  vec3 c = texture(u_s, v_uv).rgb;
-  if (u_k.z > 0.) c += texture(u_b1, v_uv).rgb * u_k.x + texture(u_b2, v_uv).rgb * u_k.y;
-  c = min(c, 1.);
+  vec2 p = v_uv * u_res, off = vec2(0.); float front = 0.;
+  for (int i = 0; i < 4; i++) {
+    vec4 w = u_w[i]; if (w.w == 0.) continue;
+    vec2 d = p - w.xy; float l = length(d) + 1e-3, x = (l - w.z) / max(10., w.z * .18);
+    off -= d / l * w.w * x * exp(-x * x) * 1.6;
+    front += exp(-x * x * 2.) * w.w;   // a faint light at the wave's front, so it reads over black too
+  }
+  for (int i = 0; i < 4; i++) {
+    vec4 L = u_l[i]; if (L.w == 0.) continue;
+    vec2 d = p - L.xy; float l = length(d) + 1e-3, R = L.z;
+    off += d / l * L.w * R * R / l * smoothstep(R * .9, R * 1.5, l) * (1. - smoothstep(R * 2.5, R * 5., l));
+  }
+  vec2 uv = v_uv + off / u_res;
+  vec3 c;
+  if (u_fx2.x > 0.) { vec2 sv = (uv - .5) * u_fx2.x * .014; c = vec3(S(uv + sv).r, S(uv).g, S(uv - sv).b); }
+  else c = S(uv);
+  if (u_fx2.y > 0.) {
+    vec2 zc = u_fx2.zw; vec3 a = c;
+    for (int i = 1; i < 8; i++) a += S(zc + (uv - zc) * (1. - u_fx2.y * float(i) / 7.));
+    c = a / 8.;
+  }
+  if (u_fx.w > 0.) c += texture(u_bg, uv).rgb / u_fx.x;
+  c += vec3(.85, .92, 1.) * front * (.0025 / max(1., u_res.y / 400.)) / u_fx.x;
+  c *= u_fx.x;
+  c = u_fx.x > 1. ? tone(c) : min(c, 1.);
   if (u_vig.w > 0.) { float d = length(v_uv * u_res - u_res * .5); c *= 1. - u_vig.z * clamp((d - u_vig.x) / (u_vig.y - u_vig.x), 0., 1.); }
   c = mix(c, u_t1.rgb, u_t1.a); c = mix(c, u_t2.rgb, u_t2.a);
+  if (u_fx.y > 0.) c += (hash(p + fract(u_time * 7.13) * 619.) - .5) * (2. / 255.);
   o = vec4(c, 1.);
 }`;
+// the trail: this frame's glow, or last frame's (moved with the camera, so only things that moved leave one) faded
+const TRAIL_FS = HDR + `
+in vec2 v_uv; uniform sampler2D u_t, u_p; uniform vec3 u_m; uniform float u_dec; out vec4 o;
+void main(){
+  vec3 c = texture(u_t, v_uv).rgb; vec2 q = v_uv * u_m.x + u_m.yz;
+  vec3 old = (q.x < 0. || q.y < 0. || q.x > 1. || q.y > 1.) ? vec3(0.) : texture(u_p, q).rgb * u_dec;
+  o = vec4(max(c, old), 1.);
+}`;
+// the faint pattern under each scale, drawn at half size; world-anchored at half depth
+const BG_FS = HDR + `
+in vec2 v_uv; uniform vec2 u_wh, u_sh; uniform vec4 u_cam, u_col; out vec4 o;
+float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(1.7, 9.2); a *= .5; } return s; }
+float ridge(float n, float k) { return pow(1. - abs(n * 2. - 1.), k); }
+void main(){
+  vec2 s = vec2(v_uv.x, 1. - v_uv.y) * u_wh;
+  vec2 q = (s - u_wh * .5 - u_sh) / u_cam.z * .5 + u_cam.xy * .25;
+  float t = u_cam.w, v = 0.; int k = int(u_col.w + .5);
+  if (k == 0) {          // foam: churning filaments
+    vec2 r = q / 150.; float n = fbm(r + vec2(t * .12, -t * .08) + 1.3 * fbm(r * 1.6 - t * .15));
+    v = ridge(n, 10.) + .15 * n;
+  } else if (k == 1) {   // orbitals: interference fringes from three drifting centres
+    float a = 0.;
+    for (int i = 0; i < 3; i++) { float f = float(i); vec2 c = vec2(sin(t * .09 + f * 2.1), cos(t * .11 + f * 1.3)) * 380.; a += sin(length(q - c) / 9. - t * 1.1 + f); }
+    v = pow(.5 + .5 * sin(a * 1.4), 8.) * 1.2;
+  } else if (k == 2) {   // cells: wobbling membranes
+    vec2 g = q / 130., i = floor(g), f = fract(g); float d1 = 8., d2 = 8.;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 b = vec2(x, y), h = vec2(h21(i + b), h21(i + b + 17.)), pt = b + .5 + .38 * sin(t * .35 + 6.2831 * h) - f;
+      float d = dot(pt, pt); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+    }
+    v = (1. - smoothstep(0., .05, sqrt(d2) - sqrt(d1))) * .6 + .06 * (1. - sqrt(d1));
+  } else if (k == 3) {   // caustics: light through water
+    vec2 r = q / 80.;
+    for (int i = 0; i < 3; i++) { float f = float(i), a = f * 2.094; r += .55 * vec2(sin(r.y * .9 + t * .5 + f), cos(r.x * .8 - t * .4 + f * 2.)); v += pow(1. - abs(sin(dot(r, vec2(cos(a), sin(a))))), 12.); }
+    v *= .55;
+  } else if (k == 4) {   // lattice: a hex grid with a slow wave of light across it
+    vec2 r = q / 60., hs = vec2(1., 1.7320508), a = mod(r, hs) - hs * .5, b = mod(r - hs * .5, hs) - hs * .5, g = dot(a, a) < dot(b, b) ? a : b, ag = abs(g);
+    float e = .5 - max(dot(ag, vec2(.5, .8660254)), ag.x);
+    v = (1. - smoothstep(0., .05, e)) * (.25 + .75 * pow(.5 + .5 * sin(length(r) * .3 - t * 1.4), 4.));
+  } else if (k == 5) {   // flow: a swirl round the arena's middle
+    float rr = length(q), a = t * .08 + 500. / (rr + 220.);
+    vec2 w = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
+    v = ridge(fbm(w / 130. + vec2(0., t * .05)), 9.);
+  } else {               // stars: twinkling points over a faint nebula
+    vec2 g = q / 34., i = floor(g), f = fract(g); float h = h21(i); vec2 c = vec2(h21(i + 3.1), h21(i + 7.7)) * .7 + .15;
+    v = step(.84, h) * smoothstep(.07, .0, length(f - c)) * (.55 + .45 * sin(t * 1.7 + h * 40.)) * 3. + pow(fbm(q / 360. + t * .01), 3.) * .7;
+  }
+  o = vec4(u_col.rgb * v, 1.);
+}`;
+
+// Which effects are on: all by default; ?nofx turns them off (the look before them), ?fx=tone,ripple picks some.
+// tone (soft highlights with 2× headroom), ripple, split, zoom, lens, grain (dither), trail, bg.
+const FX_ALL = ['tone', 'ripple', 'split', 'zoom', 'lens', 'grain', 'trail', 'bg'];
+const FXQ = (() => {
+  const s = typeof location === 'undefined' ? '' : location.search;
+  if (/[?&]nofx\b/.test(s)) return new Set();
+  const m = s.match(/[?&]fx=([\w,]+)/);
+  return new Set(m ? m[1].split(',') : FX_ALL);
+})();
+const TRAIL_TAU = .09;
+const GLOW_K = .7;       // the bloom's strength while GAIN is on (2026-12-05, Bob: "lets turn down that glow a bit")
+const GAIN = .5;         // the world's brightness in the buffers when soft highlights are on (headroom, see COMP_FS)   // seconds for the trail to fall to 37%
 
 function compile(gl, vs, fs) {
   const p = gl.createProgram(); if (!p) throw new Error(gl.isContextLost() ? 'context lost at start' : 'createProgram failed');
@@ -397,12 +517,15 @@ class VCtx {
 function webgl(gl, cv) {
 
   let W = 1, H = 1, PW = 1, PH = 1, dpr = 1, lost = false, R = null;
+  let trailOK = false, tCur = 0, clock = 0;   // the glow's trail (see end)
   const V = new VCtx(gl);
 
   function init() {
     const S = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0);
     const line = compile(gl, LINE_VS, LINE_FS), fill = compile(gl, FILL_VS, FILL_FS);
     const down = compile(gl, QUAD_VS, DOWN_FS), blur = compile(gl, QUAD_VS, BLUR_FS), comp = compile(gl, QUAD_VS, COMP_FS);
+    const trail = compile(gl, QUAD_VS, TRAIL_FS), bgp = compile(gl, QUAD_VS, BG_FS);
+    const gain = FXQ.has('tone') ? GAIN : 1;
     // line buffers: a static index buffer of quads
     const lvao = gl.createVertexArray(); gl.bindVertexArray(lvao);
     const lvbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lvbo); gl.bufferData(gl.ARRAY_BUFFER, V.lb.byteLength, gl.DYNAMIC_DRAW);
@@ -420,7 +543,7 @@ function webgl(gl, cv) {
     for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(4 + i); gl.vertexAttribPointer(4 + i, 4, gl.UNSIGNED_BYTE, true, 60, 48 + i * 4); }
     gl.bindVertexArray(null);
     const evao = gl.createVertexArray();
-    R = { S, line, fill, down, blur, comp, lvao, lvbo, fvao, fvbo, evao, fbo: null };
+    R = { S, line, fill, down, blur, comp, trail, bgp, lvao, lvbo, fvao, fvbo, evao, fbo: null, gain };
     lost = false;
     if (PW > 1) alloc();
   }
@@ -432,9 +555,11 @@ function webgl(gl, cv) {
     const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
     return { t, f, w, h };
   }
+  const TEXS = ['scene', 'a1', 'b1', 'a2', 'b2', 'tA', 'tB', 'bg'];
   function alloc() {
     const old = R.fbo;
-    if (old) { for (const k of ['scene', 'a1', 'b1', 'a2', 'b2']) { gl.deleteTexture(old[k].t); gl.deleteFramebuffer(old[k].f); } gl.deleteRenderbuffer(old.rc); gl.deleteRenderbuffer(old.rd); gl.deleteFramebuffer(old.ms); }
+    if (old) { for (const k of TEXS) if (old[k]) { gl.deleteTexture(old[k].t); gl.deleteFramebuffer(old[k].f); } gl.deleteRenderbuffer(old.rc); gl.deleteRenderbuffer(old.rd); gl.deleteFramebuffer(old.ms); }
+    R.fbo = null; trailOK = false;
     const ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, ms);
     const rc = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rc);
     if (R.S > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, R.S, gl.RGBA8, PW, PH); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, PW, PH);
@@ -443,14 +568,14 @@ function webgl(gl, cv) {
     if (R.S > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, R.S, gl.DEPTH_COMPONENT24, PW, PH); else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, PW, PH);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rd);
     const w1 = Math.max(2, PW >> 2), h1 = Math.max(2, PH >> 2), w2 = Math.max(2, PW >> 4), h2 = Math.max(2, PH >> 4);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('multisample buffer incomplete');
-    R.fbo = { ms, rc, rd, scene: tex(PW, PH), a1: tex(w1, h1), b1: tex(w1, h1), a2: tex(w2, h2), b2: tex(w2, h2) };
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { gl.deleteRenderbuffer(rc); gl.deleteRenderbuffer(rd); gl.deleteFramebuffer(ms); throw new Error('multisample buffer incomplete'); }
+    R.fbo = { ms, rc, rd, scene: tex(PW, PH), a1: tex(w1, h1), b1: tex(w1, h1), a2: tex(w2, h2), b2: tex(w2, h2), tA: tex(w1, h1), tB: tex(w1, h1), bg: tex(Math.max(2, PW >> 1), Math.max(2, PH >> 1)) };
     gl.bindFramebuffer(gl.FRAMEBUFFER, R.fbo.scene.f);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('scene buffer incomplete');
   }
 
   V.onLines = (F, n, blend) => {
-    gl.useProgram(R.line.p); gl.uniform2f(R.line.u.u_res, PW, PH);
+    gl.useProgram(R.line.p); gl.uniform2f(R.line.u.u_res, PW, PH); gl.uniform1f(R.line.u.u_gain, R.gain);
     gl.bindVertexArray(R.lvao); gl.bindBuffer(gl.ARRAY_BUFFER, R.lvbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, F, 0, n * 4 * LINE_STRIDE);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.GREATER); gl.depthMask(true);
@@ -458,7 +583,7 @@ function webgl(gl, cv) {
     gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_SHORT, 0);
   };
   V.onFills = (F, n, blend) => {
-    gl.useProgram(R.fill.p); gl.uniform2f(R.fill.u.u_res, PW, PH);
+    gl.useProgram(R.fill.p); gl.uniform2f(R.fill.u.u_res, PW, PH); gl.uniform1f(R.fill.u.u_gain, R.gain);
     gl.bindVertexArray(R.fvao); gl.bindBuffer(gl.ARRAY_BUFFER, R.fvbo);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, F, 0, n * FILL_STRIDE);
     gl.disable(gl.DEPTH_TEST);
@@ -482,7 +607,20 @@ function webgl(gl, cv) {
   }
 
   let frames = 0;
+  const W4 = new Float32Array(16), L4 = new Float32Array(16);
+  // ripples / lenses from the game, in CSS px (y down) → this buffer's px (y up)
+  function pack(dst, list, k3) {
+    dst.fill(0);
+    if (list) for (let i = 0; i < Math.min(4, list.length); i++) { const a = list[i]; dst[i * 4] = a[0] * dpr; dst[i * 4 + 1] = PH - a[1] * dpr; dst[i * 4 + 2] = a[2] * dpr; dst[i * 4 + 3] = a[3] * (k3 ? dpr : 1); }
+    return dst;
+  }
   return self = {
+    gain: () => R ? R.gain : 1, fxOn: k => FXQ.has(k),
+    // test hook: switch effects at run time
+    setFx(list) {
+      FXQ.clear(); for (const k of list === 'all' ? FX_ALL : list || []) FXQ.add(k);
+      if (R) R.gain = FXQ.has('tone') ? GAIN : 1;
+    },
     gl: true, V,
     // draw a white square and a white line through the whole pipeline, read them back
     selfTest() {
@@ -527,14 +665,46 @@ function webgl(gl, cv) {
         dn(F.scene, F.a1); bl(F.a1, F.b1, 1, 0); bl(F.b1, F.a1, 0, 1);
         dn(F.a1, F.a2); bl(F.a2, F.b2, 1, 0); bl(F.b2, F.a2, 0, 1);
       }
+      const fx = o.fx || null, dt = fx ? Math.max(0, fx.dt || 0) : 0; clock += dt;
+      // the glow's trail: ping-pong between tA and tB at the bloom's first size
+      let trk = 0, trT = null;
+      if (o.glow && fx && fx.trail && FXQ.has('trail')) {
+        const m = fx.trail, src = tCur ? F.tB : F.tA, dst = tCur ? F.tA : F.tB, ok = trailOK && !m.reset;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, dst.w, dst.h); gl.useProgram(R.trail.p);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.a1.t); gl.uniform1i(R.trail.u.u_t, 0);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src.t); gl.uniform1i(R.trail.u.u_p, 1);
+        gl.uniform3f(R.trail.u.u_m, m.k, .5 - .5 * m.k + m.ox / W, .5 - .5 * m.k - m.oy / H);
+        gl.uniform1f(R.trail.u.u_dec, ok ? Math.exp(-dt / TRAIL_TAU) : 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 3); gl.activeTexture(gl.TEXTURE0);
+        tCur ^= 1; trailOK = true; trk = fx.trailK || 1.3; trT = dst;
+      } else trailOK = false;
+      // the scale's pattern
+      const bgOn = !!(fx && fx.bg && FXQ.has('bg') && fx.bg.a > 0);
+      if (bgOn) {
+        const b = fx.bg, p = R.bgp;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, F.bg.f); gl.viewport(0, 0, F.bg.w, F.bg.h); gl.useProgram(p.p);
+        gl.uniform2f(p.u.u_wh, W, H); gl.uniform2f(p.u.u_sh, b.sx || 0, b.sy || 0);
+        gl.uniform4f(p.u.u_cam, b.cx, b.cy, b.vs, b.t);
+        gl.uniform4f(p.u.u_col, b.col[0] / 255 * b.a, b.col[1] / 255 * b.a, b.col[2] / 255 * b.a, b.kind);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, PW, PH);
       const c = R.comp; gl.useProgram(c.p);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.scene.t); gl.uniform1i(c.u.u_s, 0);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, F.a1.t); gl.uniform1i(c.u.u_b1, 1);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, F.a2.t); gl.uniform1i(c.u.u_b2, 2);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, (trT || F.tA).t); gl.uniform1i(c.u.u_tr, 3);
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, F.bg.t); gl.uniform1i(c.u.u_bg, 4);
       gl.activeTexture(gl.TEXTURE0);
-      const k = o.bloom || [.55, .45];
-      gl.uniform3f(c.u.u_k, k[0], k[1], o.glow ? 1 : 0);
+      const zc = fx && fx.zoomC ? fx.zoomC : [W / 2, H / 2];
+      gl.uniform4f(c.u.u_fx, 1 / R.gain, FXQ.has('grain') ? 1 : 0, trk, bgOn ? 1 : 0);
+      gl.uniform4f(c.u.u_fx2, fx && FXQ.has('split') ? fx.split || 0 : 0, fx && FXQ.has('zoom') ? fx.zoom || 0 : 0, zc[0] / W, 1 - zc[1] / H);
+      gl.uniform4fv(c.u['u_w[0]'], pack(W4, fx && FXQ.has('ripple') ? fx.waves : null, true));
+      gl.uniform4fv(c.u['u_l[0]'], pack(L4, fx && FXQ.has('lens') ? fx.lens : null, false));
+      gl.uniform1f(c.u.u_time, clock + performance.now() * 1e-3);
+      // with headroom the bright parts feed the bloom up to 2× (they used to clip at 1), so it is turned down to match
+      const k = o.bloom || [.55, .45], gk = R.gain < 1 ? GLOW_K : 1;
+      gl.uniform3f(c.u.u_k, k[0] * gk, k[1] * gk, o.glow ? 1 : 0);
       gl.uniform2f(c.u.u_res, PW, PH);
       gl.uniform4f(c.u.u_vig, Math.min(PW, PH) * .35, Math.max(PW, PH) * .75, .65, o.vig ? 1 : 0);
       const t = o.tints || [];
@@ -624,6 +794,10 @@ export function createGfx(cv, ui) {
   function end(o) { guard(() => impl.end(o))(); }
   // the 2D fallback hands the vignette and tints to the overlay: drawn there in place of its clear (see canvasFallback)
   api.under = c => !api.gl && !!impl.under && impl.under(c);
+  // screen effects (GPU only): which are switched on, and whether highlights roll off (half-float buffers)
+  api.fxOn = k => api.gl && !!impl.fxOn && impl.fxOn(k);
+  api.gain = () => api.gl && impl.gain ? impl.gain() : 1;
+  api.setFx = list => { if (api.gl && impl.setFx) impl.setFx(list); };
   // the game calls this if a frame throws while drawing on the GPU
   api.fail = e => { if (api.gl) { use2D(msg(e)); return true; } return false; };
   return api;
