@@ -74,10 +74,9 @@ try { Object.assign(SET, JSON.parse(localStorage.getItem('scalar_settings') || '
 const AS = () => AX.assistOf(SET.assist);   // the assist level in force (src/access.js)
 let runAssist = 0;   // the highest assist used this run: the run card says so
 function saveSet() { try { localStorage.setItem('scalar_settings', JSON.stringify(SET)); } catch (e) {} }
-// ONE THUMB by default on touch (2026-12-05, gameplay critique: the bot cleared 12 scales on the auto-aim with no lives
-// lost, so the second stick was a cost without depth; the fun is in moving, eating and dashing). Once per device, saved
-// as thumbV, so TWO STICKS in SETTINGS stays chosen after that.
-if (!SET.thumbV) { try { if (matchMedia('(pointer: coarse)').matches) SET.thumb = true; } catch (e) {} SET.thumbV = 1; saveSet(); }
+// TWO STICKS is the default again (2026-12-05, Bob after v62: "one thumb feels weird because of the firing"). v62 turned
+// ONE THUMB on once per touch device and marked it thumbV 1; thumbV 2 turns that back off once. ONE THUMB stays in SETTINGS.
+if ((SET.thumbV || 0) < 2) { if (SET.thumbV === 1) SET.thumb = false; SET.thumbV = 2; saveSet(); }
 const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick home positions (swap for left-handed)
 // DASH and BOOST sit in a small arc around the aim stick, opening toward the middle of the screen,
 // so the move thumb never has to leave its stick: the aim thumb rolls over to them.
@@ -490,10 +489,10 @@ function update(rdt) {
   else if (mouseFire) aim = Math.atan2((ptr.y - H / 2) / VS + cam.y - P.y, (ptr.x - W / 2) / VS + cam.x - P.x);
   else if (keys.f || keys.j || pad.trigger) aim = P.h;
   autoT = null;
-  if (aim === null && SET.thumb && !trans && overT <= 0 && clearT <= 0) {   // one thumb: the game aims and fires (src/access.js)
-    const Wp = WEAPONS[tier], sc = P.r / R0;
-    autoT = AX.autoTarget({ P, boss, enemies, wpPos, wpOpen, lastPoint: BS.lastPoint, range: AX.weaponRange(Wp, sc) * .92, shotSp: Wp.beam ? 1e4 : Wp.sp * sc ** .35, dt });
-    if (autoT) { const want = Math.atan2(autoT.y - P.y, autoT.x - P.x); P.aim = AX.turnAim(P.aim, want, dt, 14); if (Math.abs(angDiff(want, P.aim)) < .3) aim = P.aim; }
+  if (aim === null && SET.thumb && !trans && overT <= 0 && clearT <= 0) {   // one thumb: fire straight ahead when it would hit (src/access.js)
+    const Wp = WEAPONS[tier], sc = P.r / R0, go = Math.hypot(ms.dx, ms.dy) > JR * .15 ? Math.atan2(ms.dy, ms.dx) : P.h;   // the way you are going: the stick, else your heading
+    autoT = AX.autoTarget({ P, boss, enemies, wpPos, wpOpen, lastPoint: BS.lastPoint, range: AX.weaponRange(Wp, sc) * .92, shotSp: Wp.beam ? 1e4 : Wp.sp * sc ** .35, dt, ahead: go });
+    if (autoT) aim = P.aim = go;
   }
   if (blasterT > 0) {
     let bd = 1e9;
@@ -2657,7 +2656,7 @@ function renderMenus(overGame = false) {
   else if (state === 'specimen') renderSpecimen();
   else if (state === 'howto') {
     title('HOW TO PLAY', LAND ? H * .1 : H * .16, Math.min(36, W * .075) * UIS);
-    const lines = [...(SET.thumb ? [['ONE THUMB', 'steer anywhere · aim & fire are automatic'], ['TAP', 'dash · the button by the stick uses a boost']]
+    const lines = [...(SET.thumb ? [['ONE THUMB', 'steer anywhere · fires ahead when it would hit'], ['TAP', 'dash · the button by the stick uses a boost']]
       : [['LEFT STICK', 'move'], ['RIGHT STICK', 'aim & fire · shots cost a little mass'], ['MIDDLE', 'dash · use a stored boost']]), ['CONTROLLER', 'sticks move & aim · RT fire · A dash · X boost · Start pause'],
       ['SMALLER · BIGGER', 'smaller is food · bigger hunts you until you outgrow it'], ['DASH', 'bites from further off · dash into a weak point to bite it'], ['TOP LINE', 'fill it: a feast, then the apex'], ['ORBS', 'a mutation, or keep the law of the scale you left']];
     let y = LAND ? H * .1 + 34 : H * .16 + 48; const lx = W / 2 - Math.min(170, W * .42);
@@ -2676,7 +2675,7 @@ function renderMenus(overGame = false) {
 // SETTINGS: sound & screen, then play & access (src/access.js). Sideways and desktop: two columns; upright: one.
 // The line at the bottom says what the chosen row does (on a touch screen, the row last tapped).
 const SET_HINT = {
-  thumb: ['TWO STICKS: LEFT MOVES · RIGHT AIMS AND FIRES', 'ONE THUMB: STEER ANYWHERE · AIM AND FIRE ARE AUTOMATIC · TAP TO DASH'],
+  thumb: ['TWO STICKS: LEFT MOVES · RIGHT AIMS AND FIRES', 'ONE THUMB: STEER ANYWHERE · FIRES AHEAD WHEN IT WOULD HIT · TAP TO DASH'],
   side: ['WHICH SIDE THE MOVE STICK LIVES ON'],
   marks: ['THREATS ARE SHOWN BY COLOUR ONLY', 'TEETH ON WHAT CAN EAT YOU · DASHES ON WHAT YOU CAN EAT'],
   assist: ['THE GAME AS MADE', 'SOFTER HITS · SLOWER LUNGES AND SHOTS · LONGER RECOVERY · MARKED ON THE RUN CARD', 'MUCH SOFTER HITS · MUCH SLOWER LUNGES AND SHOTS · MARKED ON THE RUN CARD'],
