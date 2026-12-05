@@ -94,6 +94,7 @@ const TAP_MS = 220;   // one thumb: a touch shorter than this is a dash
 let autoT = null;     // one thumb: what the auto-aim is on (drawn as a lock)
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
 let wsI = 0, wsCap = 0, wsAcc = 0, wsN = 0, wsGood = 0, wsUpAt = -1e9;   // adaptive world resolution (adaptRes)
+let arriveT = 0, arriveW = 0;   // the apex's arrival shot (spawnBoss): time left · how far the camera is over to the apex (0..1)
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
@@ -121,7 +122,9 @@ function saveBest() {
 // daily universe (src/daily.js): the day this run belongs to, and a share asked for on the card
 let daily = null, shareWant = false, shareMsg = null;
 const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
-const APEX_AT = .6, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
+// (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
+// so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
+const APEX_AT = 1, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
 // KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
 // levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
@@ -140,10 +143,15 @@ const LOCKS = () => loop === 1 && tier < 3 ? tier : 3;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
-const KEY_MUSIC = { 1: [[0, .6]], 2: [[0, .42], [.5, .72]], 3: [[0, .42], [.5, .72], [.8, .95]] };   // the score's intensity over each stretch (music.js nextSection: groove from .2, full from .48, climax from .78)
+// (2026-12-05, Bob: "lets have the intensity of the level music calmer down a bit": roaming stays sparse and groove, full
+// comes in only on the last stretch before the apex, and the climax is saved for the fight; it was full after the first
+// key and the climax after the second)
+const KEY_MUSIC = { 1: [[0, .52]], 2: [[0, .34], [.34, .52]], 3: [[0, .3], [.3, .42], [.42, .54]] };   // the score's intensity over each stretch (music.js nextSection: groove from .2, full from .48, climax from .78)
+const ROAM_MUSIC = .54;   // the most the score reaches before the apex (QUARK, which has no locks)
 function musicAt() {
   const K = LOCKS();
-  if (!K || boss || bossDead) return clamp((P.mass - 1) / (GOAL() - 1), 0, 1);
+  if (boss || bossDead) return 1;   // the fight: the climax (music.js owApex has its own arc on top)
+  if (!K) return ROAM_MUSIC * clamp((P.mass - 1) / (APEX() - 1), 0, 1);
   const all = forged >= K, [i0, i1] = KEY_MUSIC[K][Math.min(forged, K - 1)], a = all ? 1 : lockAt(forged), b = all ? APEX() : lockAt(forged + 1);
   return i0 + (i1 - i0) * clamp((P.mass - a) / (b - a), 0, 1);
 }
@@ -153,7 +161,7 @@ function setupTier(fade = false) {
   fxPrev = null; ripples = [];   // a new or restarted scale: no trail or ripple carries over from the old layout
   ensureScale(tier + 2);   // past GALAXY: this scale and the next two (what hunts you here is what you become next)
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
-  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
+  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); forged = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
@@ -538,9 +546,13 @@ function update(rdt) {
     // boss fights frame the boss and you (not the whole arena)
     const near = boss ? clamp(1.6 - Math.hypot(boss.x - P.x, boss.y - P.y) * VS / Math.max(W, H), 0, 1) : 0;   // the apex close by: the camera leans out to show it (it never locks)
     bossCam += (near * .8 - bossCam) * (1 - Math.exp(-dt * 2.2));   // leans most of the way to the pair (it was .5; with APEX_ZOOM the apex would hang off the edge)
+    // the arrival shot: over to the apex in the first fifth, held, then back to the pair over the last two fifths
+    if (arriveT > 0 && boss) { arriveT -= rdt; const u = clamp(1 - arriveT / ARRIVE_SHOT, 0, 1); arriveW = ease(clamp(u / .2, 0, 1)) * ease(clamp((1 - u) / .4, 0, 1)); bossCam = Math.max(bossCam, Math.min(.8, bossCam + rdt * 2.5)); }
+    else { arriveT = 0; arriveW = 0; }
     if (boss) bossFrame();
-    const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, bossView.x, k), ty = lerp(P.y + cam.ly, bossView.y, k);
-    const cf = 1 - Math.exp(-dt * 7); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
+    const k = ease(clamp(bossCam, 0, 1)), aw = arriveW * ARRIVE_LEAN;
+    const tx = lerp(lerp(P.x + cam.lx, bossView.x, k), boss ? boss.x : 0, aw), ty = lerp(lerp(P.y + cam.ly, bossView.y, k), boss ? boss.y : 0, aw);
+    const cf = 1 - Math.exp(-(arriveT > 0 ? rdt * 5 : dt * 7)); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
 
   // --- boosts (introduced periodically)
   powerT -= dt; bannerT = Math.max(0, bannerT - dt);
@@ -882,9 +894,29 @@ const G = {
 const RG = Object.create(G, Object.getOwnPropertyDescriptors({ feed: dm => feed(dm), eatEnemy: e => eatEnemy(e), damage: (e, d, kx, ky, x, y) => damage(e, d, kx, ky, x, y), rOf,
   spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, setAllies: a => { allies = a; } }));
 // the apex predator arrives; the level carries on around it
+// ARRIVAL (2026-12-05, Bob: "when the boss appears they much larger and center of focus"): a shot of its own. The world
+// slows, the camera swings over to the apex while its name is up, then settles on framing you both (bossFrame). You
+// can't be hurt through it. It comes in bigger too (boss.js ARRIVE_K).
+const ARRIVE_SHOT = 1.9, ARRIVE_LEAN = .75;   // seconds (real time) of the shot · how far over to the apex the camera goes (1: centred on it)
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
   banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true); ripple(boss.x, boss.y, boss.r * 5, 14, 1);
+  arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4);
+}
+// SPITTERS (2026-12-05, Bob: "on harder levels the release shooting enemies"): on the peaks (CELL, VORTEX, GALAXY) and
+// every generated scale the apex lets out a spitter every SPIT_EVERY seconds, SPIT_MAX alive at once. They are bigger
+// than you can grow in the fight (boss.js CAP_K), so they shoot until you shoot them; they fire through the fight,
+// where the scale's own spitters hold theirs (acts.js).
+const SPIT_EVERY = 7, SPIT_MAX = 2, SPIT_K = 1.7;   // seconds between · alive at once · their mass × yours when the apex came
+const apexSpits = () => !!(CURVE[tier] && CURVE[tier].peak) || !!TIERS[tier].gen;
+let spitSp = null;   // the spitters' species, one a scale (a sphere or cage body: the body that spits)
+function releaseSpitter(b) {
+  if (!spitSp || spitSp.ti !== tier || spitSp.run !== runSeed) spitSp = Object.assign(makeSpecies(hash(runSeed, 977 + tier), Math.min(tier, TIERS.length - 2), [], ['sphere', 'cage']), { run: runSeed });
+  const a = Math.atan2(P.y - b.y, P.x - b.x) + rnd(-1.1, 1.1), x = b.x + Math.cos(a) * b.r * 1.05, y = b.y + Math.sin(a) * b.r * 1.05;
+  spawnEnemy(b.a0 * SPIT_K, [x, y]);
+  const e = enemies[enemies.length - 1];
+  e.sp = spitSp; e.act = 'spit'; e.minion = true; e.cd = 1.4; e.vx = Math.cos(a) * 240; e.vy = Math.sin(a) * 240; e.h = a;
+  burst(x, y, spitSp.col, 14, 220, .5); rings.push({ x, y, r: e.r * 1.4, t: 0, dur: .5, col: COL.danger }); ripple(x, y, e.r * 5, 6, .6); b.flinch = Math.max(b.flinch || 0, .3);
 }
 const wpPos = p => BS.wpPos(boss, p);
 const wpR = () => BS.wpR(boss);
@@ -1012,6 +1044,10 @@ function updateAllies(dt) {
 function updateBoss(dt) {
   BS.updateBoss(G, boss, dt);
   if (!boss) return;   // a hit can reset the level
+  if (apexSpits() && !boss.prey && boss.born >= 1) {
+    boss.spitT = (boss.spitT ?? 3) - dt;
+    if (boss.spitT <= 0) { boss.spitT = SPIT_EVERY; if (enemies.filter(e => e.minion && !e.dead).length < SPIT_MAX) releaseSpitter(boss); }
+  }
   // walls block it as they block you (so a fleeing apex can't shelter behind one); a chaser lunging into one slams
   for (const h of hazards) {
     if (h.kind !== 'wall') continue;
@@ -1883,9 +1919,9 @@ function renderHUD() {
     ctx.textAlign = 'center';
     if (goalLine) tagline(48);
     else {
-      ctx.fillStyle = '#fff'; ctx.font = `300 16px ${SANS}`; ctx.shadowColor = rgba(bcol, 1); ctx.shadowBlur = 12;
-      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
-      ctx.fillText(btxt, W / 2 + 2.5, 44);
+      ctx.fillStyle = '#fff'; ctx.font = `300 ${isB ? 24 : 16}px ${SANS}`; ctx.shadowColor = rgba(bcol, 1); ctx.shadowBlur = 12;   // the apex's name, larger (its arrival shot)
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = isB ? '8px' : '5px';
+      ctx.fillText(btxt, W / 2 + (isB ? 4 : 2.5), isB ? 48 : 44);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
       if (isE) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(EVENTS[banner.slice(2)].line, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     }
@@ -2890,7 +2926,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)

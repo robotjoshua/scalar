@@ -47,7 +47,7 @@ export function steer(G, e, dx, dy, d, dt, gravity) {
     if (e.tell > 0) { e.aw = a; e.ak = .12; e.at = 2; if ((e.tell -= dt) <= 0) fire(G, e, d); return false; }
     e.aw = d < hold * .8 ? a + PI - side * .5 : d > hold * 1.25 ? a + side * .3 : a + side * PI / 2;
     e.ak = d < hold * 1.25 && d > hold * .8 ? .7 : 1;
-    if (e.cd <= 0 && d < hold * 1.9 && !G.boss) e.tell = K.spit.tell;   // (spitters hold fire while the apex fights you)
+    if (e.cd <= 0 && d < hold * 1.9 && (!G.boss || e.minion)) e.tell = K.spit.tell;   // (spitters hold fire while the apex fights you, all but the ones it releases: game.js releaseSpitter)
     return false;
   }
   if (e.act === 'inhale') {
