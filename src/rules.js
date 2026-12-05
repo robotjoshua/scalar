@@ -33,20 +33,34 @@ const OFF = typeof location !== 'undefined' && /[?&]norules/.test(location.searc
 // tuning
 const LEAP_D = 330, SPLIT_K = .71, TWIN_T = 4.5, TWIN_SEEK = 340, TWIN_SP = 1.15, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
 
-const S = { k: null, tail: [], twin: null, ghost: null, path: [], beads: [], fed: 0, still: 0, flocks: [], ix: 0, iy: 0 };
+const S = { on: new Set(), tail: [], twin: null, ghost: null, path: [], beads: [], fed: 0, still: 0, flocks: [], ix: 0, iy: 0 };
 export function ruleReset(G) {
-  S.k = OFF && G.tier < NT ? null : TIERS[G.tier].law;
+  ruleLaws(G);
   S.tail = []; S.twin = null; S.ghost = null; S.path = []; S.beads = []; S.fed = 0; S.still = 0;
-  S.flocks = S.k === 'flock' ? Array.from({ length: 5 }, (_, i) => { const a = i * TAU / 5 + rnd(-.3, .3), d = rnd(300, 750); return { x: Math.cos(a) * d, y: Math.sin(a) * d, h: rnd(0, TAU), turn: rnd(-.5, .5) }; }) : [];
+  S.flocks = on('flock') ? Array.from({ length: 5 }, (_, i) => { const a = i * TAU / 5 + rnd(-.3, .3), d = rnd(300, 750); return { x: Math.cos(a) * d, y: Math.sin(a) * d, h: rnd(0, TAU), turn: rnd(-.5, .5) }; }) : [];
 }
-export const ruleOn = k => S.k === k;
+// LAWS AS LOOT (2026-12-05, gameplay critique: the 14 laws lived for one scale each and the mutations were stat bumps).
+// After an apex, one of the three orbs can be that scale's law: keep it for the rest of the run (game.js `kept`, at
+// most KEEP_MAX, the oldest goes). Only the laws that are a power travel (LOOT); the ones that are a restriction or
+// belong to their place (LOCK AND KEY, FLOCKING, LATTICE, TIDES, SOLAR WIND, ORBIT) stay where they are.
+export const LOOT = ['confine', 'fission', 'leap', 'divide', 'bud', 'still', 'body', 'accrete'];
+export const KEEP_MAX = 2;
+const on = k => S.on.has(k);
+// the laws in force: the scale's own and the ones you kept (call again when one is kept mid-scale; no state is cleared)
+export function ruleLaws(G) {
+  S.on = new Set();
+  if (OFF && G.tier < NT) return;
+  if (TIERS[G.tier].law) S.on.add(TIERS[G.tier].law);
+  for (const k of G.kept || []) if (LOOT.includes(k)) S.on.add(k);
+}
+export const ruleOn = k => on(k);
 // your alpha: camouflaged, you fade
-export const ruleAlpha = () => S.k === 'still' ? 1 - .7 * clamp((S.still - STILL_T) / .4, 0, 1) : 1;
-export const hidden = () => S.k === 'still' && S.still > STILL_T;
+export const ruleAlpha = () => on('still') ? 1 - .7 * clamp((S.still - STILL_T) / .4, 0, 1) : 1;
+export const hidden = () => on('still') && S.still > STILL_T;
 
 // ---- input: LATTICE snaps the stick to six directions
 export function ruleInput(G, ix, iy) {
-  if (S.k !== 'grid') return [ix, iy];
+  if (!on('grid')) return [ix, iy];
   const m = Math.hypot(ix, iy); if (m < .05) return [ix, iy];
   const a = Math.round(Math.atan2(iy, ix) / (PI / 3)) * (PI / 3);
   return [Math.cos(a) * m, Math.sin(a) * m];
@@ -55,14 +69,15 @@ export function ruleInput(G, ix, iy) {
 // ---- dash (called after the normal dash has set your velocity and cooldown)
 export function ruleDash(G, dx, dy) {
   const P = G.P, col = TIERS[G.tier].col;
-  if (S.k === 'leap') {   // QUANTUM LEAP: you vanish and reappear further on
+  if (on('leap')) {   // QUANTUM LEAP: you vanish and reappear further on
     const D = LEAP_D * (P.r / R0) ** .45; let x = P.x + dx * D, y = P.y + dy * D;
     const r = Math.hypot(x, y), lim = ARENA - P.r; if (r > lim) { x *= lim / r; y *= lim / r; }
     S.ghost = { x0: P.x, y0: P.y, x1: x, y1: y, t: 0, h: P.h, r: P.r };
     G.burst(P.x, P.y, col, 12, 220, .35); G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .5, col: COL.wht, blast: 60 });
     P.x = x; P.y = y; P.vx = dx * 380; P.vy = dy * 380;
     G.ring({ x, y, r: P.r * 1.6, t: 0, dur: .45, col, blast: -P.r });
-  } else if (S.k === 'divide' && !S.twin) {   // DIVISION: you dash as usual and a twin buds off to one side (twinUpdate)
+  }
+  if (on('divide') && !S.twin) {   // DIVISION: you dash as usual and a twin buds off to one side (twinUpdate)
     const sp = 520 * (R0 / P.r) ** .1, s = Math.random() < .5 ? 1 : -1, ax = -dy * s - dx * .4, ay = dx * s - dy * .4, am = Math.hypot(ax, ay) || 1;
     S.twin = { x: P.x - dx * P.r * .6, y: P.y - dy * P.r * .6, vx: ax / am * sp, vy: ay / am * sp, t: 0, h: Math.atan2(ay, ax), home: false, tgt: null, re: 0, hurt: 0 };
     G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .5, col, blast: 40 });
@@ -76,7 +91,7 @@ export function ruleDash(G, dx, dy) {
 // still carry speed round the wells and slingshot, but you can turn, stop and pull away.
 export function ruleSteer(G, ix, iy, spd, dt) {
   const P = G.P;
-  if (S.k === 'orbit' && P.dash <= 1.15) {
+  if (on('orbit') && P.dash <= 1.15) {
     const pushing = Math.hypot(ix, iy) > .05, top = spd * ORBIT_TOP * (G.boss ? 1.08 : 1);
     if (pushing) { const k = 1 - Math.exp(-dt * ORBIT_GRIP); P.vx += (ix * top - P.vx) * k; P.vy += (iy * top - P.vy) * k; }
     else { const dr = Math.exp(-dt * ORBIT_COAST); P.vx *= dr; P.vy *= dr; }
@@ -88,14 +103,14 @@ export function ruleSteer(G, ix, iy, spd, dt) {
 
 // ---- firing: SOLAR WIND pushes you back
 export function ruleFire(G, a, strong) {
-  if (S.k !== 'wind') return;
+  if (!on('wind')) return;
   const P = G.P, k = WIND_K * (P.r / R0) ** .2 * (strong ? .6 : 1);
   P.vx -= Math.cos(a) * k; P.vy -= Math.sin(a) * k;
 }
 
 // ---- a shot or beam lands on an enemy: FISSION splits a hunter into two halves (once). True if it split.
 export function ruleShot(G, e, kx, ky) {
-  if (S.k !== 'fission' || e.split || e.brood || e.school || e.dead || e.mass < G.P.mass * 1.25) return false;
+  if (!on('fission') || e.split || e.brood || e.school || e.dead || e.mass < G.P.mass * 1.25) return false;
   const P = G.P, a = Math.atan2(ky, kx) + PI / 2, m = e.mass / 2;
   e.split = true; e.mass = e.mass0 = m; e.r = G.eR(G.tier, m);
   const o = G.spawn(m, [e.x - Math.cos(a) * e.r, e.y - Math.sin(a) * e.r]);
@@ -107,14 +122,14 @@ export function ruleShot(G, e, kx, ky) {
 
 // ---- eating: LOCK AND KEY only lets things in through your front
 export function ruleMouth(G, x, y) {
-  if (S.k !== 'lock') return true;
+  if (!on('lock')) return true;
   const P = G.P; return Math.abs(angDiff(Math.atan2(y - P.y, x - P.x), P.h)) < 1.25;
 }
 // ---- hunters: CAMOUFLAGE, they lose you while you keep still (unless they are right on top of you)
 export const ruleSeen = (G, e, d) => !hidden() || d < e.r + G.P.r * 2.5;
 // ---- you ate a piece of food (REPLICATION counts them)
 export function ruleAte(G) {
-  if (S.k !== 'bud' || ++S.fed < BUD_EVERY) return;
+  if (!on('bud') || ++S.fed < BUD_EVERY) return;
   S.fed = 0;
   const P = G.P, buds = G.allies.filter(a => a.bud).length; if (buds >= BUD_MAX) return;
   const a = P.h + PI + rnd(-.6, .6);
@@ -126,25 +141,21 @@ export function ruleAte(G) {
 export function ruleUpdate(G, dt, ix, iy, spd) {
   const P = G.P; S.ix = ix; S.iy = iy;
   if (S.ghost && (S.ghost.t += dt) > .5) S.ghost = null;
-  switch (S.k) {
-    case 'orbit': { const l = S.path[0]; if (!l || Math.hypot(P.x - l[0], P.y - l[1]) > P.r * .5) { S.path.unshift([P.x, P.y]); if (S.path.length > 70) S.path.length = 70; } break; }
-    case 'body': bodyUpdate(G, dt); break;
-    case 'confine': beadUpdate(G, dt); break;
-    case 'still': {
-      const moving = Math.hypot(ix, iy) > .12 || Math.hypot(P.vx, P.vy) > 60;
-      const was = hidden(); S.still = moving ? 0 : S.still + dt;
-      if (!was && hidden()) G.ring({ x: P.x, y: P.y, r: P.r * 1.5, t: 0, dur: .6, col: COL.wht, blast: -P.r * .4 });
-      break;
-    }
-    case 'accrete': {   // your gravity: food and edible prey fall toward you
-      const reach = 320 + P.r * 3;
-      for (const f of G.foods) { const dx = P.x - f.x, dy = P.y - f.y, d = Math.hypot(dx, dy); if (d < reach && d > 1) { const g = 420 * (1 - d / reach) * dt / d; f.vx += dx * g; f.vy += dy * g; } }
-      for (const e of G.enemies) { if (e.dead || P.r <= e.r * 1.08) continue; const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy); if (d < reach && d > 1) { const g = 260 * (1 - d / reach) * dt / d; e.vx += dx * g; e.vy += dy * g; } }
-      break;
-    }
-    case 'flock': flockUpdate(G, dt); break;
-    case 'bud': for (const a of G.allies) if (a.bud && (a.bud -= dt) <= 0) { a.dead = true; G.burst(a.x, a.y, TIERS[G.tier].col, 10, 160, .4); } if (G.allies.some(a => a.dead)) G.setAllies(G.allies.filter(a => !a.dead)); break;
+  if (on('orbit')) { const l = S.path[0]; if (!l || Math.hypot(P.x - l[0], P.y - l[1]) > P.r * .5) { S.path.unshift([P.x, P.y]); if (S.path.length > 70) S.path.length = 70; } }
+  if (on('body')) bodyUpdate(G, dt);
+  if (on('confine')) beadUpdate(G, dt);
+  if (on('still')) {
+    const moving = Math.hypot(ix, iy) > .12 || Math.hypot(P.vx, P.vy) > 60;
+    const was = hidden(); S.still = moving ? 0 : S.still + dt;
+    if (!was && hidden()) G.ring({ x: P.x, y: P.y, r: P.r * 1.5, t: 0, dur: .6, col: COL.wht, blast: -P.r * .4 });
   }
+  if (on('accrete')) {   // your gravity: food and edible prey fall toward you
+    const reach = 320 + P.r * 3;
+    for (const f of G.foods) { const dx = P.x - f.x, dy = P.y - f.y, d = Math.hypot(dx, dy); if (d < reach && d > 1) { const g = 420 * (1 - d / reach) * dt / d; f.vx += dx * g; f.vy += dy * g; } }
+    for (const e of G.enemies) { if (e.dead || P.r <= e.r * 1.08) continue; const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy); if (d < reach && d > 1) { const g = 260 * (1 - d / reach) * dt / d; e.vx += dx * g; e.vy += dy * g; } }
+  }
+  if (on('flock')) flockUpdate(G, dt);
+  if (on('bud') || G.allies.some(a => a.bud)) { for (const a of G.allies) if (a.bud && (a.bud -= dt) <= 0) { a.dead = true; G.burst(a.x, a.y, TIERS[G.tier].col, 10, 160, .4); } if (G.allies.some(a => a.dead)) G.setAllies(G.allies.filter(a => !a.dead)); }
   if (S.twin) twinUpdate(G, dt, spd);
 }
 
@@ -186,7 +197,7 @@ function beadUpdate(G, dt) {
 }
 // true when CONFINEMENT drew the held pieces itself
 export function ruleHeld(G) {
-  if (S.k !== 'confine' || !S.beads.length) return false;
+  if (!on('confine') || !S.beads.length) return false;
   const ctx = R.ctx, LW = R.LW, P = G.P, A = G.A, held = G.held, col = mix(TIERS[G.tier].col, COL.wht, .3);
   ctx.strokeStyle = rgba(col, .6 * A); ctx.lineWidth = 1.4 * LW; ctx.beginPath(); ctx.moveTo(P.x, P.y);
   S.beads.forEach((b, i) => {   // a gluon string that sags and wriggles
@@ -262,13 +273,13 @@ function merge(G) {
 
 // ---- drawing, under you (world coordinates)
 export function ruleDraw(G, pa) {
-  if (!S.k) return;
+  if (!S.on.size && !S.twin && !S.ghost) return;
   const ctx = R.ctx, LW = R.LW, P = G.P, A = G.A * pa, T = G.T, col = TIERS[G.tier].col;
-  if (S.k === 'orbit' && S.path.length > 2) {   // the path you have flown, so the curve reads
+  if (on('orbit') && S.path.length > 2) {   // the path you have flown, so the curve reads
     ctx.setLineDash([3 * LW, 9 * LW]); ctx.strokeStyle = rgba(mix(col, COL.wht, .4), .5 * A); ctx.lineWidth = 1.5 * LW;
     ctx.beginPath(); S.path.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke(); ctx.setLineDash([]);
   }
-  if (S.k === 'body' && S.tail.length > 2) {   // a feathered body, thick at you and thin at the tip
+  if (on('body') && S.tail.length > 2) {   // a feathered body, thick at you and thin at the tip
     const t = S.tail, n = t.length, segs = 4;
     for (let s = 0; s < segs; s++) {
       const i0 = Math.floor(n * s / segs), i1 = Math.min(n - 1, Math.floor(n * (s + 1) / segs) + 1), k = 1 - s / segs;
@@ -282,7 +293,7 @@ export function ruleDraw(G, pa) {
     }
     ctx.stroke();
   }
-  if (S.k === 'grid') {   // the six ways you can go; the one you are going lights up
+  if (on('grid')) {   // the six ways you can go; the one you are going lights up
     const m = Math.hypot(S.ix, S.iy), cur = m > .05 ? Math.round(Math.atan2(S.iy, S.ix) / (PI / 3)) : 99;
     ctx.lineWidth = 1.2 * LW;
     for (let i = 0; i < 6; i++) {
@@ -290,14 +301,14 @@ export function ruleDraw(G, pa) {
       ctx.strokeStyle = rgba(on ? COL.wht : col, (on ? .75 : .3) * A); ctx.beginPath(); ctx.moveTo(P.x + Math.cos(a) * r0, P.y + Math.sin(a) * r0); ctx.lineTo(P.x + Math.cos(a) * r1, P.y + Math.sin(a) * r1); ctx.stroke();
     }
   }
-  if (S.k === 'lock') {   // your mouth: the arc you eat through
+  if (on('lock')) {   // your mouth: the arc you eat through
     const r = P.r * 1.35; ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .85 * A); ctx.lineWidth = 2.4 * LW;
     ctx.beginPath(); ctx.arc(P.x, P.y, r, P.h - 1.25, P.h + 1.25); ctx.stroke();
     ctx.lineWidth = 1.2 * LW; ctx.beginPath();
     for (const s of [-1, 1]) { const a = P.h + s * 1.25; ctx.moveTo(P.x + Math.cos(a) * r, P.y + Math.sin(a) * r); ctx.lineTo(P.x + Math.cos(a) * r * 1.25, P.y + Math.sin(a) * r * 1.25); }
     ctx.stroke();
   }
-  if (S.k === 'still' && hidden()) {   // hidden: a dim dashed shell
+  if (on('still') && hidden()) {   // hidden: a dim dashed shell
     ctx.setLineDash([3 * LW, 7 * LW]); ctx.lineDashOffset = T * 6 * LW; ctx.strokeStyle = rgba(COL.wht, .7 * G.A); ctx.lineWidth = 1.6 * LW;
     ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.5, 0, TAU); ctx.stroke(); ctx.strokeStyle = rgba(col, .4 * G.A); ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.9, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
   }

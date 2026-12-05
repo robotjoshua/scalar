@@ -1068,7 +1068,7 @@ export const Mus = (() => {
   //    note held, a crash and a kick two beats on
   //  kill (the apex is eaten; the recipe run sounds with it): crash, kick and the toms falling, then the
   //    bar's chord on bells with a crash and a kick a beat on
-  const STING = { rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1, bridge: 1, land: 1.5, crack: 1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
+  const STING = { rise: 1, warp: 2.2, flip: 1.2, kill: 1.6, dash: 1.1, bridge: 1, land: 1.5, crack: 1, gulp: 1, ouch: 1 };   // each one's level (Mus._sting): set so each sits 3-6 dB over the beat in the band a phone plays (test/outrun.html, Hits and stingers)
   function jamModeRun(J, name, n, bell) {
     const ts = slot(name, 4) ?? now(), d = spb(), m = J.sp.mode, L = J.ow.lead || OW_LEAD, k = (J.ow.noteG ?? 1) * (bell ? STING.warp : STING.rise), b = base() + apexRat + J.owLo;
     for (let i = 0; i < n; i++) {
@@ -1106,6 +1106,27 @@ export const Mus = (() => {
     s.playbackRate.setValueAtTime(r0, t); s.playbackRate.exponentialRampToValueAtTime(r1, t + dur);
     s.connect(e); if (pan) { const p = ac.createStereoPanner(); p.pan.value = pan; e.connect(p); p.connect(out); } else e.connect(out);
     s.start(t);
+  }
+  // Eat and hit, back in the Outrun set (2026-12-05, gameplay critique: eating, the core verb, and being hit made no
+  // sound at all, so neither landed). Not the thud Bob took out in v57 (a kick and the low tom over a beat that already
+  // has a kick): no drum body at all. At once, never moved to the beat, like the dash.
+  //  eat (jamGulp): a pluck zipping up to the top of the bar's chord and a short bell a chord note above, bigger and
+  //    longer for a bigger bite (k 0..1); the bell walks round the chord, so a feast plays the chord
+  //  hit (jamOuch): the same pluck falling an octave, a dry hat crack and a breath of air closing down
+  // FEEL (Mus._feel) switches each off for a comparison.
+  const FEEL = { eat: true, hit: true };
+  function jamGulp(J, k) {
+    const t = now(), ch = J.owH.chords[owCi(where(t).p)], r = jamRate(J), g = (J.ow.noteG ?? 1) * STING.gulp;
+    bend(J.owN.get('a' + (J.owBase + ch[ch.length - 1] + J.owArp)), studio.pArp, t, .18 * g * (.75 + .35 * k), r * (k > .5 ? .5 : .7), r, .05 + .06 * k);
+    jamLast.gulpN = ((jamLast.gulpN || 0) + 1) % ch.length;
+    let m = base() + apexRat + J.owArp + 12 + ch[jamLast.gulpN]; while (m > 96) m -= 12;
+    ring(studio.pBell, t + .035, m, { g: .042 * g * (.8 + .4 * k), ratio: 3.5, index: 1.5, len: .22 + .3 * k, pan: jamLast.gulpN % 2 ? .25 : -.25 });
+  }
+  function jamOuch(J) {
+    const t = now(), ch = J.owH.chords[owCi(where(t).p)], r = jamRate(J), g = (J.ow.noteG ?? 1) * STING.ouch;
+    bend(J.owN.get('a' + (J.owBase + ch[ch.length - 1] + J.owArp)), studio.pArp, t, .22 * g, r, r * .5, .18);
+    hat(t, .15 * g, studio.pPerc);
+    swell(t, .2, .05 * g, 3200, 500, .25, studio.pPerc);
   }
   function jamDash(J) {
     const t = now(), K = STING.dash, ch = J.owH.chords[owCi(where(t).p)], r = jamRate(J);
@@ -1212,6 +1233,7 @@ export const Mus = (() => {
     _tune: TUNE,   // test hook: { on } the drums in tune with the scale (off: the old fixed pitches)
     _apex: APEX,   // test hook: { own } (see owApex)
     _sting: STING, _ticks: TICK,   //  test hook: the hits' and stingers' levels
+    _feel: FEEL,   // test hook: { eat, hit } the Outrun eat and hit sounds on or off
     _gen: OW_GEN,   // test hook: the generated scales' Outrun trims
     _sfx: SFX_DB, _weapon: WEAPON_DB,   // test hooks: sound-effect trims (dB), read when a sound plays
     _ph: PH,   // test hook: the bass bus's phone settings, read at build
@@ -1233,9 +1255,9 @@ export const Mus = (() => {
       pickRun = t - pickLast < .5 ? Math.min(pickRun + 1, 10) : 0; pickLast = t;
       via('pickup', SFX_DB.pickup, () => pop(t, mtof(base() + 24 + k), .38 / (1 + pickRun * .9), .08, 0, 1.2, .008), bed);
     },
-    eat() { if (jamV() || !gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03): ?classic only, silent in the Outrun set
+    eat(k = .5) { const J = jam(); if (J) { if (k >= 0 && FEEL.eat && gate('eat', 0.06)) jamGulp(J, Math.min(1, Math.max(0, k))); return; } if (jamV() || !gate('eat', 0.06)) return; duck(-6, .15); via('eat', SFX_DB.eat, () => { const t = now(); pop(t, mtof(base() + 12), .8, .09, .35); pop(t + .04, mtof(base() + 19), .5, .07, .15); }); },   // pop-pop (its clicks softened 2026-12-03): ?classic only, silent in the Outrun set
     build() { const J = jam(); if (J) return jamRun(J, 'build', 4); if (!gate('build', 0.15)) return; duck(-6, .25); via('build', SFX_DB.build, () => { const t = now(), r = base() + 24; chord(0, 2, 3, 5).forEach((n, i) => pluck(mtof(r + n), t + i * .07, .6, .07)); }); },
-    hit() { if (jamV() || !gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit: ?classic only, silent in the Outrun set
+    hit() { const J = jam(); if (J) { if (FEEL.hit && gate('hit', 0.12)) jamOuch(J); return; } if (jamV() || !gate('hit', 0.12)) return; duck(-10, .3); via('hit', SFX_DB.hit, () => hurtSnd(now())); },   // you were hit: ?classic only, silent in the Outrun set
     boom() { if (jam() || !gate('boom', 0.15)) return; duck(-6, .2); via('boom', SFX_DB.boom, () => boomSnd(now())); },   // the apex attacks: silent in the Outrun set, ?classic only
     clank() { const J = jam(); if (J) return jamWeak(J); if (!gate('clank', 0.12)) return; via('clank', SFX_DB.clank, () => clankSnd(now())); },   // a weak point is hit: in the Outrun set a harder tick than a shot landing (jamWeak)
     crack() { if (!gate('crack', 0.2)) return; const J = jam(); if (J) return jamCrack(J); duck(-9, .3); via('crack', SFX_DB.crack, () => crackSnd(now())); },   // a weak point breaks
