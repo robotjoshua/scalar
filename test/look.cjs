@@ -8,7 +8,7 @@ const [,, LABEL = 'now', BASE = 'http://localhost:5173', LIST = 'play3,fight8,fi
 const OUT = path.join(__dirname, '..', '..', 'shots', 'perf'); fs.mkdirSync(OUT, { recursive: true });
 const SC = { play3: ['?tier=3', 0], fight8: ['?tier=8', 1], fight13: ['?tier=13', 1], play20: ['?tier=20', 0], play11: ['?tier=11', 0] };
 (async () => {
-  const b = await chromium.launch({ args: ['--disable-gpu', '--disable-accelerated-2d-canvas'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--disable-gpu', '--disable-accelerated-2d-canvas'] });
   for (const k of LIST.split(',')) {
     const ctx = await b.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 3 });
     await ctx.addInitScript(() => { localStorage.setItem('scalar_settings', JSON.stringify({ music: false, sfx: false })); localStorage.setItem('scalar_tut', '{"EAT":1,"AVOID":1,"COLLECT":1,"SPITS":1,"INHALES":1,"STINGS":1,"PACK":1}'); });

@@ -35,7 +35,8 @@ export const HINT = {
 // sizes, all × your mass when it arrives: it comes in at ARRIVE_K, each broken weak point takes CHUNK_K off it,
 // a chunk is worth CHUNK_FOOD to you (before GROW); hits can't shrink you below FLOOR_K
 // (2026-12-02, Bob: "make the apex bigger on screen": ARRIVE_K 2 -> 3, so it came in 1.7x your width, not 1.4x; then "a little bigger": 3.6, 1.9x)
-export const ARRIVE_K = 3.6, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .4, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
+// (2026-12-05, Bob: "when the boss appears they much larger and center of focus": 5, 2.2x your width; game.js arrival shot)
+export const ARRIVE_K = 5, NPTS = 3, CHUNK_K = (ARRIVE_K - .5) / NPTS, CHUNK_FOOD = .4, FLOOR_K = .6;   // fully broken: .5, edible even from your floor
 export const FED_K = .15;   // what it can put back on by eating hunters
 // growth limit (2026-12-03, Bob: "you have to shoot the boss instead of swimming away getting bigger and then eating
 // it ... we should eat it too, but just have a growth limit"): while it is alive you can't grow past CAP_K × your

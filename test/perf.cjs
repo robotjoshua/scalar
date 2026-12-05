@@ -53,7 +53,7 @@ const SCENES = {
   fight20: { url: '?tier=20', fight: true }, fight13: { url: '?tier=13', fight: true }, play0: { url: '?tier=0', fight: false },
 };
 (async () => {
-  const b = await chromium.launch({ args: ['--disable-gpu', '--disable-accelerated-2d-canvas', '--disable-frame-rate-limit', '--disable-gpu-vsync'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--disable-gpu', '--disable-accelerated-2d-canvas', '--disable-frame-rate-limit', '--disable-gpu-vsync'] });
   const out = {};
   for (const name of LIST.split(',')) {
     const sc = SCENES[name]; if (!sc) { console.log('no scene ' + name); continue; }

@@ -1,5 +1,5 @@
 // SCALAR: game state, rules, input, and the frame. Rendering goes through ./engine/gl.js.
-import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix } from './util.js';
+import { TAU, PI, MONO, SANS, ARENA, R0, rnd, clamp, lerp, ease, angDiff, rgba, mix, setCmap, heroMap } from './util.js';
 import { COL, PIECE, FORMS, SPECIAL_ENEMY, enemyForm, TIERS, NT, CURVE, BOOSTS, MUTS, BOSS_NAMES, HZ, WEAPONS, HARD } from './data.js';
 import { resetGen, ensureScale, LAWS } from './gen/scales.js';
 import { EVENTS, newEvents, updateEvents, startEvent, fishHeading, eventMark, drawEvents } from './events.js';
@@ -94,6 +94,7 @@ const TAP_MS = 220;   // one thumb: a touch shorter than this is a dash
 let autoT = null;     // one thumb: what the auto-aim is on (drawn as a lock)
 let P = null, foods = [], pieces = [], enemies = [], parts = [], rings = [], held = [], recipe = [], streaks = [], power = null;
 let wsI = 0, wsCap = 0, wsAcc = 0, wsN = 0, wsGood = 0, wsUpAt = -1e9;   // adaptive world resolution (adaptRes)
+let arriveT = 0, arriveW = 0;   // the apex's arrival shot (spawnBoss): time left · how far the camera is over to the apex (0..1)
 let bossCam = 0, cam = { x: 0, y: 0 }, trans = null, shake = 0, hurt = 0, T = 0, freeze = 0, slow = 0, flipped = false;
 let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, magnet = 0;
 let inv = [], usePulse = 0;
@@ -102,6 +103,7 @@ let boss = null, capT = 0, capCool = 0, wasPrey = false, bossDead = 0, bBullets 
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
 let zoom = null, speck = null, orbs = [];   // the zoom between scales, the old world as a speck, mutation orbs (scale zoom, below)
+let ripples = [], fxKick = 0, fxDt = 0, fxPrev = null;   // screen effects (GPU only, fxFrame below)
 // first-run tutorial: three in-world labels (EAT, AVOID, COLLECT), each shown once ever
 let tutSeen = {}, tutL = null;
 try { tutSeen = JSON.parse(localStorage.getItem('scalar_tut') || '{}') || {}; } catch (e) {}
@@ -120,7 +122,9 @@ function saveBest() {
 // daily universe (src/daily.js): the day this run belongs to, and a share asked for on the card
 let daily = null, shareWant = false, shareMsg = null;
 const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
-const APEX_AT = .6, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
+// (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
+// so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
+const APEX_AT = 1, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
 // KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
 // levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
@@ -139,19 +143,25 @@ const LOCKS = () => loop === 1 && tier < 3 ? tier : 3;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
-const KEY_MUSIC = { 1: [[0, .6]], 2: [[0, .42], [.5, .72]], 3: [[0, .42], [.5, .72], [.8, .95]] };   // the score's intensity over each stretch (music.js nextSection: groove from .2, full from .48, climax from .78)
+// (2026-12-05, Bob: "lets have the intensity of the level music calmer down a bit": roaming stays sparse and groove, full
+// comes in only on the last stretch before the apex, and the climax is saved for the fight; it was full after the first
+// key and the climax after the second)
+const KEY_MUSIC = { 1: [[0, .52]], 2: [[0, .34], [.34, .52]], 3: [[0, .3], [.3, .42], [.42, .54]] };   // the score's intensity over each stretch (music.js nextSection: groove from .2, full from .48, climax from .78)
+const ROAM_MUSIC = .54;   // the most the score reaches before the apex (QUARK, which has no locks)
 function musicAt() {
   const K = LOCKS();
-  if (!K || boss || bossDead) return clamp((P.mass - 1) / (GOAL() - 1), 0, 1);
+  if (boss || bossDead) return 1;   // the fight: the climax (music.js owApex has its own arc on top)
+  if (!K) return ROAM_MUSIC * clamp((P.mass - 1) / (APEX() - 1), 0, 1);
   const all = forged >= K, [i0, i1] = KEY_MUSIC[K][Math.min(forged, K - 1)], a = all ? 1 : lockAt(forged), b = all ? APEX() : lockAt(forged + 1);
   return i0 + (i1 - i0) * clamp((P.mass - a) / (b - a), 0, 1);
 }
 const eR = (ti, m) => ti === 6 ? rOf(m) * .55 : rOf(m);
 
 function setupTier(fade = false) {
+  fxPrev = null; ripples = [];   // a new or restarted scale: no trail or ripple carries over from the old layout
   ensureScale(tier + 2);   // past GALAXY: this scale and the next two (what hunts you here is what you become next)
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
-  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0;
+  P = { x: 0, y: 0, vx: 0, vy: 0, mass: 1, r: R0, h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
   held = []; recipe = TIERS[tier].recipe(loop); forged = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
@@ -404,7 +414,8 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 
 // ------------------------------------------------------------------ update
 function update(rdt) {
-  T += rdt;
+  T += rdt; fxDt += rdt; fxKick = Math.max(0, fxKick - rdt * 2.2);
+  if (ripples.length) { for (const r of ripples) r.t += rdt; ripples = ripples.filter(r => r.t < r.dur); }
   shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
   if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
@@ -535,9 +546,13 @@ function update(rdt) {
     // boss fights frame the boss and you (not the whole arena)
     const near = boss ? clamp(1.6 - Math.hypot(boss.x - P.x, boss.y - P.y) * VS / Math.max(W, H), 0, 1) : 0;   // the apex close by: the camera leans out to show it (it never locks)
     bossCam += (near * .8 - bossCam) * (1 - Math.exp(-dt * 2.2));   // leans most of the way to the pair (it was .5; with APEX_ZOOM the apex would hang off the edge)
+    // the arrival shot: over to the apex in the first fifth, held, then back to the pair over the last two fifths
+    if (arriveT > 0 && boss) { arriveT -= rdt; const u = clamp(1 - arriveT / ARRIVE_SHOT, 0, 1); arriveW = ease(clamp(u / .2, 0, 1)) * ease(clamp((1 - u) / .4, 0, 1)); bossCam = Math.max(bossCam, Math.min(.8, bossCam + rdt * 2.5)); }
+    else { arriveT = 0; arriveW = 0; }
     if (boss) bossFrame();
-    const k = ease(clamp(bossCam, 0, 1)), tx = lerp(P.x + cam.lx, bossView.x, k), ty = lerp(P.y + cam.ly, bossView.y, k);
-    const cf = 1 - Math.exp(-dt * 7); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
+    const k = ease(clamp(bossCam, 0, 1)), aw = arriveW * ARRIVE_LEAN;
+    const tx = lerp(lerp(P.x + cam.lx, bossView.x, k), boss ? boss.x : 0, aw), ty = lerp(lerp(P.y + cam.ly, bossView.y, k), boss ? boss.y : 0, aw);
+    const cf = 1 - Math.exp(-(arriveT > 0 ? rdt * 5 : dt * 7)); cam.x += (tx - cam.x) * cf; cam.y += (ty - cam.y) * cf; }
 
   // --- boosts (introduced periodically)
   powerT -= dt; bannerT = Math.max(0, bannerT - dt);
@@ -545,7 +560,7 @@ function update(rdt) {
   for (const g of gulps) {
     g.t += dt;
     if (g.t >= g.dur && !g.done) {   // swallowed: you swell for a beat, and it bursts inside you
-      g.done = true; P.gulp = 1;
+      g.done = true; P.gulp = 1; ripple(P.x, P.y, P.r * 6, 9, .7);
       burst(P.x, P.y, TIERS[tier].col, 30, 300, .7); burst(P.x, P.y, COL.wht, 12, 200, .45);
       rings.push({ x: P.x, y: P.y, r: P.r * .9, t: 0, dur: .7, col: TIERS[tier].col });
     }
@@ -814,13 +829,13 @@ function spawnFood(x, y, n, sp, spiral = false) {
 function shatter(e) {
   if (e.dead) return;
   e.dead = true; e.shot = true; score += Math.round(120 * (tier + 1) * loop);
-  burst(e.x, e.y, TIERS[tier].col, 30, 320, .7); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .8, col: TIERS[tier].col });
+  burst(e.x, e.y, TIERS[tier].col, 30, 320, .7); rings.push({ x: e.x, y: e.y, r: e.r, t: 0, dur: .8, col: TIERS[tier].col }); ripple(e.x, e.y, e.r * 5, 6, .55);
   spawnFood(e.x, e.y, Math.round(8 + e.mass * 1.5), 240);
 }
 function blast(x, y, rad, dmgFrac, col) {
   if (boss) for (const p of boss.pts) { if (p.hp <= 0 || !wpOpen(p, x, y)) continue; const [px, py] = wpPos(p); if (Math.hypot(px - x, py - y) < rad + wpR()) hitWeak(p, p.max * .45 * dmgFrac * 2, px, py); }
   rings.push({ x, y, r: 10, t: 0, dur: .7, col, blast: rad }); rings.push({ x, y, r: rad * .2, t: 0, dur: 1, col: COL.wht });
-  burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat(); buzz(.25, .5, 90);
+  burst(x, y, col, 50, rad * 1.6, .8); shake = Math.max(shake, .8); freeze = .05; Mus.eat(); buzz(.25, .5, 90); ripple(x, y, rad * 1.3, 12, .7);
   for (const e of enemies) {
     if (e.dead) continue;
     const d = Math.hypot(e.x - x, e.y - y);
@@ -842,7 +857,7 @@ function collectBoost(b) {
 }
 function activate(type) {
   const B = BOOSTS[type], b = { type, x: P.x, y: P.y };
-  burst(P.x, P.y, B.col, 34, 320, .7); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: B.col }); Mus.power(); shake = Math.max(shake, .3);
+  burst(P.x, P.y, B.col, 34, 320, .7); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: B.col }); Mus.power(); shake = Math.max(shake, .3); ripple(P.x, P.y, P.r * 5, 8, .6);
   if (b.type === 'bloom') spawnFood(b.x, b.y, 60, 0, true);
   if (b.type === 'magnet') magnet = 8;
   if (b.type === 'blaster') blasterT = 8;
@@ -879,9 +894,29 @@ const G = {
 const RG = Object.create(G, Object.getOwnPropertyDescriptors({ feed: dm => feed(dm), eatEnemy: e => eatEnemy(e), damage: (e, d, kx, ky, x, y) => damage(e, d, kx, ky, x, y), rOf,
   spawn: (m, at) => { spawnEnemy(m, at); return enemies[enemies.length - 1]; }, get held() { return held; }, get allies() { return allies; }, setAllies: a => { allies = a; } }));
 // the apex predator arrives; the level carries on around it
+// ARRIVAL (2026-12-05, Bob: "when the boss appears they much larger and center of focus"): a shot of its own. The world
+// slows, the camera swings over to the apex while its name is up, then settles on framing you both (bossFrame). You
+// can't be hurt through it. It comes in bigger too (boss.js ARRIVE_K).
+const ARRIVE_SHOT = 1.9, ARRIVE_LEAN = .75;   // seconds (real time) of the shot · how far over to the apex the camera goes (1: centred on it)
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
-  banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true);
+  banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true); ripple(boss.x, boss.y, boss.r * 5, 14, 1);
+  arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4);
+}
+// SPITTERS (2026-12-05, Bob: "on harder levels the release shooting enemies"): on the peaks (CELL, VORTEX, GALAXY) and
+// every generated scale the apex lets out a spitter every SPIT_EVERY seconds, SPIT_MAX alive at once. They are bigger
+// than you can grow in the fight (boss.js CAP_K), so they shoot until you shoot them; they fire through the fight,
+// where the scale's own spitters hold theirs (acts.js).
+const SPIT_EVERY = 7, SPIT_MAX = 2, SPIT_K = 1.7;   // seconds between · alive at once · their mass × yours when the apex came
+const apexSpits = () => !!(CURVE[tier] && CURVE[tier].peak) || !!TIERS[tier].gen;
+let spitSp = null;   // the spitters' species, one a scale (a sphere or cage body: the body that spits)
+function releaseSpitter(b) {
+  if (!spitSp || spitSp.ti !== tier || spitSp.run !== runSeed) spitSp = Object.assign(makeSpecies(hash(runSeed, 977 + tier), Math.min(tier, TIERS.length - 2), [], ['sphere', 'cage']), { run: runSeed });
+  const a = Math.atan2(P.y - b.y, P.x - b.x) + rnd(-1.1, 1.1), x = b.x + Math.cos(a) * b.r * 1.05, y = b.y + Math.sin(a) * b.r * 1.05;
+  spawnEnemy(b.a0 * SPIT_K, [x, y]);
+  const e = enemies[enemies.length - 1];
+  e.sp = spitSp; e.act = 'spit'; e.minion = true; e.cd = 1.4; e.vx = Math.cos(a) * 240; e.vy = Math.sin(a) * 240; e.h = a;
+  burst(x, y, spitSp.col, 14, 220, .5); rings.push({ x, y, r: e.r * 1.4, t: 0, dur: .5, col: COL.danger }); ripple(x, y, e.r * 5, 6, .6); b.flinch = Math.max(b.flinch || 0, .3);
 }
 const wpPos = p => BS.wpPos(boss, p);
 const wpR = () => BS.wpR(boss);
@@ -890,12 +925,12 @@ function hitWeak(p, dmg, x, y) {
   if (p.hp <= 0) return;
   dmg *= BS.weakK(boss);
   p.hp -= dmg; p.hitT = .12; Mus.clank(); burst(x, y, COL.wht, 6, 180, .3); impact(x, y, Math.atan2(y - P.y, x - P.x), 1.4);
-  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.crack(); buzz(.5, .6, 120); score += 400 * loop; BS.shed(G, boss, p); }
+  if (p.hp <= 0) { const [px, py] = wpPos(p); burst(px, py, TIERS[tier].col, 30, 340, .7); rings.push({ x: px, y: py, r: wpR(), t: 0, dur: .8, col: COL.wht }); shake = .7; freeze = .05; Mus.crack(); buzz(.5, .6, 120); ripple(px, py, wpR() * 8, 14, .8); fxKick = Math.max(fxKick, .35); score += 400 * loop; BS.shed(G, boss, p); }
   BS.onWeakHit(G, boss, p);
 }
 // you outgrew it and ate it: the scale is yours
 function eatApex() {
-  const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
+  const b = boss; apexStat = { name: BOSS_NAMES[tier], t: b.t, shed: b.shed, hits: b.hits }; boss = null; ripple(b.x, b.y, b.r * 7, 22, 1.1); fxKick = .8; bBullets = []; bossDead = 1.8; slow = 1.1; shake = 1.2; freeze = .1; P.inv = Math.max(P.inv, 2);
   Mus.boss(false); Mus.eat(); Mus.build(); buzz(.8, .8, 300);
   grow(b.mass * .3); LIN.apex++;
   gulps.push({ form: null, body: b.body, ti: tier, dx: b.x - P.x, dy: b.y - P.y, r: b.r, h: b.h, seed: b.seed, t: 0, dur: .9 });
@@ -939,7 +974,7 @@ function drawChunks() {
     if (!onScreen(c.x, c.y) && Math.hypot(c.x - cam.x, c.y - cam.y) * VS > Math.max(W, H)) continue;
     const g = ctx.createRadialGradient(c.x, c.y, c.r * .3, c.x, c.y, c.r * 2); g.addColorStop(0, rgba(fc, .22 * a)); g.addColorStop(1, rgba(fc, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 2, 0, TAU); ctx.fill();
-    drawForm(c.form, c.x, c.y, c.r, T * .6, c.h, c.seed, a);
+    if (c.own === 'you') asHero(tier, () => drawForm(c.form, c.x, c.y, c.r, T * .6, c.h, c.seed, a)); else drawForm(c.form, c.x, c.y, c.r, T * .6, c.h, c.seed, a);
     ctx.setLineDash([5 * LW, 5 * LW]); ctx.lineDashOffset = -T * 30 * LW; ctx.strokeStyle = rgba(COL.wht, .85 * a); ctx.lineWidth = 2 * LW;
     ctx.beginPath(); ctx.arc(c.x, c.y, pr, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
   }
@@ -1009,6 +1044,10 @@ function updateAllies(dt) {
 function updateBoss(dt) {
   BS.updateBoss(G, boss, dt);
   if (!boss) return;   // a hit can reset the level
+  if (apexSpits() && !boss.prey && boss.born >= 1) {
+    boss.spitT = (boss.spitT ?? 3) - dt;
+    if (boss.spitT <= 0) { boss.spitT = SPIT_EVERY; if (enemies.filter(e => e.minion && !e.dead).length < SPIT_MAX) releaseSpitter(boss); }
+  }
   // walls block it as they block you (so a fleeing apex can't shelter behind one); a chaser lunging into one slams
   for (const h of hazards) {
     if (h.kind !== 'wall') continue;
@@ -1110,7 +1149,7 @@ function damage(e, dmg, kx, ky, hx, hy, ally) {
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function hit(e) {
-  P.inv = 1.5 * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240);
+  P.inv = 1.5 * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240); ripple(P.x, P.y, P.r * 5, 10, .55);
   const a = Math.atan2(P.y - e.y, P.x - e.x);
   P.vx += Math.cos(a) * 560; P.vy += Math.sin(a) * 560;
   burst(P.x, P.y, COL.danger, 26, 300, .6);
@@ -1273,9 +1312,13 @@ function gravGlow(c, e) {
   g.addColorStop(0, rgba(COL.danger, .08 * A)); g.addColorStop(1, rgba(COL.danger, 0));
   c.fillStyle = g; c.beginPath(); c.arc(e.x, e.y, e.r * 6, 0, TAU); c.fill();
 }
+// you, in the complement of the scale you are in (after QUARK; util.js heroMap): draw() runs with every colour mapped
+const heroOn = ti => ti >= 1 && !!TIERS[ti];
+function asHero(ti, draw) { if (!heroOn(ti)) return draw(); setCmap(heroMap(TIERS[ti].col)); try { draw(); } finally { setCmap(null); } }
+const heroCol = ti => heroOn(ti) ? heroMap(TIERS[ti].col)(TIERS[ti].col) : TIERS[ti].col;
 function youGlow(c, ti, pa) {
-  const g = c.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4);
-  g.addColorStop(0, rgba(TIERS[ti].col, .18 * pa)); g.addColorStop(1, rgba(TIERS[ti].col, 0));
+  const g = c.createRadialGradient(P.x, P.y, 0, P.x, P.y, P.r * 2.4), hc = heroCol(ti);
+  g.addColorStop(0, rgba(hc, .18 * pa)); g.addColorStop(1, rgba(hc, 0));
   c.fillStyle = g; c.beginPath(); c.arc(P.x, P.y, P.r * 2.4, 0, TAU); c.fill();
 }
 // The glow layer (2D fallback, in play; 2026-12-03, Bob: "audit for performance"). On a CPU-drawn canvas the frame's
@@ -1541,7 +1584,7 @@ function drawWorld(ti, playerA = 1) {
       tentacle(P.x + Math.cos(ba) * P.r * .55, P.y + Math.sin(ba) * P.r * .55, x, y, r * .82, back + o * 1.15, o < 0 ? -1 : 1, ext, wrap, w0, tcol, ta, g.seed * 3 + i * 2.1, u);
     }
   }
-  allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); });
+  asHero(ti, () => allies.forEach((al, i) => { drawForm(FORMS[ti], al.x, al.y, P.r * .36, T + i * .7, al.h, i + 1, A * .85); }));
   // boss
   if (chunks.length) drawChunks();
   if (boss) BS.drawBoss(G, boss);
@@ -1556,12 +1599,12 @@ function drawWorld(ti, playerA = 1) {
   if (magnet > 0) { ctx.strokeStyle = rgba(COL.gold, (.25 + .15 * Math.sin(T * 10)) * pa * Math.min(1, magnet)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, 0, TAU); ctx.stroke(); }
   if (morph) {
     const k = ease(morph.t);
-    drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k);
-    drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k));
+    asHero(morph.from, () => drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k));
+    asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k)));
     drawTraits(LIN.traits, P.x, P.y, P.r, T, P.h, pa, T);
   } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) {
     const pr = P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0));
-    drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa);
+    asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa));
     drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
   }
   for (const b of shots) drawShot(b);
@@ -1584,6 +1627,47 @@ function drawWorld(ti, playerA = 1) {
 // go on the 2D overlay U, which sits on top and is cleared every frame.
 function useCtx(c) { ctx = c; R.ctx = c; }
 try { for (const f of ['300 12px', 'italic 300 12px', '400 12px', '500 12px', '700 12px']) document.fonts.load(`${f} "IBM Plex Sans"`); document.fonts.load('400 12px "IBM Plex Mono"'); } catch (e) {}
+// ---- screen effects (GPU only; 2026-12-05 prototype, src/engine/gl.js COMP_FS). Ripples are world-anchored and
+// pushed by big moments (ripple()); the rest is read off the game each frame. Ripples, the colour split, the zoom blur
+// and lenses move the picture, so they follow SCREEN SHAKE. ?nofx in the address turns all of it off; ?fx=a,b picks.
+function ripple(x, y, R, amp, dur = .7) { if (ripples.length >= 6) ripples.shift(); ripples.push({ x, y, R, amp, t: 0, dur }); }
+// the pattern under each hand-made scale: 0 foam, 1 orbitals, 2 cells, 3 caustics, 4 lattice, 5 flow, 6 stars
+const BG_KIND = [0, 0, 1, 2, 2, 2, 3, 3, 4, 3, 5, 6, 6, 6];
+const bgKind = ti => ti < BG_KIND.length ? BG_KIND[ti] : hash(ti, ...[...(TIERS[ti].name || '')].map(c => c.charCodeAt(0))) % 7;
+function fxFrame(sx, sy) {
+  const mo = SET.shake, C = (x, y) => [W / 2 + sx + (x - cam.x) * VS, H / 2 + sy + (y - cam.y) * VS];
+  const onScr = (x, y, r) => x > -r && y > -r && x < W + r && y < H + r;
+  const fx = { dt: fxDt, trailK: .7, split: 0, zoom: 0, waves: null, lens: null, trail: null, bg: null }; fxDt = 0;
+  if (mo) {
+    const wv = [];
+    for (const r of ripples) {
+      const u = r.t / r.dur, [x, y] = C(r.x, r.y), rad = r.R * VS * (.12 + .88 * (1 - (1 - u) ** 2.2));
+      if (onScr(x, y, rad + 40)) wv.push([x, y, rad, r.amp * (1 - u) ** 1.6 * Math.min(1, r.R * VS / 60)]);
+    }
+    fx.waves = wv.sort((a, b) => b[3] - a[3]).slice(0, 4);
+    fx.split = Math.min(1, hurt * .9 + fxKick);
+    if (zoom) fx.zoom = Math.sin(PI * zoomU()) ** 2 * .08;
+    else if (trans && trans.kind === 'warp') fx.zoom = Math.sin(PI * clamp(trans.t / trans.dur, 0, 1)) * .14;
+    // lenses: black-hole storms and, in gravity scales, the biggest bodies on screen
+    const ls = [];
+    for (const h of hazards) if (h.kind === 'pull' && h.core) { const [x, y] = C(h.x, h.y), R = h.r * .19 * VS; if (R > 4 && onScr(x, y, R * 5)) ls.push([x, y, R, .55]); }
+    if (TIERS[tier].gravity) {
+      for (const e of enemies) if (!e.dead && !(P.r > e.r * 1.08)) { const [x, y] = C(e.x, e.y), R = e.r * VS; if (R > 6 && onScr(x, y, R * 5)) ls.push([x, y, R, .35]); }
+      if (boss) { const [x, y] = C(boss.x, boss.y), R = boss.r * VS; if (onScr(x, y, R * 5)) ls.push([x, y, R, .3]); }
+    }
+    fx.lens = ls.sort((a, b) => b[2] - a[2]).slice(0, 4);
+  }
+  // the glow's trail: where last frame's picture sits in this one (camera move, zoom and shake taken out)
+  const pv = fxPrev; fxPrev = { cx: cam.x, cy: cam.y, vs: VS, sx, sy };
+  if (pv) {
+    const k = pv.vs / VS, ox = pv.sx - sx * k + (cam.x - pv.cx) * pv.vs, oy = pv.sy - sy * k + (cam.y - pv.cy) * pv.vs;
+    fx.trail = { k, ox, oy, reset: Math.abs(k - 1) > .25 || Math.hypot(ox, oy) > W * .3 };
+  }
+  // the scale's pattern fades in with the new scale during the zoom, as the world does
+  const za = zoom ? ease(clamp(1 - Math.log(VS / K) / 1.4, 0, 1)) : 1;
+  fx.bg = { kind: bgKind(tier), col: TIERS[tier].col, a: .085 * za, cx: cam.x, cy: cam.y, vs: VS, t: T, sx, sy };
+  return fx;
+}
 function render() {
   gfx.begin();
   useCtx(gfx.V);
@@ -1629,11 +1713,14 @@ function render() {
     const endR = R0 * K * .32;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1;
     const nextForm = FORMS[tier + 1] || SPECIAL_ENEMY[13];
-    drawForm(nextForm, px, py, lerp(P.r * VS * scale * .6, endR, v), T, -PI / 2 + T * .2, 0, v);
+    asHero(tier + 1, () => drawForm(nextForm, px, py, lerp(P.r * VS * scale * .6, endR, v), T, -PI / 2 + T * .2, 0, v));
     ctx.restore();
   }
   if (trans && trans.kind === 'warp') renderWarp(trans.t / trans.dur);
-  gfx.end({ glow: SET.glow, vig: true, base, tints: [hurt > 0 ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
+  const fx = gfx.gl ? fxFrame(sx, sy) : (fxPrev = null);
+  // a hit: the colours split on the GPU (it replaces the red wash, which clashed with QUARK), the red wash elsewhere
+  const wash = hurt > 0 && !(fx && fx.split > 0);
+  gfx.end({ glow: SET.glow, vig: true, base, fx, tints: [wash ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
   if (SET.marks && hurt > 0) AX.hurtEdge(ctx, W, H, hurt);   // danger marks: a hit hatches the screen edge
   if (zoom) renderZoomHUD(); else renderHUD();
@@ -1647,7 +1734,7 @@ function overlay() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0); R.LW = 1; A = 1;
   const dbg = /[?&]debug/.test(location.search);
   if (dbg) {   // renderer status is for debugging (?debug); players just get the 2D fallback quietly
-    const lines = [gfx.note || (gfx.gl ? 'GPU on' : 'canvas 2D')].concat(dbg ? [gfx.diag, navigator.userAgent] : []);
+    const lines = [gfx.note || (gfx.gl ? 'GPU on' + (gfx.gain() < 1 ? ' · headroom' : '') : 'canvas 2D')].concat(dbg ? [gfx.diag, navigator.userAgent] : []);
     ctx.fillStyle = 'rgba(255,120,100,.85)'; ctx.font = `600 10px ${MONO}`; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
     let y = 10; const per = Math.max(20, Math.floor((W - 20) / 6.2));
     for (const L of lines) for (let i = 0; i < L.length; i += per) { ctx.fillText(L.slice(i, i + per), 10, y); y += 13; }
@@ -1808,7 +1895,7 @@ function renderHUD() {
     ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
     for (let i = 0; i < LIVES; i++) {
       const x = m + 7 + i * 19, y = 38, alive = i < lives, fl = i === lives && lifeFlash > 0 ? lifeFlash / 1.4 : 0;
-      drawForm(FORMS[tier], x, y, alive ? 6.5 : 5, T, -PI / 2, i, alive ? .95 : .16 + .7 * fl * (Math.sin(T * 24) > 0 ? 1 : .3));
+      asHero(tier, () => drawForm(FORMS[tier], x, y, alive ? 6.5 : 5, T, -PI / 2, i, alive ? .95 : .16 + .7 * fl * (Math.sin(T * 24) > 0 ? 1 : .3)));
       if (fl) { ctx.strokeStyle = rgba(COL.wht, fl * .8); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, 7 + (1 - fl) * 14, 0, TAU); ctx.stroke(); }
     }
   }
@@ -1832,9 +1919,9 @@ function renderHUD() {
     ctx.textAlign = 'center';
     if (goalLine) tagline(48);
     else {
-      ctx.fillStyle = '#fff'; ctx.font = `300 16px ${SANS}`; ctx.shadowColor = rgba(bcol, 1); ctx.shadowBlur = 12;
-      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '5px';
-      ctx.fillText(btxt, W / 2 + 2.5, 44);
+      ctx.fillStyle = '#fff'; ctx.font = `300 ${isB ? 24 : 16}px ${SANS}`; ctx.shadowColor = rgba(bcol, 1); ctx.shadowBlur = 12;   // the apex's name, larger (its arrival shot)
+      if (ctx.letterSpacing !== undefined) ctx.letterSpacing = isB ? '8px' : '5px';
+      ctx.fillText(btxt, W / 2 + (isB ? 4 : 2.5), isB ? 48 : 44);
       if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
       if (isE) { ctx.fillStyle = 'rgba(255,255,255,.7)'; ctx.font = `500 9px ${SANS}`; if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px'; ctx.fillText(EVENTS[banner.slice(2)].line, W / 2 + 1.5, 64); if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; }
     }
@@ -2338,7 +2425,7 @@ function runCardWorld() {
   ctx.fillStyle = gl; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 2.6, 0, TAU); ctx.fill();
   ctx.strokeStyle = rgba(COL.wht, .14 * pin); ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(L.px, L.py, pr * 1.9, 0, TAU); ctx.stroke();   // the specimen plate
   for (let k = 0; k < 4; k++) { const a = k * PI / 2 + PI / 4, c = Math.cos(a), s = Math.sin(a); ctx.beginPath(); ctx.moveTo(L.px + c * pr * 1.8, L.py + s * pr * 1.8); ctx.lineTo(L.px + c * pr * 2.05, L.py + s * pr * 2.05); ctx.stroke(); }
-  drawForm(FORMS[rc.tier], L.px, L.py, pr, T * .6, ph, 0, pin);
+  asHero(rc.tier, () => drawForm(FORMS[rc.tier], L.px, L.py, pr, T * .6, ph, 0, pin));
   R.LW = 1; drawTraits(rc.pt, L.px, L.py, pr, T * .6, ph, pin, T);
   // the track through each row; the part you travelled is brighter
   for (let r = 0; r < L.rows; r++) {
@@ -2704,13 +2791,13 @@ function drawSpeck() {
     else if (pr > 2) { ctx.strokeStyle = rgba(ec, .8 * a); ctx.lineWidth = 1.2 * R.LW; ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, TAU); ctx.stroke(); }
     else dot(e.x, e.y, 1.6, ec, .8 * a);
   }
-  for (const al of s.al) { const pr = s.P.r * .36 * so; if (pr > 4) drawForm(FORMS[s.ti], al.x, al.y, s.P.r * .36, T, al.h, 1, a * .85); else if (sr > 25) dot(al.x, al.y, 1.2, c, .7 * a); }
+  for (const al of s.al) { const pr = s.P.r * .36 * so; if (pr > 4) asHero(s.ti, () => drawForm(FORMS[s.ti], al.x, al.y, s.P.r * .36, T, al.h, 1, a * .85)); else if (sr > 25) dot(al.x, al.y, 1.2, c, .7 * a); }
   // you, as you were: in full while it is big enough, then a white point inside the speck
   const pp = s.P, pr = pp.r * so;
   if (pr > 4) {
-    const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.r * 2.4); g.addColorStop(0, rgba(c, .18 * a)); g.addColorStop(1, rgba(c, 0));
+    const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.r * 2.4), hc = heroCol(s.ti); g.addColorStop(0, rgba(hc, .18 * a)); g.addColorStop(1, rgba(hc, 0));
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.r * 2.4, 0, TAU); ctx.fill();
-    drawForm(FORMS[s.ti], pp.x, pp.y, pp.r, T, pp.h, 0, a);
+    asHero(s.ti, () => drawForm(FORMS[s.ti], pp.x, pp.y, pp.r, T, pp.h, 0, a));
   } else dot(pp.x, pp.y, 2.4, COL.wht, a);
   if (sr > 60) {
     for (const p of s.parts) { const q = p.life / p.max; ctx.strokeStyle = rgba(p.col, q * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); ctx.stroke(); }
@@ -2839,9 +2926,20 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
   hurt: () => { if (P) { P.inv = 0; hit({ x: P.x + 10, y: P.y }); } },   // test hook: take a hit
+  // test hook for the screen effects: 'ripple' (a big one just ahead of you), 'lens' (you beside a black-hole storm
+  // or the biggest hunter in a gravity scale); returns what it did
+  fxSet: l => gfx.setFx(l),   // test hook: 'all', [] or a list (see FXQ in src/engine/gl.js)
+  fxTest: k => {
+    if (k === 'ripple') { ripple(P.x + 140, P.y - 20, 260, 22, 1.2); return 'ripple'; }
+    if (k === 'lens') {
+      const h = hazards.find(h => h.kind === 'pull' && h.core); if (h) { P.x = h.x - h.r * .7; P.y = h.y + h.r * .2; P.vx = P.vy = 0; cam.x = h.x - h.r * .35; cam.y = h.y; return 'storm'; }
+      const e = enemies.filter(e => !e.dead).sort((a, b) => b.r - a.r)[0]; if (e) { P.x = e.x - e.r * 3.5; P.y = e.y; cam.x = e.x - e.r * 1.8; cam.y = e.y; return 'hunter'; }
+    }
+    return null;
+  },
   get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, keys: forged, locks: LOCKS(), locked: !!P && locked(), enemies: enemies.length, foods: foods.length }) };

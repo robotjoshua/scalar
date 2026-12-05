@@ -24,7 +24,7 @@ const SCENES = {
 };
 
 (async () => {
-  const b = await chromium.launch({ args: process.env.CANVAS2D ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const b = await chromium.launch({ args: ['--mute-audio'].concat(process.env.CANVAS2D ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']) });
   const ctx = await b.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2 });
   await ctx.addInitScript(() => { localStorage.setItem('scalar_settings', JSON.stringify({ music: false, sfx: false })); localStorage.setItem('scalar_tut', '{"EAT":1,"AVOID":1,"COLLECT":1}'); });
   await ctx.route(/\/src\/game\.js(\?.*)?$/, async r => { const res = await r.fetch(); await r.fulfill({ response: res, body: (await res.text()) + '\n' + HOOK }); });

@@ -9,7 +9,7 @@ const { chromium } = require(pw);
 const BASE = process.argv[2] || 'http://localhost:5173';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 (async () => {
-  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const errs = [], log = s => console.log(s);
   const page = async url => {
     const p = await b.newPage({ viewport: { width: 844, height: 390 } }); p.setDefaultTimeout(90000);

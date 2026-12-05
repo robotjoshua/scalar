@@ -17,7 +17,7 @@ const PAGES = [
   ['pieces', '/test/pieces.html', { width: 1400, height: 980 }],
 ];
 (async () => {
-  const b = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const errs = [];
   for (const [name, url, vp] of PAGES) {
     const p = await b.newPage({ viewport: vp });
