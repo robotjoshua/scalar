@@ -21,7 +21,7 @@ const SC = {
 };
 for (let i = 0; i < 14; i++) SC['bg' + i] = { q: '?tier=' + i, bg: true };
 (async () => {
-  const b = await chromium.launch({ args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
   for (const k of LIST.split(',')) {
     const s = SC[k]; if (!s) { console.log(k + ': unknown'); continue; }
     const ctx = await b.newContext({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 2 });

@@ -6,7 +6,7 @@ const BASE = process.argv[2] || 'http://localhost:5173', fs = require('fs'), pat
 const haveBase = fs.existsSync(path.join(__dirname, '_base/species.js'));
 const SCENES = ['field', 'species', 'apex', 'big', 'food', 'pieces', 'you'], ROUNDS = 5;
 (async () => {
-  const b = await chromium.launch({ args: ['--disable-gpu', '--disable-accelerated-2d-canvas'] });
+  const b = await chromium.launch({ args: ['--mute-audio', '--disable-gpu', '--disable-accelerated-2d-canvas'] });
   const res = {};
   for (let r = 0; r < ROUNDS; r++) for (const src of haveBase ? ['now', 'base'] : ['now']) for (const sc of SCENES) {
     const p = await b.newPage({ viewport: { width: 844, height: 390 } });
