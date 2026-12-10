@@ -65,6 +65,9 @@ function wallT(b, a) { const ux = Math.cos(a), uy = Math.sin(a), pu = b.x * ux +
 const GEST = b => Math.max(2.2, 2.8 - .3 * b.L), OPEN_T = 6, FIRE_T = 3.4;
 const hyp = Math.hypot;
 const LUNGE_T = .5;
+// the chaser's wind-up before it charges, the lane locked and shown (2026-12-10, Bob, after playing the harder pass:
+// "boss has a little bit more of a delay before charge": 1.2 s. It was 1.1, and .95 since that day's apexPace)
+const WIND_T = 1.2, windT = b => Math.max(.85, WIND_T - .15 * Math.max(0, b.L - 1));
 const lungeT = G => LUNGE_T / (G.assist ? G.assist.lunge : 1);   // ASSIST (src/access.js): the same lane, covered more slowly
 
 export const bossKind = ti => TIERS[ti].boss || 'chaser';
@@ -92,7 +95,8 @@ export function makeBoss(G, land) {
     kind, x: best.x, y: best.y, vx: 0, vy: 0, r, r0: r, h: Math.atan2(P.y - best.y, P.x - best.x), t: 0, born: 0, seed: rnd(0, 9),
     body: [{ gen: apexBody(ti, kind) }],   // its own body, not the scale's hunter
     mass: mMax, mMax, a0: P.mass, extra: 0, fedM: 0, floor: P.mass * FLOOR_K, ceil: P.mass * CAP_K, prey: false, snap: 0, shed: 0, hits: 0, regain: 0,
-    pts, S, L, ph: 'intro', pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
+    pts, S, L: Math.min(3, L + (TIERS[ti].gen ? 0 : HARD.apexPace)), ph: 'intro',   // (its tempo runs a loop-level up: data.js HARD.apexPace; its health above uses the real loop; generated scales keep loop 1's tempo)
+     pt: 0, fired: 0, rot: rnd(0, TAU), spin: 1, trail: [], gulp: 0, flinch: 0, fed: 0, tgt: null, retarget: 0,
   };
 }
 
@@ -160,7 +164,7 @@ export function updateBoss(G, b, dt) {
     slam(G, b);
   }
 }
-// a chaser lunging into a wall (the arena's edge, or a membrane wall: game.js calls this too): stunned, back wide open
+// a chaser lunging into the arena's edge: stunned, back wide open (membrane and stone walls no longer touch the apex, 2026-12-10)
 export function slam(G, b) {
   if (b.kind !== 'chaser' || b.ph !== 'lunge') return;
   b.ph = 'stun'; b.pt = 0; b.vx = b.vy = 0; G.shake = Math.max(G.shake, .9); Mus.boom();
@@ -242,7 +246,7 @@ const UPDATE = {
       const damp = Math.exp(-dt * 6); b.vx *= damp; b.vy *= damp;
       b.h += clamp(angDiff(b.dir, b.h), -dt * 7, dt * 7);
       b.lx = b.x; b.ly = b.y;
-      if (b.pt >= Math.max(.75, 1.1 - .15 * b.L)) { b.ph = 'lunge'; b.pt = 0; Mus.dash(true); G.shake = Math.max(G.shake, .35); }
+      if (b.pt >= windT(b)) { b.ph = 'lunge'; b.pt = 0; Mus.dash(true); G.shake = Math.max(G.shake, .35); }
     } else if (b.ph === 'lunge') {
       const sp = b.len / lungeT(G); b.vx = Math.cos(b.dir) * sp; b.vy = Math.sin(b.dir) * sp;
       if (b.pt >= lungeT(G)) { b.ph = 'recover'; b.pt = 0; b.vx *= .35; b.vy *= .35; }
@@ -432,7 +436,7 @@ function drawBody(G, b) {
   }
 
   if (b.kind === 'chaser') {
-    const wind = b.ph === 'wind' ? clamp(b.pt / Math.max(.75, 1.1 - .15 * b.L), 0, 1) : 0;
+    const wind = b.ph === 'wind' ? clamp(b.pt / windT(b), 0, 1) : 0;
     if (b.ph === 'wind' || b.ph === 'lunge') {
       // the lane it will lunge down: locked, drawn, filling up as it winds
       const ux = Math.cos(b.dir), uy = Math.sin(b.dir), nx = -uy, ny = ux, hw = b.r * .8, x0 = b.lx, y0 = b.ly, L = b.len;

@@ -83,10 +83,19 @@ export const NT = TIERS.length;
 // hunters a little faster, lunging more often, one more on the field from ATOM on (NUCLEUS until 2026-12-04), and they notice you from further;
 // a hit takes more of you and spills less back; the bottom of a scale is a wider danger zone; the apex has more health,
 // keeps more hunters round it, its shots fly faster, and a hit at its floor now costs a life.
-export const HARD = { spd: 1.08, cd: .82, ne: 1, range: 540, hitK: .28, spill: 5, lifeAt: 1.4, floorLife: true, apexHp: 1.3, bullet: 1.12 };
+// HARDER (2026-12-10, Bob: "we need to increase the difficulty of the game", then "all 5" of what was proposed, "and
+// make sure the boss is just a little bit stronger"): smaller cushions here (a hit spills 3 food back, was 5; you are
+// safe for `safe` 1.1 s after one, was 1.5; the apex has a little more health, 1.3 -> 1.4, and its shots are a little
+// faster, 1.12 -> 1.18). The rest is in game.js (HUNT_MIN, BOLD, EVO, GRACE, BITE_K, spitters) and acts.js (K).
+// FASTER, AND HARDER BOSSES (2026-12-10, Bob, the same day: "think movement and bosses need to be harder. movement faster
+// bosses harder"; read as the hunters' movement, since they chased at a third to two thirds of your speed). Hunters
+// swim `spd` 1.08 -> 1.25 (`spdPeak` 1.16 on the peaks CELL, VORTEX, GALAXY, which were already the fastest). The apex:
+// health 1.4 -> 1.55, and `apexPace` 1: every apex fights one loop-level up (boss.js b.L: it moves 15% faster, winds up,
+// recovers, gestates and inhales sooner, turrets sweep faster, shots 12% faster, one more shot a ring, one more brood).
+export const HARD = { spd: 1.25, spdPeak: 1.16, cd: .82, ne: 1, range: 540, hitK: .28, spill: 3, safe: 1.1, lifeAt: 1.4, floorLife: true, apexHp: 1.55, apexPace: 1, bullet: 1.18 };
 // k: how much of it (generated scales take half: they already run on loop 2's faster, fuller field, and at full
 // strength their peak scales stalled the bot for 300 s; their peaks also skip the extra hunter)
-export const harden = (c, i, k = 1) => Object.assign(c, { spd: c.spd * (1 + (HARD.spd - 1) * k), cd: c.cd * (1 - (1 - HARD.cd) * k), ne: c.ne + (i > 1 && !(k < 1 && c.peak) ? HARD.ne : 0) });
+export const harden = (c, i, k = 1) => Object.assign(c, { spd: c.spd * (1 + ((c.peak ? HARD.spdPeak : HARD.spd) - 1) * k), cd: c.cd * (1 - (1 - HARD.cd) * k), ne: c.ne + (i > 1 && !(k < 1 && c.peak) ? HARD.ne : 0) });
 export const CURVE = [
   { goal: 20, ne: 4,  lo: 2.5, hi: 8,  spd: .85, lunge: 1.7, cd: 4.6, grav: 1,   prey: 2, hz: 3 },  // QUARK     onboarding
   { goal: 20, ne: 5,  lo: 3,   hi: 10, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1, hz: 4 },  // NUCLEUS

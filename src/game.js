@@ -151,11 +151,15 @@ const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
 // so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
 const APEX_AT = 1, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
+// your swimming speed at the start of a scale (it climbs ~16% as you grow). 340 until 2026-12-10, Bob: "movement faster",
+// then "i meant my own movement faster too": the hunters went up 16% (data.js HARD.spd) and so do you.
+const SWIM = 395;
 // A SAFE START (2026-12-05, gameplay critique: every scale opened in a death zone: you began at mass 1 and any hit
 // under HARD.lifeAt 1.4 cost a life, so standing still on QUARK lost one in ~16 s, and the moment after a triumphant
 // zoom was the most punishing one in the game). You start a scale at START_M, over the life line, so the first hit
 // is a warning; and for GRACE seconds the hunters are drowsy: they don't chase or lunge unless you swim right up to them.
-const START_M = 1.5, GRACE = 7;
+// (2026-12-10, Bob: "we need to increase the difficulty": the drowsy start 7 s -> 4)
+const START_M = 1.5, GRACE = 4;
 const drowsy = () => tierT < GRACE && !boss;
 // KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
 // levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
@@ -252,6 +256,35 @@ const FIGHT_POP = .75;   // (.6 until 2026-12-03, Bob: "we need to increase our 
 const popWant = () => { const n = CURVE[tier].ne + (loop - 1); return boss ? Math.ceil(n * FIGHT_POP) : n; };
 const popNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.brood && !e.school) n++; return n; };
 function refill(k) { if (bossDead || popNow() >= popWant()) return; if (feast > 0) k = rnd(.4, .75); spawnEnemy((boss ? boss.a0 : P.mass) * k); }   // (a feast is refilled with prey)
+// HARDER (2026-12-10, Bob: "we need to increase the difficulty of the game", then "all 5" of what was proposed).
+// 1. SOMETHING BIGGER ALL SCALE LONG. You outgrew every starting hunter, what replaced one you ate was a hunter only
+//    6 times in 10, and in the last quarter of the bar (and the whole apex fight) always prey. Now the field keeps
+//    HUNT_MIN() real hunters (1.3-1.8x you) until the feast: eating something brings a hunter while it is short
+//    (eatEnemy), and every HUNT_T seconds keepHunters() makes one if you outgrew them without eating them: an edible
+//    one out of sight grows up, or a new one fades in (one over the scale's count at most). Two in the apex fight (one until Bob's "bosses harder", the same day).
+//    And they get bolder as the bar fills (BOLD, × bold() 0..1): they notice you from further, lunge more often, and
+//    chase a little faster.
+// 3. THE FIELD EVOLVES WHEN YOU DO. Every orb you take (a mutation or a kept law, evo(), EVO.max at most) gives the
+//    hunters a little too: chase speed, lunge rate, how far they notice you. Half of it on generated scales, which
+//    already run on loop 2's faster field. The HUD says so under the lives (HUNTERS +n), bright for a moment after a pick.
+const HUNT_T = 2.5, BOLD = { range: .2, cd: .2, spd: .06 }, EVO = { max: 12, spd: .015, cd: .02, range: 8 };
+const HUNT_MIN = () => boss ? (TIERS[tier].gen ? 1 : 2) : Math.min((loop === 1 && tier < 2) || TIERS[tier].gen ? 2 : 3, popWant() - 2);   // (generated scales: one fewer, and half the boldness; at full strength one in four bot runs never reached the apex)
+const biggerNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.school && !e.brood && !e.minion && e.r > P.r * 1.05) n++; return n; };
+const bold = () => (boss ? .5 : feast > 0 || bossDead ? 0 : clamp((P.mass - START_M) / (APEX() - START_M), 0, 1)) * (TIERS[tier].gen ? .5 : 1);
+const evo = () => Math.min(EVO.max, Object.values(muts).reduce((a, b) => a + b, 0) + kept.length);
+const evoK = () => evo() * (TIERS[tier].gen ? .5 : 1);
+// a real hunter's mass, × yours: 1.3-1.8 by width (SWARM's creatures are drawn at .55 of their mass's width, eR, so there it takes 4.3-6x)
+const hunterK = () => rnd(1.3, 1.8) / (eR(tier, 1) / rOf(1)) ** 2;
+let huntT = HUNT_T, evoT = 0;   // the keeper's clock · seconds the HUNTERS +n tag stays bright after a pick
+function keepHunters(dt) {
+  if ((huntT -= dt) > 0) return; huntT = HUNT_T;
+  if (feast > 0 || bossDead || zoom || trans || drowsy() || biggerNow() >= HUNT_MIN()) return;
+  const m = (boss ? boss.a0 : P.mass) * hunterK(), r = eR(tier, m);
+  let far = null, fd = Math.hypot(W, H) / 2 / VS + r;   // out of sight: past the screen's corner
+  for (const e of enemies) { if (e.dead || e.school || e.brood || e.minion || e.pack || e.r > P.r * 1.05) continue; const d = Math.hypot(e.x - P.x, e.y - P.y); if (d > fd) { fd = d; far = e; } }
+  if (far) { far.mass = far.mass0 = m; far.r = r; far.hunter = true; far.cd = rnd(1, 3); }
+  else if (popNow() <= popWant()) { spawnEnemy(m, farPoint(700)); enemies[enemies.length - 1].born = 0; }
+}
 // a small edible enemy close by, so the first kill comes early
 function spawnPrey(a = rnd(0, TAU), d = rnd(230, 320)) {
   const x = clamp(P.x + Math.cos(a) * d, -ARENA * .7, ARENA * .7), y = clamp(P.y + Math.sin(a) * d, -ARENA * .7, ARENA * .7);
@@ -457,7 +490,7 @@ function update(rdt) {
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
   if (state !== 'play') return;
-  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt); if (SET.assist > runAssist) runAssist = SET.assist;
+  runT += rdt; lifeFlash = Math.max(0, lifeFlash - rdt); evoT = Math.max(0, evoT - rdt); if (SET.assist > runAssist) runAssist = SET.assist;
   if (overT > 0 && (overT -= rdt) <= 0) { gameOver(); return; }   // the last life: a beat of slow motion, then the run card
   if (freeze > 0) { freeze -= rdt; return; }
   if (slow > 0) slow -= rdt;
@@ -560,7 +593,7 @@ function update(rdt) {
     burst(P.x, P.y, TIERS[tier].col, 16, 260, .4); Mus.dash(); ruleDash(RG, dxn, dyn);
   }
   wantDash = false;
-  let spd = 340 * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
+  let spd = SWIM * (P.r / R0) ** .08 * (1 - .012 * held.length) * (1 + .12 * mu('swift'));
   for (const h of hazards) if (h.kind === 'slow' && Math.hypot(P.x - h.x, P.y - h.y) < h.r) spd *= .55;
   const pushing = Math.hypot(ix, iy) > .05;
   const drift = TIERS[tier].law === 'drift';   // law DRIFT: you glide and are hard to stop
@@ -683,7 +716,9 @@ function update(rdt) {
 
   // --- enemies
   const C = CURVE[tier], base = (130 + 10 * Math.min(tier, 7)) * C.spd * (1 + .22 * (loop - 1)) * (TIERS[tier].gravity ? .45 : 1);
-  const range = HARD.range + 80 * (loop - 1), lure = EV.cur && EV.cur.k === 'bloom' && EV.cur.t > 3 && EV.cur.t < EV.cur.dur * .8 ? EV.cur : null;   // (you get a head start)
+  const bd = bold(), ev = evoK(), huntK = (1 + BOLD.spd * bd) * (1 + EVO.spd * ev), cdK = (1 - BOLD.cd * bd) * (1 - EVO.cd * ev);   // bolder as the bar fills, and a little for every orb you took (HARDER, above)
+  keepHunters(dt);
+  const range = (HARD.range + 80 * (loop - 1)) * (1 + BOLD.range * bd) + EVO.range * ev, lure =EV.cur && EV.cur.k === 'bloom' && EV.cur.t > 3 && EV.cur.t < EV.cur.dur * .8 ? EV.cur : null;   // (you get a head start)
   for (const e of enemies) {
     if (e.dead) continue;
     const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy);
@@ -701,9 +736,9 @@ function update(rdt) {
     if (e.act) { lungeOk = ACTS.steer(RG, e, dx, dy, d, dt, TIERS[tier].gravity); if (e.aw !== null) want = e.aw; turnK = e.at; }   // spit, inhale, sting, pack: src/acts.js
     if (!e.school && Math.hypot(e.x, e.y) > ARENA - e.r - 60) want = e.wander = Math.atan2(-e.y, -e.x);
     e.h += clamp(angDiff(want, e.h), -dt * 2.4 * turnK, dt * 2.4 * turnK);
-    let sp = (e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? 1 : e.flee ? .82 : lured ? .75 : .45)) * (e.act ? e.ak : 1);
+    let sp = (e.school ? e.school.sp : base * (45 / e.r) ** .25 * (e.chase ? huntK : e.flee ? .82 : lured ? .75 : .45)) * (e.act ? e.ak : 1);
     e.cd -= dt;
-    if (lungeOk && e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = C.cd * (loop > 1 ? .6 : 1); }
+    if (lungeOk && e.chase && d < 260 + e.r && e.cd <= 0 && e.lunge <= 0 && !TIERS[tier].gravity) { e.lunge = .55; e.cd = Math.max(1, C.cd * (loop > 1 ? .6 : 1) * cdK); }
     if (e.lunge > 0) { e.lunge -= dt; sp *= 1 + (C.lunge - 1) * AS().lunge; }   // (ASSIST softens the burst)
     const [fx, fy] = flow(e.x, e.y);
     e.vx += (Math.cos(e.h) * sp - e.vx) * (1 - Math.exp(-dt * 3)) + fx * dt * .5; e.vy += (Math.sin(e.h) * sp - e.vy) * (1 - Math.exp(-dt * 3)) + fy * dt * .5;
@@ -910,7 +945,7 @@ function offerMutations() {
 // a short card with what this scale earned, before EVOLVE
 const CLEAR_T = 1.6;
 function levelClear() { clearT = CLEAR_T; clearCard = { tier, loop, gain: score - levelScore, time: runT - scaleT0, apex: apexStat }; }
-function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; levelUp(); }
+function chooseMut(k) { muts[k] = mu(k) + 1; Mus.build(); state = 'play'; inGameMenu = false; evoT = 5; levelUp(); }
 const allyCount = () => Math.min(5, (tier >= 1 || loop > 1 ? 1 : 0) + mu('escort'));
 
 // ---- bosses: four archetypes (src/boss.js), one per scale; break every weak point to grow up
@@ -948,7 +983,7 @@ function startFeast() {
 // DASH BITES (2026-12-05, gameplay critique: the apex was won by shooting, not eating). In the first half second of a
 // dash, touching an open weak point tears BITE_K of it off: you bounce back, it counts as a bite (BITES on the style
 // line). One bite a dash. Shots still work as before.
-const BITE_K = .45;
+const BITE_K = .32;   // (.45 until 2026-12-10, Bob: "we need to increase the difficulty": two bites and a few shots broke a point; now three and a few, or four)
 function biteWeak(p, px, py) {
   P.bit = true; sBites++;
   hitWeak(p, p.max * BITE_K / BS.weakK(boss), px, py);   // (the turret's glow still multiplies a shot, not a bite)
@@ -966,8 +1001,12 @@ function spawnBoss() {
 // every generated scale the apex lets out a spitter every SPIT_EVERY seconds, SPIT_MAX alive at once. They are bigger
 // than you can grow in the fight (boss.js CAP_K), so they shoot until you shoot them; they fire through the fight,
 // where the scale's own spitters hold theirs (acts.js).
-const SPIT_EVERY = 7, SPIT_MAX = 2, SPIT_K = 1.7;   // seconds between · alive at once · their mass × yours when the apex came
-const apexSpits = () => !!(CURVE[tier] && CURVE[tier].peak) || !!TIERS[tier].gen;
+// (2026-12-10, Bob: "we need to increase the difficulty": from SWARM on every apex lets them out, one alive at a time
+// off the peaks)
+const SPIT_EVERY = 7, SPIT_K = 1.7;   // seconds between · their mass × yours when the apex came
+const spitPeak = () => !!(CURVE[tier] && CURVE[tier].peak) || !!TIERS[tier].gen;
+const SPIT_MAX = () => spitPeak() ? 2 : 1;   // alive at once
+const apexSpits = () => spitPeak() || tier >= 6;
 let spitSp = null;   // the spitters' species, one a scale (a sphere or cage body: the body that spits)
 function releaseSpitter(b) {
   if (!spitSp || spitSp.ti !== tier || spitSp.run !== runSeed) spitSp = Object.assign(makeSpecies(hash(runSeed, 977 + tier), Math.min(tier, TIERS.length - 2), [], ['sphere', 'cage']), { run: runSeed });
@@ -1117,14 +1156,11 @@ function updateBoss(dt) {
   if (!boss) return;   // a hit can reset the level
   if (apexSpits() && !boss.prey && boss.born >= 1) {
     boss.spitT = (boss.spitT ?? 3) - dt;
-    if (boss.spitT <= 0) { boss.spitT = SPIT_EVERY; if (enemies.filter(e => e.minion && !e.dead).length < SPIT_MAX) releaseSpitter(boss); }
+    if (boss.spitT <= 0) { boss.spitT = SPIT_EVERY; if (enemies.filter(e => e.minion && !e.dead).length < SPIT_MAX()) releaseSpitter(boss); }
   }
-  // walls block it as they block you (so a fleeing apex can't shelter behind one); a chaser lunging into one slams
-  for (const h of hazards) {
-    if (h.kind !== 'wall') continue;
-    const [d, qx, qy] = segDist(boss.x, boss.y, h), w = boss.r * .85;
-    if (d < w) { const nx = (boss.x - qx) / (d || 1), ny = (boss.y - qy) / (d || 1); boss.x += nx * (w - d); boss.y += ny * (w - d); const vn = boss.vx * nx + boss.vy * ny; if (vn < 0) { boss.vx -= vn * nx; boss.vy -= vn * ny; } BS.slam(G, boss); }
-  }
+  // (membrane and stone walls don't touch the apex: 2026-12-10, Bob: "make sure the boss is not effect by walls". They
+  // used to block it as they block you, and a chaser lunging into one slammed, stunned, with a weak point cracked, so
+  // CELL's apex kept knocking itself out on the membranes. Only the arena's edge still stops it: boss.js slam)
   for (const q of bBullets) {
     q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt;
     if (Math.hypot(q.x - P.x, q.y - P.y) < P.r * .75 + q.r && P.inv <= 0) { q.life = 0; hit(q); if (!boss) return; }
@@ -1224,7 +1260,7 @@ function damage(e, dmg, kx, ky, hx, hy, ally) {
   if (e.mass < 1.6) shatter(e); else e.r = eR(tier, e.mass);
 }
 function hit(e) {
-  sHits++; P.inv = 1.5 * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240); ripple(P.x, P.y, P.r * 5, 10, .55);
+  sHits++; P.inv = HARD.safe * AS().inv; shake = 1; hurt = 1; freeze = .08; Mus.hit(); buzz(.9, .5, 240); ripple(P.x, P.y, P.r * 5, 10, .55);
   const a = Math.atan2(P.y - e.y, P.x - e.x);
   P.vx += Math.cos(a) * 560; P.vy += Math.sin(a) * 560;
   burst(P.x, P.y, COL.danger, 26, 300, .6);
@@ -1312,7 +1348,7 @@ function eatEnemy(e) {
   gulps.push({ form: e.sp || null, ti: tier, dx: e.x - P.x, dy: e.y - P.y, r: e.r, h: e.h, seed: e.seed, t: 0, dur: clamp(.42 + e.r / P.r * .2, .45, .66) });
   Mus.eat(clamp(e.r / P.r, 0, 1));
   const prog = P.mass / APEX();
-  if (!e.school && !e.brood) refill(prog < .75 && Math.random() < .6 ? rnd(1.3, 1.8) : rnd(.45, .8));
+  if (!e.school && !e.brood) refill(biggerNow() < HUNT_MIN() ? hunterK() : prog < .75 && Math.random() < .6 ? rnd(1.3, 1.8) : rnd(.45, .8));   // (a hunter while the field is short of them: HUNT_MIN)
 }
 
 // eating a generated species catches it into the book (once); all of a scale's species in one loop is a set
@@ -1978,6 +2014,7 @@ function renderHUD() {
   }
   if (sprint) { ctx.globalCompositeOperation = 'source-over'; caption(`SPRINT  ·  ${tier - sprint.from + 1} OF ${SPRINT_N}`, m, 56, .45, 8, 'left'); }
   if (SET.assist) { ctx.globalCompositeOperation = 'source-over'; caption('ASSIST ' + AX.ASSIST_NAMES[SET.assist], m, sprint ? 68 : 56, .38, 8, 'left'); }   // src/access.js
+  if (evo()) { const k = clamp(evoT, 0, 1); ctx.globalCompositeOperation = 'source-over'; caption('HUNTERS +' + evo(), m, 56 + (sprint ? 12 : 0) + (SET.assist ? 12 : 0), .38 + .57 * k, 8, 'left'); }   // what your orbs gave the hunters (EVO)
   ctx.restore();
   // active boosts: tiny timer arcs after the lives
   let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
@@ -2827,14 +2864,14 @@ function takeOrb(o) {
     const lk = k.slice(4); kept = kept.filter(x => x !== lk); kept.push(lk); if (kept.length > KEEP_MAX) kept.shift(); ruleLaws(RG);
     Mus.build(); Mus.power(); for (const q of orbs) { q.gone = true; q.fade = 1; } o.took = true;
     burst(o.x, o.y, COL.wht, 34, 280, .6); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: COL.wht, blast: 120 });
-    banner = 's:KEPT  ·  ' + lawOf(lk).name; bannerT = 2.4; shake = Math.max(shake, .3); saveRun(); return;
+    banner = 's:KEPT  ·  ' + lawOf(lk).name; bannerT = 2.4; shake = Math.max(shake, .3); evoT = 5; saveRun(); return;
   }
   muts[k] = mu(k) + 1; Mus.build(); Mus.power();
   if (k === 'cell' && inv.length < 3 + mu('cell')) { inv.push(Object.keys(BOOSTS)[Math.random() * Object.keys(BOOSTS).length | 0]); usePulse = .6; }
   if (k === 'escort') makeAllies();
   for (const q of orbs) { q.gone = true; q.fade = 1; } o.took = true;
   burst(o.x, o.y, mix(TIERS[tier].col, COL.wht, .4), 30, 260, .6); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: COL.wht });
-  banner = 's:EVOLVED  ·  ' + MUTS[k][0]; bannerT = 2.4; shake = Math.max(shake, .3);
+  banner = 's:EVOLVED  ·  ' + MUTS[k][0]; bannerT = 2.4; shake = Math.max(shake, .3); evoT = 5;   // (the hunters gain a little too: HUNTERS +n lights up under the lives)
   saveRun();
 }
 // ---- drawing (world: inside render's camera transform)
@@ -3020,7 +3057,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ feast: +feast.toFixed(1), feastN, kept: kept.slice(), sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
