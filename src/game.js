@@ -24,7 +24,7 @@ const gfx = createGfx(cv, uiCv);
 let ctx = gfx.V; R.ctx = ctx;
 
 // ------------------------------------------------------------------ layout
-let LAND = false, UIS = 1;
+let LAND = false, UIS = 1, HS = 1;   // HS: the in-play HUD's size on a big window (hud())
 let W, H, DPR, K, JR, JX, JY, LX, RX, DX, DY, DR, BX, BY, FX, FY, VS = 1, A = 1, ms = null, as = null;
 // iPhone always plays sideways. iOS ignores orientation locks from web pages, so when the phone
 // is held upright the game turns itself a quarter-turn (CSS on both canvases) and plays landscape,
@@ -42,6 +42,7 @@ function resize() {
   gfx.resize(W, H, DPR);
   LAND = W > H * 1.15;
   UIS = LAND && H < 560 ? .74 : 1;
+  HS = clamp(Math.min(W / 1.5, H) / 700, 1, 1.75);   // a phone 1, an iPad sideways 1.1, a 1080p window 1.5
   if (LAND) {
     // sideways: sticks on the left and right edges at thumb height, boost at the bottom centre
     JR = clamp(H * .13, 40, 64);   // a bit smaller (2026-12-01): ~50 px on an iPhone held sideways
@@ -81,6 +82,10 @@ const mH = () => SET.swap ? RX : LX, aH = () => SET.swap ? LX : RX;   // stick h
 // DASH and BOOST sit in a small arc around the aim stick, opening toward the middle of the screen,
 // so the move thumb never has to leave its stick: the aim thumb rolls over to them.
 function placeBtns() {
+  if (!sticksOn()) {   // no sticks on screen (keyboard, mouse, controller): the two buttons dock in the bottom corner
+    const m = DR + 30, s = SET.swap ? -1 : 1, x0 = SET.swap ? m : W - m;
+    BX = x0; BY = H - m - 6; DX = SET.thumb ? -1e4 : x0 - s * (DR * 2 + 26); DY = SET.thumb ? -1e4 : BY; return;
+  }
   if (SET.thumb) { thumbBtns(); return; }
   const ax = aH(), d = JR + DR + (LAND ? 16 : 12), flip = SET.swap;
   const at = a => flip ? -PI - a : a;   // mirror the arc when the aim stick is on the left
@@ -382,7 +387,11 @@ ms = { id: null, cx: LX, cy: JY, dx: 0, dy: 0 }; as = { id: null, cx: RX, cy: JY
 let wantDash = false, wantBoost = false, dbgB = -1, mouseFire = false;
 const pad = createPad();
 let padToast = 0, padWas = false, navDir = 0, navT = 0;
-const pauseHit = (x, y) => x > W - 56 && y > 26 && y < 66;
+const pauseHit = (x, y) => x > W - 56 * HS && y > 26 * HS && y < 66 * HS;
+// The on-screen sticks are for fingers (2026-12-10): a device with no touch screen never shows them (they used to sit on a
+// desktop window until a controller was used), and the mouse fires from anywhere. Any touch brings them in. ?touch forces them.
+let touchUI = (navigator.maxTouchPoints || 0) > 0 || 'ontouchstart' in window || /[?&]touch/.test(location.search);
+const sticksOn = () => touchUI && !pad.active;
 function setStick(st, e) { let dx = X(e) - st.cx, dy = Y(e) - st.cy; const d = Math.hypot(dx, dy); if (d > JR) { const over = d - JR; st.cx += dx / d * over * .6; st.cy += dy / d * over * .6; dx = X(e) - st.cx; dy = Y(e) - st.cy; const d2 = Math.hypot(dx, dy); if (d2 > JR) { dx *= JR / d2; dy *= JR / d2; } } st.dx = dx; st.dy = dy; }
 function grab(st, hx, e) {
   st.id = e.pointerId;
@@ -392,7 +401,7 @@ function grab(st, hx, e) {
   try { uiCv.setPointerCapture(e.pointerId); } catch (_) {}
 }
 uiCv.addEventListener('pointerdown', e => {
-  pad.touched();
+  pad.touched(); if (e.pointerType === 'touch') touchUI = true;
   if (state !== 'play') { uiTap(X(e), Y(e)); return; }
   if (pauseHit(X(e), Y(e))) { pause(); return; }
   placeBtns();
@@ -400,7 +409,7 @@ uiCv.addEventListener('pointerdown', e => {
     if (Math.min(dd, db) < DR * 1.3) { if (dd <= db) wantDash = true; else wantBoost = true; return; } }
   const inL = Math.hypot(X(e) - LX, Y(e) - JY) < JR * 1.9, inR = Math.hypot(X(e) - RX, Y(e) - JY) < JR * 1.9;
   const moveSide = SET.swap ? X(e) >= W / 2 : X(e) < W / 2;
-  if (e.pointerType === 'mouse' && !inL && !inR) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
+  if (e.pointerType === 'mouse' && (!touchUI || (!inL && !inR))) { mouseFire = true; ptr.x = X(e); ptr.y = Y(e); return; }
   if (Y(e) < H * (LAND ? .16 : .3) && !inL && !inR) return;
   if (SET.thumb) {   // one thumb: the stick comes to wherever you touch; a second finger dashes
     if (ms.id !== null && ms.id !== e.pointerId) { wantDash = true; return; }
@@ -881,15 +890,21 @@ function tutDraw() {
 // Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
 let bossView = { x: 0, y: 0, vs: 1 };
 const APEX_ZOOM = .85;
+const CAM_TAU = 1.3, CAM_FAST = .3;   // how long the view takes to follow your size (s) · and to frame the apex
+let camAt = 0, camSnap = false;        // (camSnap: jump to the target zoom on the next frame; frame captures)
 function bossFrame() {
   const [x0, y0, x1, y1] = BS.bossBox(boss), pad = P.r * 1.7 + 24;
   const minx = Math.min(x0, P.x - pad), miny = Math.min(y0, P.y - pad), maxx = Math.max(x1, P.x + pad), maxy = Math.max(y1, P.y + pad);
-  const top = 62, bot = LAND ? 14 : 24, side = 12;
+  const top = 62 * HS, bot = LAND ? 14 : 24;
+  // sideways with the sticks on screen, the frame is the clear middle between them (2026-12-10: the apex used to arrive
+  // under DASH, BOOST and the aim stick); what still falls under a stick shows through it (drawControls dims it)
+  let sl = 12, sr = 12;
+  if (LAND && sticksOn()) { placeBtns(); const mv = LX + JR * 1.2 + 6, am = SET.thumb ? 12 : (SET.swap ? DX : W - DX) + DR + 6; if (SET.swap) { sl = am; sr = mv; } else { sl = mv; sr = am; } }
   // it leans out to fit you both, but never past APEX_ZOOM of the normal zoom, so the apex stays big on screen
   // (2026-12-02, Bob: "make the apex bigger on screen"); the edge arrow covers whatever falls outside
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
-  const vs = clamp(Math.min((W - side * 2) / (maxx - minx), (H - top - bot) / (maxy - miny)), followVS * APEX_ZOOM, followVS * 1.15);
-  bossView.vs = vs; bossView.x = (minx + maxx) / 2; bossView.y = (miny + maxy) / 2 - (top - bot) / 2 / vs;
+  const vs = clamp(Math.min((W - sl - sr) / (maxx - minx), (H - top - bot) / (maxy - miny)), followVS * APEX_ZOOM, followVS * 1.15);
+  bossView.vs = vs; bossView.x = (minx + maxx) / 2 + (sr - sl) / 2 / vs; bossView.y = (miny + maxy) / 2 - (top - bot) / 2 / vs;
 }
 function boostPool() { return Object.keys(BOOSTS).filter(k => BOOSTS[k].from <= tier || loop > 1); }
 function spawnFood(x, y, n, sp, spiral = false) {
@@ -1713,7 +1728,7 @@ function drawWorld(ti, playerA = 1) {
     asHero(morph.from, () => drawForm(FORMS[morph.from], P.x, P.y, P.r * (1 + .5 * (1 - k)), T, P.h, 0, pa * k));
     asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, P.r * (.4 + .6 * (1 - k)), T, P.h, 0, pa * (1 - k)));
     drawTraits(LIN.traits, P.x, P.y, P.r, T, P.h, pa, T);
-  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3)) {
+  } else if (!(P.inv > 0 && Math.sin(T * 30) > .3 && !zoom)) {   // (no blinking while you turn into the new form)
     const pr = P.r * (1 + .16 * Math.sin(PI * (1 - (P.gulp || 0))) * (P.gulp > 0 ? 1 : 0));
     asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa));
     drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
@@ -1802,19 +1817,30 @@ function render() {
   const scale = 1, alpha = 1, pA = overT > 0 ? 0 : 1;
   const followVS = K * clamp((R0 / P.r) ** .62, .26, 1);
   const targetVS = lerp(followVS, bossView.vs, ease(clamp(bossCam, 0, 1)));
-  if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (ghostT > 0 ? .035 : .06);   // the zoom between scales drives VS itself
+  // Swell first, camera second (2026-12-10, Bob: "lets discuss scale and how our game is view"): the view used to catch up
+  // with your size in about a quarter of a second (6% a frame, so faster still on a 120 Hz screen), which cancelled most
+  // of every meal: you grew ×1.2 and the camera pulled back ×1.12 in the same breath. Now it follows over CAM_TAU seconds
+  // of real time, so a meal makes you bigger on screen first and the view eases out after it; a hit reads the same way
+  // in reverse. Framing the apex stays quick (CAM_FAST), or it would slide off screen.
+  { const now = performance.now(), rdt = clamp((now - camAt) / 1000, 0, .05); camAt = now;
+    const tau = ghostT > 0 ? .5 : lerp(CAM_TAU, CAM_FAST, ease(clamp(Math.max(bossCam, arriveW), 0, 1)));
+    if (camSnap) { camSnap = false; if (!zoom) VS = targetVS; }
+    else if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (1 - Math.exp(-rdt / tau)); }   // the zoom between scales drives VS itself
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.scale(VS * scale, VS * scale); ctx.translate(-cam.x, -cam.y);
   ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
   R.LW = 1 / (VS * scale); A = alpha;
-  if (zoom) { A = ease(clamp(1 - Math.log(VS / K) / 1.4, 0, 1)); if (A > .01) drawWorld(tier, pA * A); A = 1; }   // the new scale fades in as the camera reaches it
+  if (zoom) { A = ease(clamp(1 - Math.log(VS / K) / 1.4, 0, 1)); if (A > .01) drawWorld(tier, pA * zoomHero()); A = 1; }   // the new scale fades in as the camera reaches it (you: zoomHero)
   else if (alpha > .01 || pA > .01) drawWorld(tier, pA);
+  // (2D fallback, no world drawn this frame: the sky goes down here, UNDER the speck and the orbs. Until 2026-12-10 it was
+  // painted after them with 'copy', which wiped the old arena for the first half of every zoom on Bob's iPhone, v46-v63)
+  if (lowGlow && !skyDone) { ctx.save(); ctx.setTransform(DPR * gfx.ws, 0, 0, DPR * gfx.ws, 0, 0); ctx.globalCompositeOperation = 'copy'; sky(ctx); ctx.restore(); }
   if (speck) drawSpeck();
+  if (zoom) drawTraveller(pA);
   if (orbs.length) drawOrbs();
   ctx.restore(); A = 1; R.LW = 1;
   ctx.globalCompositeOperation = 'source-over';
-  if (lowGlow && !skyDone) { ctx.save(); ctx.setTransform(DPR * gfx.ws, 0, 0, DPR * gfx.ws, 0, 0); ctx.globalCompositeOperation = 'copy'; sky(ctx); ctx.restore(); }   // (no world drawn this frame)
   const base = lowGlow && skyDone ? LO : null; lowGlow = false;
 
   // morph: current form fades as the next form grows in at the player's screen position
@@ -1834,10 +1860,49 @@ function render() {
   gfx.end({ glow: SET.glow, vig: true, base, fx, tints: [wash ? [255, 40, 40, hurt * .16] : null, slow > 0 ? [255, 255, 255, Math.min(.08, slow * .08)] : null].filter(Boolean) });
   overlay();
   if (SET.marks && hurt > 0) AX.hurtEdge(ctx, W, H, hurt);   // danger marks: a hit hatches the screen edge
-  if (zoom) renderZoomHUD(); else renderHUD();
-  if (speck || orbs.length) zoomLabels();
+  hud(() => { if (zoom) renderZoomHUD(); else renderHUD(); if (speck || orbs.length) zoomLabels(); });
   if (state !== 'play') renderMenus(true);
 }
+// The in-play HUD is sized to the window (2026-12-10): on a 1080p desktop window the world is drawn 2.8× a phone's and the
+// HUD's type was the same 11 px. hud() draws it HS× bigger by handing the drawing code a screen HS× smaller (W, H and the
+// world's zoom, so labels pinned to things in the world still land on them). The sticks and buttons stay in real pixels,
+// where fingers and the pointer code expect them (drawControls steps back out).
+let hudK = 1; const HR = { W: 0, H: 0, VS: 1 };
+function hud(draw) {
+  if (HS === 1) return draw();
+  const c = ctx;   // (the HUD's own canvas: restore it whatever the drawing code leaves current)
+  HR.W = W; HR.H = H; HR.VS = VS; W /= HS; H /= HS; VS /= HS; hudK = HS; c.save(); c.scale(HS, HS);
+  try { draw(); } finally { c.restore(); W = HR.W; H = HR.H; VS = HR.VS; hudK = 1; }
+}
+// The scale bar (2026-12-10, Bob: "lets discuss scale and how our game is view"): a ruler at the bottom of the screen, one
+// unit of the scale you are in (its 10ⁿ m). It is a fixed length in the world, so it shrinks as you grow and the view
+// pulls back. In the zoom between scales it keeps shrinking and the next power of ten takes over, step by step, in time
+// with the readout at the top; the ticks of the powers either side stream in toward the middle.
+const BAR_U = 100;
+function scaleBar() {
+  const sl = zoomSlide(), cx = lerp(W / 2, zoomCol(), sl), y = Math.round(lerp(H - 22, 66, sl)) + .5, Z = zoom && zoom.n0 !== null ? zoom : null;
+  let len = BAR_U * VS, label = TIERS[tier].scale, ghosts = null;
+  if (Z) {
+    const j = zoomStep(), L = i => BAR_U * Math.pow(Z.k, 1 - i / Z.dn) * VS;
+    len = L(j); label = '10' + supN(Z.n0 + j) + ' m'; ghosts = [];
+    for (let i = 0; i <= Z.dn; i++) if (i !== j) ghosts.push(L(i));
+  } else if (zoom) return;
+  if (!label || len > W * .7) return;
+  ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.lineWidth = 1; ctx.lineCap = 'butt';
+  const x0 = cx - len / 2, x1 = cx + len / 2, tick = (x, h) => { ctx.moveTo(x, y - h); ctx.lineTo(x, y + h); };
+  if (ghosts) for (const g of ghosts) {   // the powers of ten either side of this one
+    const a = g < len ? clamp((g - 3) / 14, 0, 1) * .3 : clamp((lerp(W * .46, 130, sl) - g / 2) / 50, 0, 1) * .3; if (a <= .01) continue;
+    ctx.strokeStyle = rgba(COL.wht, a); ctx.beginPath(); tick(cx - g / 2, 3); tick(cx + g / 2, 3); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,.62)'; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); tick(x0, 5); tick(x1, 5);
+  if (len > 20) tick(cx, 3);
+  if (len > 56) for (let i = 1; i < 10; i++) if (i !== 5) tick(x0 + len * i / 10, 1.5);
+  ctx.stroke();
+  if (sl < .98) { ctx.textBaseline = 'middle'; caption(label, cx, y - 14, .6 * (1 - sl), 9); }   // (in the column the readout above it is its label)
+  ctx.restore();
+}
+// which power of ten the zoom is on (0..dn): the readout and the scale bar step together
+const zoomStep = () => Math.min(zoom.dn, Math.floor(zoomE(zoomU()) * zoom.dn + 1e-6));
 function overlay() {
   useCtx(gfx.U);
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
@@ -2089,6 +2154,7 @@ function renderHUD() {
     const K = LOCKS(), txt = keyT > 0 ? `KEY ${forged} OF ${K} FORGED` : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
     if (txt) { ctx.globalAlpha = keyT > 0 ? Math.min(1, keyT * 2) : 1; caption(txt, W / 2, y0 + sz + 16, .85, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
   }
+  if (!zoom) scaleBar();
   tutDraw();
   if (clearCard) renderClearCard();
   drawControls();
@@ -2227,15 +2293,38 @@ function thumbDash(c) {
   if (!pad.active && !on) { ctx.textBaseline = 'middle'; caption('TAP · DASH', cx, cy + rr + 12, ready ? .42 : .2, 7); }
   ctx.restore();
 }
+const ctlA = { m: 1, a: 1 };   // how solid the move stick and the aim cluster are drawn (they thin out over the apex)
+function keyGlyph(x, y, label) {   // (HS: these are read from desk distance, like the HUD)
+  ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.font = `500 ${8 * HS}px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const w = Math.max(16 * HS, ctx.measureText(label).width + 10 * HS), h = 14 * HS;
+  ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1; ctx.strokeRect(Math.round(x - w / 2) + .5, Math.round(y - h / 2) + .5, w, h);
+  ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillText(label, x, y + .5);
+  ctx.restore();
+}
 function drawControls() {
+  if (hudK !== 1) {   // (inside hud(): step back out to real pixels)
+    const k = hudK, w = W, h = H, vs = VS; hudK = 1; W = HR.W; H = HR.H; VS = HR.VS; ctx.save(); ctx.scale(1 / k, 1 / k);
+    try { drawControls(); } finally { ctx.restore(); W = w; H = h; VS = vs; hudK = k; }
+    return;
+  }
   ctx.save(); ctx.globalCompositeOperation = 'source-over';
-  const c = TIERS[tier].col;
+  const c = TIERS[tier].col, sticks = sticksOn();
   placeBtns();
-  if (!pad.active) {
-    drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
+  { // a stick or button lying over the apex, or over you, thins out, so what is under it reads through
+    const bs = boss && state === 'play' ? toScr(boss.x, boss.y) : null, br = boss ? boss.r * VS * .92 : 0;
+    const ps = P && state === 'play' && !zoom ? toScr(P.x, P.y) : null, pr = P ? P.r * VS * .8 : 0;
+    const over = (x, y, r) => (!!bs && Math.hypot(bs[0] - x, bs[1] - y) < r + br) || (!!ps && Math.hypot(ps[0] - x, ps[1] - y) < r + pr);
+    const mo = sticks && over(ms.id !== null ? ms.cx : mH(), ms.id !== null ? ms.cy : JY, JR * 1.2) || (SET.thumb && over(BX, BY, DR * 1.3));
+    const ao = (sticks && !SET.thumb && over(as.id !== null ? as.cx : aH(), as.id !== null ? as.cy : JY, JR * 1.2)) || (!SET.thumb && (over(DX, DY, DR * 1.3) || over(BX, BY, DR * 1.3)));
+    ctlA.m += ((mo ? .3 : 1) - ctlA.m) * .14; ctlA.a += ((ao ? .3 : 1) - ctlA.a) * .14;
+  }
+  if (sticks) {
+    ctx.globalAlpha = ctlA.m; drawStickUI(ms, mH(), mix(c, [255, 255, 255], .45), 'move');
     if (SET.thumb) thumbDash(c);
-    else drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim');
-  } else { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, BY - DR - 12, 'X'); }
+    else { ctx.globalAlpha = ctlA.a; drawStickUI(as, aH(), blasterT > 0 ? BOOSTS.blaster.col : c, 'aim'); }
+  } else if (pad.active) { padGlyph(DX, DY - DR - 12, 'A'); padGlyph(BX, BY - DR - 12, 'X'); }
+  else { if (!SET.thumb) keyGlyph(DX, DY - DR - 6 - 7 * HS, 'SPACE'); keyGlyph(BX, BY - DR - 6 - 7 * HS, 'E'); }   // keyboard and mouse
+  ctx.globalAlpha = SET.thumb ? ctlA.m : ctlA.a;
   // BOOST: the stored power-up turning in its ring, with the queue as pips; an empty slot otherwise
   if (P && inv.length) {
     const B = BOOSTS[inv[0]], pul = 1 + .08 * Math.sin(T * 6) + usePulse * .4, bp = mix(B.col, [255, 255, 255], .4);
@@ -2274,7 +2363,7 @@ function drawControls() {
   }
   // small captions under the two buttons
   if (!pad.active) {   // captions on the outer side of each button, away from the stick
-    const ax = SET.thumb ? mH() : aH(), lab = (t, x, y, a) => { const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
+    const ax = SET.thumb ? mH() : aH(), lab = (t, x, y, a) => { if (!sticks) { caption(t, x, y + DR + 6 + 6 * HS, a, 7 * HS); return; } const dx = x - ax, dy = y - JY, l = Math.hypot(dx, dy) || 1; caption(t, x + dx / l * (DR + 11), y + dy / l * (DR + 11), a, 7); };
     ctx.textBaseline = 'middle'; if (!SET.thumb) lab('DASH', DX, DY, .38); lab('BOOST', BX, BY, inv.length ? .55 : .28);
   }
   ctx.restore();
@@ -2772,8 +2861,11 @@ function renderSettings() {
 // lives inside the speck, scaled by SPECK_R / ARENA (`speck.snap`, a snapshot taken as the zoom starts).
 // GALAXY keeps its own hand-off into the generated scales (levelClear → offerMutations → levelUp).
 const ZOOM_T = 3.4, ZOOM_LIVE = .62, SPECK_R = 12, PULL = .22, ZOOM_C = .18;
+// A bigger jump in the scale's label gets a longer, deeper zoom (2026-12-10): every zoom used to be the same 96× in 3.4 s,
+// whether the label went up ten times (ATOM to PROTEIN) or a million million (STAR to GALAXY). dn = the jump in powers of ten.
+const zoomT = dn => clamp(3 + .22 * dn, 3.2, 5.4), speckR = dn => clamp(13 - .9 * dn, 6, SPECK_R);
 const zoomable = () => tier !== NT - 1;
-const zoomU = () => zoom ? clamp(zoom.t / ZOOM_T, 0, 1) : 1;
+const zoomU = () => zoom ? clamp(zoom.t / zoom.T, 0, 1) : 1;
 const zoomE = u => (1 - ZOOM_C) * u * u * (3 - 2 * u) + ZOOM_C * u;   // log-zoom progress: starts at the pull-back's speed
 // while the apex is swallowed the camera already drifts out (render leaves VS alone)
 function pullBack(rdt) { VS *= Math.exp(-rdt * PULL); }
@@ -2785,26 +2877,60 @@ function zoomStart() {
     pc: pieces.map(p => ({ type: p.type, x: p.x, y: p.y, r: p.r, seed: p.seed })),
     al: allies.map(a => ({ x: a.x, y: a.y, h: a.h })), hz: hazards.slice(), dust, streaks, parts, rings };
   const card = { style: apexStat ? apexStat.style : [], name: apexStat ? apexStat.name + '  EATEN' : TI.name + '  CLEAR', gain: score - levelScore + 1000 * loop, fight: apexStat ? apexStat.t : 0, time: runT - scaleT0, from: TI.scale };
-  const vs0 = VS, k = SPECK_R / ARENA;
+  const n0 = expOf(TI.scale), n1 = TIERS[ti + 1] ? expOf(TIERS[ti + 1].scale) : null, dn = n0 !== null && n1 !== null ? Math.max(1, n1 - n0) : 2;
+  const vs0 = VS, sr = speckR(dn), k = sr / ARENA;
   // what levelUp does, without the ghosts and the morph (the zoom is the transition)
   score += 1000 * loop; saveBest(); scaleT0 = runT;
   tier++;
   levelScore = score; saveRun(); if (tier > unlocked && tier < NT && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
   setupTier(true);
-  const sx = 0, sy = H * .24 / K;   // the speck sits just below you once the camera settles
-  speck = { x: sx, y: sy, r: SPECK_R, snap, t: 0 };
-  zoom = { t: 0, sx, sy, z0: vs0 / k, c0x: sx + snap.c0x * k, c0y: sy + snap.c0y * k, card, to: TIERS[tier].scale };
+  // Outgrow your world (2026-12-10): you stay on screen the whole way. The old you rides out of the shrinking arena,
+  // growing, until the arena is the speck beside you; then you turn into the new form (zoomCam, drawTraveller, zoomHero).
+  // It used to leave the old you behind as a dot inside the speck while a new you faded in somewhere else.
+  const gap = Math.max(8, H * .24 / K - P.r - sr);   // the speck ends up H × .24 below you once the camera settles
+  speck = { x: P.x, y: P.y + P.r + sr + gap, r: sr, snap, t: 0 };
+  zoom = { t: 0, T: zoomT(dn), dn, n0: n1 === null ? null : n0, k, sr, gap, z0: vs0 / k, px: P.x, py: P.y, pr: P.r, sx: speck.x, sy: speck.y,
+    from: { ti, x: snap.P.x, y: snap.P.y, r: snap.P.r, h: snap.P.h }, ox: (snap.c0x - snap.P.x) * k, oy: (snap.c0y - snap.P.y) * k,
+    tr: { x: 0, y: 0, r: 1, h: 0 }, card, to: TIERS[tier].scale };
+  zoomCam();
   orbs = []; ghosts = []; ghostT = 0; morph = null; bannerT = 0; banDue = true; banT = 0;
   Mus.rise();
 }
-// the camera: zoom (log space) from the old view down to the new scale's, and slide from the old arena to you
+// the camera: zoom (log space) from the old view down to the new scale's. It stays on you: the old you (zoom.tr, the
+// traveller) leaves where it stood in the old arena and grows to the new scale's starting size by the time you get control
+// (ZOOM_LIVE), while the arena shrinks to the speck under it. The speck keeps clear of you while you are still big on
+// screen and sinks to its resting place as the view settles.
 function zoomCam() {
-  const u = zoomU(), e = zoomE(u);
-  VS = Math.exp(lerp(Math.log(zoom.z0), Math.log(K), e));
-  const a = ease(clamp(u / .45, 0, 1)), b = ease(clamp((u - .4) / .6, 0, 1));
-  // the speck may already be eaten (allowed from 90% of the zoom), so aim at where it sat
-  cam.x = lerp(lerp(zoom.c0x, zoom.sx, a), P.x + (cam.lx || 0), b);
-  cam.y = lerp(lerp(zoom.c0y, zoom.sy, a), P.y + (cam.ly || 0), b);
+  const Z = zoom, u = zoomU(), e = zoomE(u), v = clamp(u / ZOOM_LIVE, 0, 1), g = ease(v), tr = Z.tr, lz = Math.log(Z.z0), lk = Math.log(K);
+  VS = Math.exp(lerp(lz, lk, e));
+  if (v < 1) {
+    // your size on screen: from what it was to what the new scale's start is at the moment you get control, easing into
+    // the pull-back that follows (a Hermite curve in log space, at half the slope that waits for it: you swell by about a
+    // tenth more than that on the way, never the 2.7× of growing straight to the new size)
+    const eL = zoomE(ZOOM_LIVE), r0 = Math.log(Z.from.r * Z.k * Z.z0), r1 = Math.log(Z.pr) + lerp(lz, lk, eL);
+    const m1 = (lk - lz) * ((1 - ZOOM_C) * 6 * ZOOM_LIVE * (1 - ZOOM_LIVE) + ZOOM_C) * ZOOM_LIVE * .5, v2 = v * v, v3 = v2 * v;
+    tr.r = Math.exp(r0 + (r1 - r0) * (3 * v2 - 2 * v3) + m1 * (v3 - v2)) / VS;
+    tr.h = Z.from.h + angDiff(P.h, Z.from.h) * g;
+  } else { tr.r = P.r; tr.h = P.h; }
+  // the speck: under you, clear of you by the same stretch of screen all the way, at rest H × .24 below where you start
+  const d = (v < 1 ? tr.r : Z.pr) + Z.sr + Z.gap * K / VS, sx = Z.px, sy = Z.py + d;
+  Z.sx = sx; Z.sy = sy; if (speck) { speck.x = sx; speck.y = sy; }
+  if (v < 1) { tr.x = lerp(sx + Z.from.x * Z.k, Z.px, g); tr.y = lerp(sy + Z.from.y * Z.k, Z.py, g); } else { tr.x = P.x; tr.y = P.y; }
+  // on you, leaning toward the speck while both are big so neither leaves the frame (your body reaches past its radius), then home on you
+  const dx = sx - tr.x, dy = sy - tr.y, D = Math.hypot(dx, dy) || 1, lean = Math.min(D * clamp((D + Z.sr - tr.r * 1.35) / (2 * D), 0, .5), d * .5) * ease(clamp(v * 2, 0, 1)) / D;
+  const o = 1 - ease(clamp(v * 2, 0, 1)), b = ease(clamp((u - ZOOM_LIVE) / (1 - ZOOM_LIVE), 0, 1));
+  cam.x = lerp(tr.x + dx * lean + Z.ox * o, P.x + (cam.lx || 0), b);
+  cam.y = lerp(tr.y + dy * lean + Z.oy * o, P.y + (cam.ly || 0), b);
+}
+// how much of you is the new form yet (0 = the old you, 1 = the new): it turns once you have control
+const zoomHero = () => zoom ? ease(clamp((zoomU() - ZOOM_LIVE) / (1 - ZOOM_LIVE - .06), 0, 1)) : 1;
+// the old you through the zoom, drawn in the new scale's coordinates (render, after the speck)
+function drawTraveller(pA) {
+  const f = zoom.from, t = zoom.tr, a = pA * (1 - zoomHero()); if (a < .01) return;
+  const g = ctx.createRadialGradient(t.x, t.y, 0, t.x, t.y, t.r * 2.4), hc = heroCol(f.ti); g.addColorStop(0, rgba(hc, .18 * a)); g.addColorStop(1, rgba(hc, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(t.x, t.y, t.r * 2.4, 0, TAU); ctx.fill();
+  asHero(f.ti, () => drawForm(FORMS[f.ti], t.x, t.y, t.r, T, t.h, 0, a));
+  drawTraits(LIN.traits, t.x, t.y, t.r, T, t.h, a, T);
 }
 // the first part of the zoom holds the new scale still; returns true while it does
 function zoomHold(rdt) {
@@ -2814,8 +2940,8 @@ function zoomHold(rdt) {
     for (const p of s.parts) { p.x += p.vx * rdt; p.y += p.vy * rdt; p.vx *= .94; p.vy *= .94; p.life -= rdt; }
     s.parts = s.parts.filter(p => p.life > 0); s.rings = s.rings.filter(r => (r.t += rdt) < r.dur);
   }
-  if (zoom.t >= ZOOM_T) { zoom = null; return false; }
-  if (zoom.t / ZOOM_T < ZOOM_LIVE) { zoomCam(); return true; }
+  if (zoom.t >= zoom.T) { zoom = null; return false; }
+  if (zoom.t / zoom.T < ZOOM_LIVE) { zoomCam(); return true; }
   return false;
 }
 // every frame of normal play while any of it is around: camera, the speck (food), the orbs (mutations)
@@ -2918,13 +3044,7 @@ function drawSpeck() {
     else dot(e.x, e.y, 1.6, ec, .8 * a);
   }
   for (const al of s.al) { const pr = s.P.r * .36 * so; if (pr > 4) asHero(s.ti, () => drawForm(FORMS[s.ti], al.x, al.y, s.P.r * .36, T, al.h, 1, a * .85)); else if (sr > 25) dot(al.x, al.y, 1.2, c, .7 * a); }
-  // you, as you were: in full while it is big enough, then a white point inside the speck
-  const pp = s.P, pr = pp.r * so;
-  if (pr > 4) {
-    const g = ctx.createRadialGradient(pp.x, pp.y, 0, pp.x, pp.y, pp.r * 2.4), hc = heroCol(s.ti); g.addColorStop(0, rgba(hc, .18 * a)); g.addColorStop(1, rgba(hc, 0));
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(pp.x, pp.y, pp.r * 2.4, 0, TAU); ctx.fill();
-    asHero(s.ti, () => drawForm(FORMS[s.ti], pp.x, pp.y, pp.r, T, pp.h, 0, a));
-  } else dot(pp.x, pp.y, 2.4, COL.wht, a);
+  // (you are not in it: you rode out, drawTraveller)
   if (sr > 60) {
     for (const p of s.parts) { const q = p.life / p.max; ctx.strokeStyle = rgba(p.col, q * a); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * .05, p.y - p.vy * .05); ctx.stroke(); }
     for (const r of s.rings) { if (r.t < 0) continue; const q = r.t / r.dur; ctx.strokeStyle = rgba(r.col, (1 - q) * a); ctx.lineWidth = 2.5 * R.LW * (1 - q * .6); ctx.beginPath(); ctx.arc(r.x, r.y, r.r + ease(q) * (r.blast || 220), 0, TAU); ctx.stroke(); }
@@ -2966,29 +3086,38 @@ function drawOrbs() {
 // ---- overlay: the caption during the pull-back, the scale readout, labels on the speck and the orbs
 const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹', supN = n => (n < 0 ? '⁻' : '') + String(Math.abs(n)).split('').map(d => SUP[+d]).join('');
 const expOf = s => { const m = /^10([⁻]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)/.exec(s || ''); if (!m) return null; let n = 0; for (const ch of m[1]) if (ch !== '⁻') n = n * 10 + SUP.indexOf(ch); return m[1][0] === '⁻' ? -n : n; };
+// Sideways the readout, the ruler and the caption stand in a column on the left: you are in the middle of the screen now
+// (they used to be centred at the top, where only the fading old arena was). Upright they stay centred above you.
+const zoomCol = () => LAND ? clamp(W * .2, 150, 260) : W / 2;
+const zoomSlide = () => zoom && LAND ? ease(clamp(zoomU() / .1, 0, 1)) * ease(clamp((.8 - zoomU()) / .12, 0, 1)) : 0;   // the ruler: 0 at the bottom, 1 in the column
 function renderZoomHUD() {
-  const u = zoomU(), c = zoom.card;
+  const u = zoomU(), c = zoom.card, cx = zoomCol();
   if (u >= .8) renderHUD(); else drawControls();
+  scaleBar();
   ctx.save(); ctx.textBaseline = 'middle';
   // what the scale earned, quietly, while it pulls away
   const ca = clamp(Math.min((u - .06) / .1, (.74 - u) / .1), 0, 1);
   if (ca > 0) {
-    const y0 = LAND ? 96 : 130;   // under the readout: the speck ends up below the middle
+    const y0 = LAND ? 118 : 130;   // under the readout
     ctx.globalAlpha = ca;
-    caption(c.name, W / 2, y0 - 27, .75, 10);
+    caption(c.name, cx, y0 - 27, .75, 10);
     ctx.fillStyle = '#fff'; ctx.font = `300 ${LAND ? 28 : 32}px ${SANS}`;
-    numText('+' + fmtN(c.gain * ease(clamp((u - .06) / .3, 0, 1))), W / 2, y0);
-    caption(c.fight ? `FIGHT ${fmtT(c.fight)}   ·   SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}` : `SCALE ${fmtT(c.time)}   ·   TOTAL ${fmtN(score)}`, W / 2, y0 + 25, .5, 9);
-    if (c.style && c.style.length) caption(c.style.map(([k, v]) => `${k}  +${fmtN(v)}`).join('     '), W / 2, y0 + 42, .85, 9);   // the style line (styleScore)
+    numText('+' + fmtN(c.gain * ease(clamp((u - .06) / .3, 0, 1))), cx, y0);
+    const times = c.fight ? `FIGHT ${fmtT(c.fight)}   ·   SCALE ${fmtT(c.time)}` : `SCALE ${fmtT(c.time)}`;
+    let y = y0 + 25;
+    if (LAND) { caption(times, cx, y, .5, 9); caption(`TOTAL ${fmtN(score)}`, cx, y += 14, .5, 9); }
+    else caption(`${times}   ·   TOTAL ${fmtN(score)}`, cx, y, .5, 9);
+    // the style lines (styleScore): two to a line
+    for (let i = 0, st = c.style || []; i < st.length; i += 2) caption(st.slice(i, i + 2).map(([k, v]) => `${k}  +${fmtN(v)}`).join('     '), cx, y += i ? 14 : 17, .85, 9);
   }
   // powers of ten: the scale readout climbs with the zoom
-  const n0 = expOf(c.from), n1 = expOf(zoom.to), ra = clamp(Math.min((u - .04) / .1, (.92 - u) / .08), 0, 1);
+  const n0 = expOf(c.from), n1 = expOf(zoom.to), ra = clamp(Math.min((u - .04) / .1, ((LAND ? .8 : .92) - u) / .08), 0, 1);
   if (n0 !== null && n1 !== null && ra > 0) {
-    const n = Math.round(lerp(n0, n1, zoomE(u)));
+    const n = zoom.n0 !== null ? n0 + zoomStep() : Math.round(lerp(n0, n1, zoomE(u)));   // (in step with the scale bar)
     ctx.globalAlpha = ra; ctx.fillStyle = '#fff'; ctx.font = `200 ${LAND ? 22 : 26}px ${SANS}`; ctx.textAlign = 'center';
     ctx.shadowColor = rgba(TIERS[tier].col, .9); ctx.shadowBlur = 10;
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '3px';
-    ctx.fillText('10' + supN(n) + ' m', W / 2 + 1.5, LAND ? 40 : 60);
+    ctx.fillText('10' + supN(n) + ' m', cx + 1.5, LAND ? 40 : 60);
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px'; ctx.shadowBlur = 0;
   }
   ctx.restore();
@@ -3054,6 +3183,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && (st
 window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => orbs.filter(o => !o.gone).map(o => o.k), speck: () => !!speck, toSpeck: () => { if (speck) { P.x = speck.x; P.y = speck.y; } return !!speck; },
   takeOrb: i => { const o = orbs.filter(o => !o.gone)[i || 0]; if (o) { P.x = o.x; P.y = o.y; } return !!o; },   // test hooks: the zoom between scales
   step: s => { for (let i = 0, n = Math.round(s * 60); i < n; i++) update(1 / 60); },   // test hook: advance game time by s seconds (frame captures, with slowmo(0))
+  cam: () => { camSnap = true; },   // test hook: the view jumps to its target zoom on the next frame (frame captures)
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
