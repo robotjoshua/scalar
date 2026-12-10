@@ -24,11 +24,18 @@ export const INTRO = ti => ti < 2 ? PLAIN : ti === 2 ? plansOf('sting') : ti ===
 export const OFF = typeof location !== 'undefined' && /[?&]noacts/.test(location.search);
 export const actOf = (e, gravity) => { const a = !OFF && e.sp && !e.school && !e.brood && !e.sp.apex ? ACT_OF[e.sp.plan] || null : null; return a === 'inhale' && gravity ? null : a; };
 
+// Sharper (2026-12-10, Bob: "we need to increase the difficulty of the game"; a trace of 15 bot runs' hits had found
+// 1 spore and no stings or inhaler bites, so they reshaped a scale without threatening you). Spores fly faster (230 ->
+// 300), come sooner (cd 2.4-3.4 -> 1.9-2.8, tell .75 -> .65) and lead you properly (`lead` .85 of the full lead, was .5);
+// the inhale reaches further (340 -> 380), pulls harder (170 -> 225, still under your swimming speed), turns to face you
+// faster (.42 -> .55) and rests less (2.4 -> 1.9); stingers keep up better (.62 -> .75) and their trail lasts longer
+// (3.2 -> 4.2 s, a knot every .16 s); packs close in tighter and faster (ring 150 -> 130, 1.12 -> 1.2) and lunge
+// together more often (1.35 -> 1.05 s).
 export const K = {
-  spit: { hold: 290, cd: [2.4, 3.4], tell: .75, sp: 230, life: 3.4, max: 24 },
-  inhale: { reach: 340, cone: .62, pull: 170, tell: .6, on: 2.4, off: 2.4, turn: .42 },
-  sting: { every: .2, life: 3.2, sp: .62, max: 180 },
-  pack: { gap: 1.2, ring: 150, cd: 1.35, mates: [1, 2] },
+  spit: { hold: 290, cd: [1.9, 2.8], tell: .65, sp: 300, lead: .85, life: 3.4, max: 24 },
+  inhale: { reach: 380, cone: .62, pull: 225, tell: .6, on: 2.4, off: 1.9, turn: .55 },
+  sting: { every: .16, life: 4.2, sp: .75, max: 240 },
+  pack: { gap: 1.2, ring: 130, cd: 1.05, sp: 1.2, mates: [1, 2] },
 };
 export const S = { spores: [], trail: [] };
 export function reset() { S.spores.length = 0; S.trail.length = 0; }
@@ -85,7 +92,7 @@ export function steer(G, e, dx, dy, d, dt, gravity) {
     let cx = 0, cy = 0; for (const m of g.on) { cx += m.x; cy += m.y; } cx /= n; cy /= n;
     const i = g.on.indexOf(e), b = Math.atan2(cy - P.y, cx - P.x) + (i - (n - 1) / 2) * K.pack.gap, rr = P.r + e.r + K.pack.ring;
     const tx = P.x + Math.cos(b) * rr - e.x, ty = P.y + Math.sin(b) * rr - e.y;
-    e.aw = Math.hypot(tx, ty) > 90 ? Math.atan2(ty, tx) : a; e.ak = 1.12;
+    e.aw = Math.hypot(tx, ty) > 90 ? Math.atan2(ty, tx) : a; e.ak = K.pack.sp;
     if (g.go && !gravity && e.lunge <= 0) { e.lunge = .6; e.aw = a; }
     return false;
   }
@@ -93,7 +100,7 @@ export function steer(G, e, dx, dy, d, dt, gravity) {
 }
 
 function fire(G, e, d) {
-  const P = G.P, sp = K.spit.sp * (P.r / R0) ** .3 * (G.assist ? G.assist.bullet : 1), lead = d / sp * .5;
+  const P = G.P, sp = K.spit.sp * (P.r / R0) ** .3 * (G.assist ? G.assist.bullet : 1), lead = d / sp * K.spit.lead;
   const ax = P.x + P.vx * lead - e.x, ay = P.y + P.vy * lead - e.y, a = Math.atan2(ay, ax);
   e.h = a; e.cd = rnd(...K.spit.cd) * (G.loop > 1 ? .8 : 1); e.kick = .25;
   const x = e.x + Math.cos(a) * e.r * .9, y = e.y + Math.sin(a) * e.r * .9;
