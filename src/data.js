@@ -170,9 +170,10 @@ export const WEAPONS = [
   { name: 'CILIA DARTS',   rate: .2, sp: 1150, dmg: .2, n: 2, twin: 9, life: .6, style: 'dart', cols: [COL.cream] },
   { name: 'DRONES',        rate: .42, sp: 480, dmg: .4, n: 1, life: 2.2, style: 'drone', homing: 6, cols: [COL.tan] },
   { name: 'SPIT',          rate: .55, sp: 620, dmg: .9, n: 1, life: .8, style: 'blob', drag: .985, cols: [COL.olive] },
-  { name: 'PRISM BEAM',    rate: .42, beam: 360, dmg: .75, n: 1, style: 'beam', cols: [[120, 255, 215]] },
+  // LATTICE and VORTEX (2026-12-11, Bob: "change the other lazers too"; they were PRISM BEAM, rate .42 beam 360 dmg .75, and LIGHTNING, rate .4 beam 500 dmg .6, zigzag)
+  { name: 'PRISM SHARDS',  rate: .32, sp: 980, dmg: .24, n: 3, spread: .1, life: .6, style: 'shard', pierce: true, cols: [[120, 255, 215], [200, 255, 245]] },
   { name: 'PULSE RINGS',   rate: .7, sp: 520, dmg: .55, n: 1, life: 1.1, style: 'sonar', pierce: true, cols: [COL.serpent] },
-  { name: 'LIGHTNING',     rate: .4, beam: 500, dmg: .6, n: 1, style: 'beam', zig: true, cols: [[255, 245, 150]] },
+  { name: 'BALL LIGHTNING', rate: .26, sp: 780, dmg: .55, n: 1, life: 1.1, style: 'spark', homing: 5, cols: [[255, 245, 150]] },
   { name: 'METEOR',        rate: .8, sp: 560, dmg: 1.6, n: 1, life: 1.3, style: 'rock', cols: [COL.tan] },
   { name: 'FLARE',         rate: .6, sp: 900, dmg: .7, n: 1, life: .9, style: 'flare', pierce: true, cols: [COL.sun] },
   { name: 'STELLAR SPIRAL', rate: .32, sp: 700, dmg: .3, n: 4, spiral: true, life: .9, style: 'star', cols: [COL.wht, COL.nebula] },

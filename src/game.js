@@ -1692,6 +1692,26 @@ function drawShot(b) {
     for (let j = 0; j < 2; j++) { const s0 = T * 9 * (j ? -1 : 1) + b.spin + j * PI; ctx.beginPath(); ctx.arc(b.x, b.y, rr * (1.15 + j * .3), s0, s0 + 2.1); ctx.stroke(); }
     return;
   }
+  if (b.style === 'shard') {   // PRISM SHARDS: a crystal splinter along its flight, faceted, with a short bright trail
+    tracer(b, 6, 2.2 * wB, col, A0 * .7);
+    const an = Math.atan2(b.vy, b.vx), ca = Math.cos(an), sa = Math.sin(an), L = 11 * z * wB, w = 3.6 * z * wB;
+    glowDot(b.x, b.y, 10 * z * wB, col, A0 * .8);
+    ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .95 * A0); ctx.lineWidth = 1.3 * R.LW; ctx.beginPath();
+    ctx.moveTo(b.x + ca * L, b.y + sa * L); ctx.lineTo(b.x - sa * w, b.y + ca * w); ctx.lineTo(b.x - ca * L * .7, b.y - sa * L * .7); ctx.lineTo(b.x + sa * w, b.y - ca * w); ctx.closePath();
+    ctx.moveTo(b.x + ca * L, b.y + sa * L); ctx.lineTo(b.x - ca * L * .7, b.y - sa * L * .7); ctx.stroke();
+    return;
+  }
+  if (b.style === 'spark') {   // BALL LIGHTNING: a crackling ball that seeks, its trail a jagged arc
+    const tr = b.tr || [], rr = 7 * z * wB;
+    ctx.strokeStyle = rgba(col, .75 * A0); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(b.x, b.y);
+    for (let i = 1; i < Math.min(tr.length / 2, 8); i++) { const j = (Math.sin(T * 60 + i * 7 + b.spin * 3)) * 6 * z; ctx.lineTo(tr[i * 2] + j, tr[i * 2 + 1] - j); }
+    ctx.stroke();
+    glowDot(b.x, b.y, rr * 2.6, col, A0);
+    ctx.strokeStyle = rgba(COL.wht, .9 * A0); ctx.lineWidth = 1.1 * R.LW; ctx.beginPath();
+    for (let i = 0; i < 4; i++) { let a2 = b.spin + i * TAU / 4 + Math.sin(T * 40 + i) * .6, x = b.x, y = b.y; ctx.moveTo(x, y); for (let k = 0; k < 3; k++) { a2 += Math.sin(T * 70 + i * 3 + k) * .9; x += Math.cos(a2) * rr * .55; y += Math.sin(a2) * rr * .55; ctx.lineTo(x, y); } }
+    ctx.stroke();
+    return;
+  }
   if (b.style === 'electron') {   // ELECTRON PAIR: a bright core in a small spinning orbit, its trail drawing the twist
     tracer(b, 8, 2 * wB, col, A0 * .8);
     glowDot(b.x, b.y, 9 * z * wB, col, A0);
