@@ -222,7 +222,7 @@ const drowsy = () => tierT < (EASY() ? 12 : GRACE) && !boss;
 // first key, the climax after the second, and the third calls the apex (the fight has its own arc, music.js owApex).
 // Measured with test/bot.cjs against no locks (6 tiers, 6 runs each): 2 locks x1.23 to the end of the scale, 3 locks
 // x1.29 (x1.40 to the apex arriving). The bot collects a recipe in about 10 s; a person will take longer at a lock.
-let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
+let forged = 0, keyT = 0, lockSeen = 0, keyRec = null, keyHold = false;   // (keyRec: the recipe that was forged, for the header's animation)   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
 // locks come in one a scale (2026-12-04, Bob: "it kinda jumps when you first scale up"): QUARK 0, NUCLEUS 1, ATOM 2, then 3
 // (2026-12-05, gameplay critique: 3 → 2. A lock stops the eating to send you hunting for pieces; two keep the shape
 // of a scale with less of that)
@@ -545,7 +545,7 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 function update(rdt) {
   T += rdt; fxDt += rdt; fxKick = Math.max(0, fxKick - rdt * 2.2);
   if (ripples.length) { for (const r of ripples) r.t += rdt; ripples = ripples.filter(r => r.t < r.dur); }
-  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
+  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = keyHold ? keyT : Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
   if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
@@ -766,10 +766,10 @@ function update(rdt) {
   // --- build
   if (recipe.length && held.length >= recipe.length) {
     const mlt = bumpCombo();
-    if (locked()) { forged++; keyT = 2.6; }   // a recipe built at a lock is its key
+    if (locked()) { forged++; keyT = KEY_T; keyRec = recipe.slice(); }   // a recipe built at a lock is its key
     score += Math.round(150 * (tier + 1) * loop * mlt); if (!CLIMB) feed(1.5);   // (CLIMB, Bob: "the keys are make it a big jump. the keys dont make you grow": a recipe only opens the lock)
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
-    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
+    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = keyT === KEY_T ? .15 : .4; buzz(.2, .6, 150);
     held = []; recipe = TIERS[tier].recipe(loop);
   }
   held.forEach(h => { h.a += dt * 1.6; });
@@ -1100,7 +1100,8 @@ function drawOmen() {
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
   banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true); ripple(boss.x, boss.y, boss.r * 5, 14, 1);
-  arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4);
+  if (CLIMB) P.inv = Math.max(P.inv, 1);   // (CLIMB, Bob: "there is a stall when you get a key": the gate's key calls the apex, and its arrival shot slowed the world and swung the camera away for 1.9 s; the omen has already shown it, so it just comes in)
+  else { arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4); }
 }
 // SPITTERS (2026-12-05, Bob: "on harder levels the release shooting enemies"): on the peaks (CELL, VORTEX, GALAXY) and
 // every generated scale the apex lets out a spitter every SPIT_EVERY seconds, SPIT_MAX alive at once. They are bigger
@@ -2295,19 +2296,22 @@ function renderHUD() {
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
-  // recipe as small icons, no boxes
-  const n = recipe.length, sz = 22, gap = 6, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, y0 = 12;
+  // recipe as small icons, no boxes (CLIMB: bigger, and a forged key animates here: header keys, below)
+  const n = recipe.length, sz = CLIMB ? 34 : 22, gap = CLIMB ? 10 : 6, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, y0 = 12;
+  const kf = keyT > 0 && keyRec ? 1 - keyT / KEY_T : 1;   // the forge animation's progress (1: none running)
+  if (kf < 1) headerForge(kf, sz, gap, y0, TI);
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  if (kf < 1) ctx.globalAlpha = ease(clamp((kf - .8) / .2, 0, 1));   // the next recipe fades in after the key
   for (let i = 0; i < n; i++) {
     const x = x0 + i * (sz + gap) + sz / 2, y = y0 + sz / 2;
     const got = TI.ordered ? i < held.length : held.filter(h => h.type === recipe[i]).length > recipe.slice(0, i).filter(r => r === recipe[i]).length;
     drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : locked() ? .55 + .3 * Math.sin(T * 6) : .3, .6);
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
-  ctx.restore();
+  ctx.globalAlpha = 1; ctx.restore();
   if (feast > 0 && bannerT <= 0 && !spCard) { ctx.globalAlpha = .9; caption(`FEAST  ·  ${feastN} EATEN  ·  ${Math.ceil(feast)}`, W / 2, y0 + sz + 16, .9, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
   else if (!boss && LOCKS()) {   // the lock's caption, under the recipe
-    const K = LOCKS(), txt = keyT > 0 ? `KEY ${forged} OF ${K} FORGED` : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
+    const K = LOCKS(), txt = keyT > 0 ? (K === 1 ? 'KEY FORGED' : `KEY ${forged} OF ${K} FORGED`) : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
     if (txt) { ctx.globalAlpha = keyT > 0 ? Math.min(1, keyT * 2) : 1; caption(txt, W / 2, y0 + sz + 16, .85, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
   }
   if (!zoom) scaleBar();
@@ -2324,6 +2328,33 @@ function numText(s, x, y, align = 'center') {
   const ta = ctx.textAlign; ctx.textAlign = 'center';
   [...s].forEach((c, i) => { ctx.fillText(c, cx + ws[i] / 2, y); cx += ws[i]; });
   ctx.textAlign = ta; return w;
+}
+// HEADER KEYS (2026-12-11, Bob: "there is a stall when you get a key. make the keys bigger in the header and just show
+// it animate there"). When a recipe forges a key, its pieces fly together in the header, snap into a key that flashes
+// with a ring and hangs there, then fade as the next recipe comes in; the world doesn't stop for it.
+const KEY_T = 2.6;
+function forgeKey(c, x, y, s, col, a, lw) {   // a key: a ring for the bow, a shaft, two teeth
+  c.strokeStyle = rgba(col, a); c.lineWidth = lw; c.lineCap = 'round'; c.beginPath();
+  c.arc(x - s * .42, y, s * .26, 0, TAU); c.moveTo(x - s * .16, y); c.lineTo(x + s * .55, y);
+  c.moveTo(x + s * .55, y); c.lineTo(x + s * .55, y + s * .24); c.moveTo(x + s * .32, y); c.lineTo(x + s * .32, y + s * .18); c.stroke();
+}
+function headerForge(u, sz, gap, y0, TI) {
+  const n = keyRec.length, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, cy = y0 + sz / 2;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  const g = ease(clamp(u / .3, 0, 1));   // the pieces gather
+  if (u < .36) for (let i = 0; i < n; i++) {
+    const x = lerp(x0 + i * (sz + gap) + sz / 2, W / 2, g), s = sz * .36 * (1 - .55 * g);
+    drawPiece(keyRec[i], x, cy, s, T * (1 + 6 * g), i, clamp((.36 - u) / .06, 0, 1), .6);
+  }
+  const k = clamp((u - .28) / .14, 0, 1), out = clamp((1 - u) / .25, 0, 1);   // the key snaps in, holds, fades
+  if (k > 0) {
+    const s = sz * 2 * (1 + .35 * Math.sin(PI * k) * (1 - k * .3)) * ease(k), a = out * Math.min(1, k * 2);
+    forgeKey(ctx, W / 2, cy, s, TI.col, .35 * a, 7);
+    forgeKey(ctx, W / 2, cy, s, COL.wht, a, 2.4);
+    const rr = clamp((u - .3) / .35, 0, 1);   // a ring goes out
+    if (rr > 0 && rr < 1) { ctx.strokeStyle = rgba(TI.col, (1 - rr) * .8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, cy, sz * (.5 + 2.2 * ease(rr)), 0, TAU); ctx.stroke(); }
+  }
+  ctx.restore();
 }
 function caption(text, x, y, a = .5, size = 10, align = 'center') {
   ctx.font = `500 ${size}px ${SANS}`; ctx.textAlign = align; ctx.fillStyle = rgba(COL.wht, a);
@@ -3343,7 +3374,9 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ surge: +surgeT.toFixed(1), inv: inv.slice(), omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ keyT: +keyT.toFixed(2), surge: +surgeT.toFixed(1), inv: inv.slice(), omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  keyAt: u => { if (u == null) { keyHold = false; return; } keyRec = keyRec || recipe.slice(); keyT = KEY_T * (1 - u); keyHold = true; },   // test hook: hold the header's key animation at u (0..1; null lets it go)
+  forge: () => { held = recipe.map(type => ({ type, a: 0 })); return recipe.length; },   // test hook: hold the whole recipe (it builds on the next frame)
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
