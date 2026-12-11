@@ -165,7 +165,8 @@ const CLIMB = !/[?&]scales\b/.test(location.search);
 // you're already at the boss fight"): the climb's speed-ups are gone (goal x.75 -> 1, growth x1.45 -> 1), the gate is at
 // .8 of the bar (was .55), and the keys are back: the first stretches of a scale end at locks whose recipe pieces you
 // go out and find (an arrow points at the nearest needed one), and the last lock is the gate: its key calls the apex.
-const CLIMB_GOAL = 1, CLIMB_GROW = 1, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
+// (same day, Bob: "think we are growing way to fast": growth x1 -> .7 (the apex's chunks and bites stay x1), one swallow at most .08 -> .05 of the bar)
+const CLIMB_GOAL = 1, CLIMB_GROW = .7, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
 // THE APEX IS THE MEAL (2026-12-11, Bob, after playing the gate: "i got bigger and left the boss fight. we need to
 // rethink this and look how games have already figured this out"; he picked flOw's answer: its boss is the food, you
 // eat its appendages first). Past the gate nothing but the apex makes you bigger: food and prey only heal you back
@@ -173,7 +174,7 @@ const CLIMB_GOAL = 1, CLIMB_GROW = 1, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .4
 // point tears off a chunk to eat; once all three are gone it shrinks into prey, and eating its core climbs you.
 // Swimming away gets you nothing. One swallow is worth at most BITE_CAP of the bar (SWARM's narrow creatures carry
 // ~3x the mass for their size: the bot cleared it in 15 s on two swallows).
-const BITE_CAP = .08;
+const BITE_CAP = .05;
 let apexFood = false;
 let gateDone = false, climbT = 0;   // the apex came this scale · seconds until you burst up after eating it
 const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL : 1);
@@ -389,7 +390,7 @@ function isNeeded(type) {
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
 const GROW = .9;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77; then the gameplay critique, same day: back up to .9, since a scale is long for its content and FEAST adds a stretch before the apex); feed() applies it
-function feed(dm) { grow(dm * GROW * (CLIMB ? CLIMB_GROW : 1)); }
+function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? CLIMB_GROW : 1)); }   // (what the apex gives is not slowed)
 function feedApex(dm) { apexFood = true; try { feed(dm); } finally { apexFood = false; } }   // the climb: growth only the apex gives
 function grow(dm) {
   let m = P.mass + dm;
