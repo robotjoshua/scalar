@@ -9,7 +9,7 @@ import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
-import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName } from './render/species.js';
+import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName, apexBody } from './render/species.js';
 import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf, ruleLaws, LOOT, KEEP_MAX } from './rules.js';
 import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
@@ -108,6 +108,12 @@ let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, 
 let inv = [], usePulse = 0;
 let EV = newEvents();   // level events (src/events.js): bloom, migration, shadow
 let boss = null, capT = 0, capCool = 0, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
+// SURGE (the green boost, key 'bloom'; 2026-12-11, Bob: "the green power up needs to be stronger fire power. a green glow
+// added for a duration to the bullets. making you bigger skips sizes too"): it used to pour 60 food on you at once, which
+// jumped you up the bar. Now for SURGE_T seconds your shots hit x1.8, fire x1.6 as often, two more fly out at the sides,
+// firing costs no mass, and every shot (and beam) glows green.
+const SURGE_T = 10;
+let surgeT = 0;
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
 // FEAST (2026-12-05, gameplay critique: "you never get to feel big": the apex used to arrive the instant the bar was full,
@@ -151,10 +157,49 @@ const sprintOf = d => { const from = 1 + d.seed % 8; return { key: d.key, n: d.n
 function sprintBest(key) { try { const o = JSON.parse(localStorage.getItem('scalar_sprint') || '{}'); return o.key === key ? o.best || 0 : 0; } catch (e) { return 0; } }
 function saveSprintBest(sp, sc) { if (sc <= sprintBest(sp.key)) return false; try { localStorage.setItem('scalar_sprint', JSON.stringify({ key: sp.key, best: Math.round(sc) })); } catch (e) {} return true; }
 function startSprint() { const d = today(), sp = sprintOf(d); start(sp.from, 1, 0, [], {}, { sprint: sp, lives: 1, seed: d.seed, playtest: true }); }
-const GOAL = () => CURVE[tier].goal + (loop - 1) * 6;
+// CLIMB (prototype, 2026-12-11, branch `climb`; Bob: "the gameplay is kind of boring", then "prototype A" of three
+// directions: one continuous zoom). One unbroken run, no resets, no keys, no feast, no orbs between scales:
+//   - reach the goal and you burst straight into the next scale (levelUp's seamless swap: your size on screen
+//     carries over, the old world fades out as ghosts round you, the new one fades in). ~45-60 s a scale.
+//   - hits shrink you, and below DROP_AT you FALL BACK a scale, landing DROP_TO of the way up its bar. At QUARK a
+//     fall costs a life. Your size is the stake.
+//   - the apex is a GATE: it turns up at GATE_AT of the bar. Eat it and you burst up at once and KEEP that scale's
+//     law for the run (2 at most). Or ignore it, keep feeding and outgrow it: you climb without the law.
+// `?scales` plays the old scale-by-scale game.
+const CLIMB = !/[?&]scales\b/.test(location.search);
+// ROOM TO ROAM (same day, Bob after playing the meal: "there is no sense of exploration now. you get to green things and
+// you're already at the boss fight"): the climb's speed-ups are gone (goal x.75 -> 1, growth x1.45 -> 1), the gate is at
+// .8 of the bar (was .55), and the keys are back: the first stretches of a scale end at locks whose recipe pieces you
+// go out and find (an arrow points at the nearest needed one), and the last lock is the gate: its key calls the apex.
+// (same day, Bob: "think we are growing way to fast": growth x1 -> .7 (the apex's chunks and bites stay x1), one swallow at most .08 -> .05 of the bar)
+// (same day, Bob: "think the length on the levels are a little long now. i just want the first one to feel like the
+// player is getting to know the game": growth .7 -> .9, the goal x.85, one key a scale (the gate's; QUARK none); and QUARK in the first loop is the EASY scale: growth x1.1, its goal
+// x.7 more, the hunters drowsy for 12 s, one real hunter kept, and dying there costs no life)
+const CLIMB_GOAL = .85, CLIMB_GROW = .9, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
+// THE APEX IS THE MEAL (2026-12-11, Bob, after playing the gate: "i got bigger and left the boss fight. we need to
+// rethink this and look how games have already figured this out"; he picked flOw's answer: its boss is the food, you
+// eat its appendages first). Past the gate nothing but the apex makes you bigger: food and prey only heal you back
+// up to the gate (`apexFood` marks what may grow you: its chunks, your own torn-off chunks, bites). Breaking a weak
+// point tears off a chunk to eat; once all three are gone it shrinks into prey, and eating its core climbs you.
+// Swimming away gets you nothing. One swallow is worth at most BITE_CAP of the bar (SWARM's narrow creatures carry
+// ~3x the mass for their size: the bot cleared it in 15 s on two swallows).
+const BITE_CAP = .05;
+let apexFood = false;
+const EASY = () => CLIMB && tier === 0 && loop === 1;   // the first scale: getting to know the game
+// (same day, Bob: "first level need to be longer": QUARK's shorter goal and faster growth are gone; it keeps the sleepy
+// hunters, the single hunter and the free deaths)
+// THE OMEN (same day, Bob: "the boss appears out of nowhere too. need a better introduction"). From OMEN_AT of the way
+// to the gate the apex is seen before it comes: its own body, dim and cooled like the SHADOW event, swims past on a lane
+// across your view, at the size it will arrive, each pass nearer than the last (OMEN_NEAR), a few seconds apart. It
+// can't hurt you. The first pass says SOMETHING IS WATCHING, the edge arrow shows where it is, the screen trembles
+// as it goes by; at the gate it comes in for real (spawnBoss, the arrival shot).
+const OMEN_AT = .4, OMEN_NEAR = .72, OMEN_GAP = [3.5, 6];
+let omen = null;   // { n passes so far, wait, pass: { x0, y0, dir, len, t, dur, R, seed } | null, body }
+let gateDone = false, climbT = 0;   // the apex came this scale · seconds until you burst up after eating it
+const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL : 1);
 // (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
 // so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
-const APEX_AT = 1, APEX = () => GOAL() * APEX_AT;   // the apex predator arrives at this mass (you finish the scale by eating it)
+const APEX_AT = 1, APEX = () => GOAL() * (CLIMB ? GATE_AT : APEX_AT);   // the apex predator arrives at this mass (you finish the scale by eating it)
 const rOf = m => R0 * Math.sqrt(m);
 // your swimming speed at the start of a scale (it climbs ~16% as you grow). 340 until 2026-12-10, Bob: "movement faster",
 // then "i meant my own movement faster too": the hunters went up 16% (data.js HARD.spd) and so do you.
@@ -164,8 +209,8 @@ const SWIM = 395;
 // zoom was the most punishing one in the game). You start a scale at START_M, over the life line, so the first hit
 // is a warning; and for GRACE seconds the hunters are drowsy: they don't chase or lunge unless you swim right up to them.
 // (2026-12-10, Bob: "we need to increase the difficulty": the drowsy start 7 s -> 4)
-const START_M = 1.5, GRACE = 4;
-const drowsy = () => tierT < GRACE && !boss;
+const START_M = CLIMB ? 2.2 : 1.5, GRACE = 4;   // (CLIMB: two hits from the fall line, not one)
+const drowsy = () => tierT < (EASY() ? 12 : GRACE) && !boss;
 // KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
 // levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
 // After QUARK's first pass a scale has LOCKS() locks on the way to the apex's arrival. Your growth stops at a lock until
@@ -177,11 +222,11 @@ const drowsy = () => tierT < GRACE && !boss;
 // first key, the climax after the second, and the third calls the apex (the fight has its own arc, music.js owApex).
 // Measured with test/bot.cjs against no locks (6 tiers, 6 runs each): 2 locks x1.23 to the end of the scale, 3 locks
 // x1.29 (x1.40 to the apex arriving). The bot collects a recipe in about 10 s; a person will take longer at a lock.
-let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
+let forged = 0, keyT = 0, lockSeen = 0, keyRec = null, keyHold = false;   // (keyRec: the recipe that was forged, for the header's animation)   // keys forged this scale · the caption's timer · locks you have reached (a hit that shrinks you does not take a lock back)
 // locks come in one a scale (2026-12-04, Bob: "it kinda jumps when you first scale up"): QUARK 0, NUCLEUS 1, ATOM 2, then 3
 // (2026-12-05, gameplay critique: 3 → 2. A lock stops the eating to send you hunting for pieces; two keep the shape
 // of a scale with less of that)
-const LOCKS = () => loop === 1 && tier < 2 ? tier : 2;
+const LOCKS = () => CLIMB ? (tier ? 1 : 0) : loop === 1 && tier < 2 ? tier : 2;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
@@ -193,7 +238,7 @@ const ROAM_MUSIC = .54;   // the most the score reaches before the apex (QUARK, 
 function musicAt() {
   const K = LOCKS();
   if (boss || bossDead || feast > 0) return 1;   // the fight (and the feast before it): the climax (music.js owApex has its own arc on top)
-  if (!K) return ROAM_MUSIC * clamp((P.mass - 1) / (APEX() - 1), 0, 1);
+  if (!K) return ROAM_MUSIC * clamp((P.mass - 1) / ((CLIMB ? GOAL() : APEX()) - 1), 0, 1);
   const all = forged >= K, [i0, i1] = KEY_MUSIC[K][Math.min(forged, K - 1)], a = all ? 1 : lockAt(forged), b = all ? APEX() : lockAt(forged + 1);
   return i0 + (i1 - i0) * clamp((P.mass - a) / (b - a), 0, 1);
 }
@@ -205,7 +250,7 @@ function setupTier(fade = false) {
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: START_M, r: rOf(START_M), h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
-  held = []; recipe = TIERS[tier].recipe(loop); forged = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
+  held = []; recipe = TIERS[tier].recipe(loop); omen = null; forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; surgeT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
@@ -273,7 +318,7 @@ function refill(k) { if (bossDead || popNow() >= popWant()) return; if (feast > 
 //    hunters a little too: chase speed, lunge rate, how far they notice you. Half of it on generated scales, which
 //    already run on loop 2's faster field. The HUD says so under the lives (HUNTERS +n), bright for a moment after a pick.
 const HUNT_T = 2.5, BOLD = { range: .2, cd: .2, spd: .06 }, EVO = { max: 12, spd: .015, cd: .02, range: 8 };
-const HUNT_MIN = () => boss ? (TIERS[tier].gen ? 1 : 2) : Math.min((loop === 1 && tier < 2) || TIERS[tier].gen ? 2 : 3, popWant() - 2);   // (generated scales: one fewer, and half the boldness; at full strength one in four bot runs never reached the apex)
+const HUNT_MIN = () => boss ? (TIERS[tier].gen ? 1 : 2) : EASY() ? 1 : Math.min((loop === 1 && tier < 2) || TIERS[tier].gen ? 2 : 3, popWant() - 2);   // (generated scales: one fewer, and half the boldness; at full strength one in four bot runs never reached the apex)
 const biggerNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.school && !e.brood && !e.minion && e.r > P.r * 1.05) n++; return n; };
 const bold = () => (boss ? .5 : feast > 0 || bossDead ? 0 : clamp((P.mass - START_M) / (APEX() - START_M), 0, 1)) * (TIERS[tier].gen ? .5 : 1);
 const evo = () => Math.min(EVO.max, Object.values(muts).reduce((a, b) => a + b, 0) + kept.length);
@@ -364,17 +409,22 @@ function isNeeded(type) {
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
 const GROW = .9;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77; then the gameplay critique, same day: back up to .9, since a scale is long for its content and FEAST adds a stretch before the apex); feed() applies it
-function feed(dm) { grow(dm * GROW); }
+function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? CLIMB_GROW : 1)); }   // (what the apex gives is not slowed)
+function feedApex(dm) { apexFood = true; try { feed(dm); } finally { apexFood = false; } }   // the climb: growth only the apex gives
 function grow(dm) {
   let m = P.mass + dm;
-  if (dm > 0 && boss && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
+  if (dm > 0 && CLIMB && boss) {   // the climb: past the gate only the apex feeds you, and only its core takes you up
+    const lid = apexFood || boss.prey ? GOAL() * .97 : APEX();
+    if (m > lid) { m = Math.max(P.mass, lid); if (!apexFood && capCool <= 0) { capT = 1.6; capCool = 6; } }
+  }
+  if (dm > 0 && boss && !CLIMB && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
   if (dm > 0 && feast > 0 && m > APEX() * FEAST_CAP) m = Math.max(P.mass, APEX() * FEAST_CAP);   // a feast: past the bar, up to a point
   if (dm > 0 && lockOn() && m > lockAt(forged + 1)) m = Math.max(P.mass, lockAt(forged + 1));   // a lock: no bigger until its key is forged (KEYS, above)
   P.mass = Math.max(.6, m); P.r = rOf(P.mass);
   if (lockOn() && P.mass >= lockAt(forged + 1) - .011) lockSeen = forged + 1;
 }
 // losing mass: while the apex is alive you never drop below its floor (set when it arrives)
-function shrink(dm) { const room = P.mass - Math.max(.6, boss ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
+function shrink(dm) { const room = P.mass - Math.max(.6, boss && !CLIMB ? boss.floor : 0); if (room > 0) grow(-Math.min(dm, room)); }
 const comboMult = () => 1 + .25 * Math.min(combo - 1, 12);
 function bumpCombo() { combo = comboT > 0 ? combo + 1 : 1; comboT = 1.4; return comboMult(); }
 function burst(x, y, col, n, sp, life = .6) {
@@ -450,7 +500,8 @@ addEventListener('keydown', e => {
   if (k === 'e' || k === 'q') wantBoost = true;
   if (k === 'm') { SET.music = !SET.music; Mus.setMusic(SET.music); saveSet(); }
   if (k === 'f' || k === 'j') firing = true;
-  if (k === 'n' && e.shiftKey && state === 'play' && !trans) { forged = LOCKS(); grow(GOAL() - P.mass + .01); if (feast > 0) feast = .001; else feastDone = true; }   // straight to the apex (no feast)
+  if (k === 'n' && e.shiftKey && state === 'play' && !trans && CLIMB) { if (boss) eatApex(); else { gateDone = true; grow(GOAL() - P.mass + .01); } }   // climb: straight up a scale (eating the apex if it is out)
+  else if (k === 'n' && e.shiftKey && state === 'play' && !trans) { forged = LOCKS(); grow(GOAL() - P.mass + .01); if (feast > 0) feast = .001; else feastDone = true; }   // straight to the apex (no feast)
   if (k === 'f' && e.shiftKey && state === 'play' && !trans && !boss) { forged = LOCKS(); grow(GOAL() - P.mass + .01); feastDone = false; }   // the feast, then the apex
   if (k === 'g' && e.shiftKey && state === 'play' && !trans) grow(3);
   if (k === 'l' && e.shiftKey && state === 'play' && !overT) loseLife();
@@ -494,7 +545,7 @@ addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if 
 function update(rdt) {
   T += rdt; fxDt += rdt; fxKick = Math.max(0, fxKick - rdt * 2.2);
   if (ripples.length) { for (const r of ripples) r.t += rdt; ripples = ripples.filter(r => r.t < r.dur); }
-  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
+  shake = Math.max(0, shake - rdt * 3); hurt = Math.max(0, hurt - rdt * 2); capT = Math.max(0, capT - rdt); keyT = keyHold ? keyT : Math.max(0, keyT - rdt); capCool = Math.max(0, capCool - rdt);
   if (state === 'finale') { updateFinale(rdt); return; }   // the ending: the world is frozen
   if (state === 'play' || state === 'paused' || state === 'over' || inGameMenu) bgCol = mix(bgCol, TIERS[tier].col, 1 - Math.exp(-rdt * 1.5));
   else bgCol = mix(bgCol, TIERS[Math.floor(T / 5) % NT].col, 1 - Math.exp(-rdt * 1.2));
@@ -559,7 +610,11 @@ function update(rdt) {
     }
     if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
     (b.tr || (b.tr = [])).unshift(b.x, b.y); if (b.tr.length > 16) b.tr.length = 16;   // trail: last 8 positions
-    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.wv) {   // ELECTRON PAIR: two shots twist round each other along one line
+      const w = b.wv; w.bx += b.vx * dt; w.by += b.vy * dt; w.t += dt;
+      const sp = Math.hypot(b.vx, b.vy) || 1, off = w.A * Math.sin(w.t * 26 + w.ph) * Math.min(1, w.t * 10);
+      b.x = w.bx - b.vy / sp * off; b.y = w.by + b.vx / sp * off;
+    } else { b.x += b.vx * dt; b.y += b.vy * dt; }
     if (boss && b.life > 0) {
       for (const p of boss.pts) {
         if (p.hp <= 0 || b.life <= 0 || b.hit.has(p)) continue; const [px, py] = wpPos(p);
@@ -676,7 +731,7 @@ function update(rdt) {
     if (boom) { mn.dead = true; blast(mn.x, mn.y, 230 * (P.r / R0) ** .5, .4, BOOSTS.mines.col); }
   }
   mines = mines.filter(m => !m.dead);
-  blasterT = Math.max(0, blasterT - dt);
+  blasterT = Math.max(0, blasterT - dt); surgeT = Math.max(0, surgeT - dt);
 
   // --- food
   const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw')), shy = TIERS[tier].law === 'shy' && magnet <= 0;   // law SHY FOOD: food runs from you (a magnet calms it)
@@ -706,19 +761,19 @@ function update(rdt) {
     if (d < P.r + p.r) {
       if (isNeeded(p.type)) {
         held.push({ type: p.type, a: Math.atan2(dy, dx) }); p.dead = true; bumpCombo();
-        feed(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
+        if (!CLIMB) feed(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
       }   // pieces you don't need drift through you
     }
   }
   foods = foods.filter(f => !f.dead); pieces = pieces.filter(p => !p.dead);
 
   // --- build
-  if (held.length >= recipe.length) {
+  if (recipe.length && held.length >= recipe.length) {
     const mlt = bumpCombo();
-    if (locked()) { forged++; keyT = 2.6; }   // a recipe built at a lock is its key
-    score += Math.round(150 * (tier + 1) * loop * mlt); feed(1.5);
+    if (locked()) { forged++; keyT = KEY_T; keyRec = recipe.slice(); }   // a recipe built at a lock is its key
+    score += Math.round(150 * (tier + 1) * loop * mlt); if (!CLIMB) feed(1.5);   // (CLIMB, Bob: "the keys are make it a big jump. the keys dont make you grow": a recipe only opens the lock)
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
-    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
+    burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = keyT === KEY_T ? .15 : .4; buzz(.2, .6, 150);
     held = []; recipe = TIERS[tier].recipe(loop);
   }
   held.forEach(h => { h.a += dt * 1.6; });
@@ -795,7 +850,14 @@ function update(rdt) {
   rings = rings.filter(r => (r.t += dt) < r.dur);
   topUp();
 
-  if (!boss && !bossDead && !feast && P.mass >= APEX() && forged >= LOCKS()) { if (feastDone) spawnBoss(); else startFeast(); }
+  if (CLIMB) {
+    if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX() - .011 && forged >= LOCKS()) { gateDone = true; spawnBoss(); }   // the gate
+    updateOmen(dt);
+    if (climbT > 0) { if ((climbT -= dt) <= 0) climbUp(); }
+    else if (P.mass >= GOAL() && !boss && overT <= 0) climbUp();
+    else if (P.mass < DROP_AT && overT <= 0) climbDie();
+  }
+  else if (!boss && !bossDead && !feast && P.mass >= APEX() && forged >= LOCKS()) { if (feastDone) spawnBoss(); else startFeast(); }
   if (feast > 0 && (feast -= dt) <= 0) { feast = 0; feastDone = true; if (!boss && !bossDead) spawnBoss(); }
   if (boss) updateBoss(dt);
   if (chunks.length) updateChunks(dt);
@@ -890,6 +952,11 @@ function tutDraw() {
 // Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
 let bossView = { x: 0, y: 0, vs: 1 };
 const APEX_ZOOM = .85;
+// (2026-12-11, Bob: "there is a jarring zoom happens when a thing is eating": eating the apex climbs you, levelUp keeps
+// your size on screen, and the view then pulled out to the new scale's framing over .5 s, nearly halving you on screen
+// in a blink (measured: ln VS changing 18/s at the swap, ~1.5/s after). Now that pull-out takes CAM_CLIMB, and no zoom
+// may move faster than CAM_RATE (ln VS a second: x2 in ~1 s) except a snap or the zoom between scales.)
+const CAM_CLIMB = 2.2, CAM_RATE = .7;
 const CAM_TAU = 1.3, CAM_FAST = .3;   // how long the view takes to follow your size (s) · and to frame the apex
 let camAt = 0, camSnap = false;        // (camSnap: jump to the target zoom on the next frame; frame captures)
 function bossFrame() {
@@ -945,7 +1012,7 @@ function collectBoost(b) {
 function activate(type) {
   const B = BOOSTS[type], b = { type, x: P.x, y: P.y };
   burst(P.x, P.y, B.col, 34, 320, .7); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: B.col }); Mus.power(); shake = Math.max(shake, .3); ripple(P.x, P.y, P.r * 5, 8, .6);
-  if (b.type === 'bloom') spawnFood(b.x, b.y, 60, 0, true);
+  if (b.type === 'bloom') surgeT = SURGE_T;
   if (b.type === 'magnet') magnet = 8;
   if (b.type === 'blaster') blasterT = 8;
   if (b.type === 'mines') for (let i = 0; i < 5; i++) { const a = i * TAU / 5 + rnd(-.3, .3); mines.push({ x: P.x, y: P.y, vx: Math.cos(a) * 320 + P.vx * .3, vy: Math.sin(a) * 320 + P.vy * .3, t: 0, arm: .8 }); }
@@ -1004,13 +1071,41 @@ function biteWeak(p, px, py) {
   hitWeak(p, p.max * BITE_K / BS.weakK(boss), px, py);   // (the turret's glow still multiplies a shot, not a bite)
   const a = Math.atan2(P.y - py, P.x - px); P.vx = Math.cos(a) * 700; P.vy = Math.sin(a) * 700; P.inv = Math.max(P.inv, .6);
   freeze = Math.max(freeze, .07); shake = Math.max(shake, .6); burst(px, py, COL.wht, 16, 260, .45); Mus.eat(.9); buzz(.4, .5, 110);
-  rings.push({ x: px, y: py, r: wpR() * 1.2, t: 0, dur: .5, col: COL.wht, blast: -wpR() * .6 }); feed(.25);
+  rings.push({ x: px, y: py, r: wpR() * 1.2, t: 0, dur: .5, col: COL.wht, blast: -wpR() * .6 }); feedApex(.25);
 }
 const ARRIVE_SHOT = 1.9, ARRIVE_LEAN = .75;   // seconds (real time) of the shot · how far over to the apex the camera goes (1: centred on it)
+function updateOmen(dt) {
+  if (boss || bossDead || gateDone || climbT || P.mass < 1 + (APEX() - 1) * OMEN_AT) { if (omen && omen.pass) omen.pass.t += dt; if (omen && omen.pass && omen.pass.t > omen.pass.dur) omen.pass = null; return; }
+  if (!omen) { omen = { n: 0, wait: .6, pass: null, body: [{ gen: apexBody(tier, BS.bossKind(tier)) }] }; }
+  const o = omen;
+  if (o.pass) {
+    const q = o.pass; q.t += dt;
+    const u = q.t / q.dur, x = q.x0 + Math.cos(q.dir) * q.len * u, y = q.y0 + Math.sin(q.dir) * q.len * u, d = Math.hypot(x - P.x, y - P.y);
+    if (!q.near && d < q.off * 1.15 + q.R) { q.near = true; shake = Math.max(shake, .25 + .1 * Math.min(o.n, 3)); buzz(.3, .4, 120); }
+    if (q.t >= q.dur) { o.pass = null; o.wait = rnd(OMEN_GAP[0], OMEN_GAP[1]); }
+    return;
+  }
+  if ((o.wait -= dt) > 0) return;
+  const view = Math.hypot(W, H) / 2 / VS, R = P.r * Math.sqrt(BS.ARRIVE_K);   // as big as it will arrive
+  const off = Math.max(R + P.r * 3, view * 1.05 * OMEN_NEAR ** o.n), dir = rnd(0, TAU), side = Math.random() < .5 ? 1 : -1;
+  const nx = -Math.sin(dir) * side, ny = Math.cos(dir) * side, L = view * 1.5 + R * 2, cx = P.x + nx * off, cy = P.y + ny * off;
+  o.pass = { x0: cx - Math.cos(dir) * L, y0: cy - Math.sin(dir) * L, dir, len: L * 2, t: 0, dur: 6.5, R, off, seed: rnd(0, 9) };
+  if (!o.n) { banner = 's:SOMETHING IS WATCHING'; bannerT = 2.6; }
+  o.n++;
+}
+function omenAt() { const q = omen && omen.pass; if (!q) return null; const u = q.t / q.dur; return { x: q.x0 + Math.cos(q.dir) * q.len * u, y: q.y0 + Math.sin(q.dir) * q.len * u, R: q.R, a: Math.min(1, u * 5, (1 - u) * 5) }; }
+function drawOmen() {
+  const w = omenAt(); if (!w) return;
+  const q = omen.pass, col = TIERS[tier].col, a = A * w.a;
+  const g = ctx.createRadialGradient(w.x, w.y, w.R * .2, w.x, w.y, w.R * 1.4); g.addColorStop(0, rgba(mix(col, [0, 0, 0], .5), .16 * a)); g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, w.R * 1.4, 0, TAU); ctx.fill();
+  drawForm(omen.body, w.x, w.y, w.R, T * .35, q.dir, q.seed, a * (.3 + .07 * Math.min(omen.n, 4)), [40, 40, 60], .35);   // dim and cooled: not here yet
+}
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
   banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true); ripple(boss.x, boss.y, boss.r * 5, 14, 1);
-  arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4);
+  if (CLIMB) P.inv = Math.max(P.inv, 1);   // (CLIMB, Bob: "there is a stall when you get a key": the gate's key calls the apex, and its arrival shot slowed the world and swung the camera away for 1.9 s; the omen has already shown it, so it just comes in)
+  else { arriveT = ARRIVE_SHOT; slow = Math.max(slow, 1.1); P.inv = Math.max(P.inv, ARRIVE_SHOT + .4); }
 }
 // SPITTERS (2026-12-05, Bob: "on harder levels the release shooting enemies"): on the peaks (CELL, VORTEX, GALAXY) and
 // every generated scale the apex lets out a spitter every SPIT_EVERY seconds, SPIT_MAX alive at once. They are bigger
@@ -1062,6 +1157,13 @@ function eatApex() {
   for (let i = 0; i < 4; i++) rings.push({ x: P.x, y: P.y, r: P.r * (.6 + i * .3), t: -.6 - i * .12, dur: 1.4, col: i % 2 ? COL.wht : TIERS[tier].col, blast: b.r * 2 });
   burst(b.x, b.y, COL.wht, 20, 200, .4);
   score += 3000 * (tier + 1) * loop;
+  if (CLIMB) {   // the gate: keep this scale's law and burst up in a beat
+    bossDead = 0; climbT = .9;
+    const lk = TIERS[tier].law;
+    if (LOOT.includes(lk) && !kept.includes(lk)) { kept.push(lk); if (kept.length > KEEP_MAX) kept.shift(); ruleLaws(RG); Mus.power(); evoT = 5; banner = 's:KEPT  ·  ' + lawOf(lk).name; }
+    else banner = 's:' + BOSS_NAMES[tier] + '  EATEN';
+    bannerT = 1.2;
+  }
 }
 
 // ---- chunks (direction A, "shed"): a broken weak point tears a chunk off the apex, and a hit tears one off you.
@@ -1079,7 +1181,7 @@ function updateChunks(dt) {
     const d = Math.hypot(c.x - P.x, c.y - P.y);
     if (d < P.r * 2.2 && d > 1) { const s = 300 * dt / d; c.x -= (c.x - P.x) * s; c.y -= (c.y - P.y) * s; }   // a little pull when you're close
     if (d < P.r + c.r * .4) {
-      c.dead = true; feed(c.m); Mus.eat(.8); shake = Math.max(shake, .35); buzz(.3, .4, 90);
+      c.dead = true; feedApex(c.m); Mus.eat(.8); shake = Math.max(shake, .35); buzz(.3, .4, 90);
       gulps.push({ form: null, body: c.form, ti: tier, dx: c.x - P.x, dy: c.y - P.y, r: c.r, h: c.h, seed: c.seed, t: 0, dur: .5 });
       rings.push({ x: P.x, y: P.y, r: P.r, t: -.4, dur: .8, col: COL.wht });
       score += Math.round(300 * (tier + 1) * loop);
@@ -1199,7 +1301,7 @@ function updateBoss(dt) {
 function levelUp() {
   score += 1000 * loop;
   saveBest(); scaleT0 = runT;
-  const s = R0 / P.r, oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y;
+  const s = rOf(START_M) / P.r, oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y;
   ghosts = [];
   for (const e of enemies) ghosts.push({ k: 'e', ti: oldTier, x: (e.x - ox) * s, y: (e.y - oy) * s, r: e.r * s, h: e.h, seed: e.seed, sp: e.sp });
   for (const p of pieces) ghosts.push({ k: 'p', type: p.type, x: (p.x - ox) * s, y: (p.y - oy) * s, r: p.r * s, seed: p.seed });
@@ -1211,17 +1313,57 @@ function levelUp() {
   levelScore = score; saveRun(); if (tier > unlocked && tier < NT && !noSave) { unlocked = tier; try { localStorage.setItem('scalar_unlock', String(unlocked)); } catch (e) {} }
   setupTier(true);
   P.h = morph.h;
-  VS = Math.min(oldVS * oldR / R0, K * 2.2); cam.x = cam.y = 0;
+  VS = Math.min(oldVS * oldR / P.r, K * 2.2); cam.x = cam.y = 0;
   rings.push({ x: 0, y: 0, r: R0, t: 0, dur: 1.6, col: TIERS[tier].col });
   banner = 'w:' + tier; bannerT = 2.4;
   if (wrap) { Mus.warp(); rings.push({ x: 0, y: 0, r: R0 * 2, t: 0, dur: 2.2, col: COL.wht }); } else Mus.rise();
 }
+// CLIMB: up into the next scale without a stop (GALAXY's first time is still the ending)
+function climbUp() {
+  climbT = 0;
+  if (finaleDue()) { boss = null; bBullets = []; startFinale(); return; }
+  const out = boss && !boss.prey;   // you outgrew the gate instead of eating it
+  levelUp(); P.inv = Math.max(P.inv, 1.4);
+  ripple(0, 0, P.r * 10, 16, 1); fxKick = Math.max(fxKick, .3); shake = Math.max(shake, .4); buzz(.4, .6, 180);
+  for (let i = 0; i < 3; i++) rings.push({ x: 0, y: 0, r: P.r * (1 + i * .5), t: -i * .1, dur: 1.2, col: i % 2 ? COL.wht : TIERS[tier].col, blast: 300 + i * 120 });
+  if (out) bannerT = Math.max(bannerT, 2.4);
+}
+// CLIMB: a death (same day, Bob: "have the death not send you so far back"; it dropped you a whole scale, landing
+// DROP_TO of the way up its bar). Now you stay on the scale, lose a life (not on the EASY scale) and come back at your
+// last checkpoint: the gate if the apex is out, else the last lock you forged (or the start), keys kept.
+function climbDie() {
+  if (!practice && !EASY() && lives <= 1) { loseLife(); return; }   // the last life: the run card
+  if (!practice && !EASY()) { lives--; lifeFlash = 1.4; }
+  const to = boss ? APEX() : Math.max(START_M, forged ? lockAt(forged) : START_M);
+  burst(P.x, P.y, COL.wht, 40, 420, 1); burst(P.x, P.y, TIERS[tier].col, 40, 320, .9);
+  grow(to - P.mass); P.inv = 2.5; shake = 1; freeze = .1; buzz(1, .8, 320);
+  rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: COL.wht }); ripple(P.x, P.y, P.r * 8, 14, 1);
+  banner = EASY() ? 's:AGAIN' : 'l:' + lives; bannerT = 2; saveRun();
+}
+// (unused since climbDie) CLIMB: a fall back down a scale (at QUARK, a life)
+function climbDown() {
+  if (tier === 0) { loseLife(); return; }
+  const oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y, old = enemies.slice(), oldF = foods.slice();
+  tier--; setupTier(true); gateDone = true; forged = lockSeen = LOCKS();   // no second gate (or keys) on a scale you fell into
+  grow(GOAL() * DROP_TO - P.mass); P.h = rnd(0, TAU);
+  const s = P.r / oldR;
+  ghosts = [];
+  for (const e of old) ghosts.push({ k: 'e', ti: oldTier, x: (e.x - ox) * s, y: (e.y - oy) * s, r: e.r * s, h: e.h, seed: e.seed, sp: e.sp });
+  for (const f of oldF) ghosts.push({ k: 'f', ti: oldTier, x: (f.x - ox) * s, y: (f.y - oy) * s, r: f.r * s, seed: f.seed });
+  ghostT = 1.2; morph = { from: oldTier, t: 1, h: P.h };
+  VS = Math.max(oldVS * oldR / P.r, K * .35); cam.x = cam.y = 0;
+  P.inv = 2.6; hurt = 1; shake = 1.2; freeze = .1; slow = Math.max(slow, .8); Mus.hit(); buzz(1, .8, 320);
+  ripple(0, 0, P.r * 8, 16, 1); fxKick = Math.max(fxKick, .5);
+  rings.push({ x: 0, y: 0, r: P.r * 3, t: 0, dur: 1, col: COL.wht });
+  banner = 's:FELL BACK  ·  ' + TIERS[tier].name; bannerT = 2.4;
+  levelScore = score; saveRun();
+}
 // one weapon per level. style: how it looks; homing/pierce/beam: how it behaves
 // food is ammo: shots spend a sliver of mass; Blaster makes them free, faster and harder
 function fire(a, strong) {
-  const Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense'));
-  if (!strong && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
-  fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
+  const sg = surgeT > 0, Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense')) * (sg ? 1.8 : 1);
+  if (!strong && !sg && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
+  fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig')) / (sg ? 1.6 : 1);
   Mus.weapon(Wp.snd ?? tier, strong);   // a generated weapon sounds like the hand-made one it was made from
   P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8; ruleFire(RG, a, strong);   // (SOLAR WIND)
   fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
@@ -1245,23 +1387,25 @@ function fire(a, strong) {
       if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
       else if (bodyT < L && !BS.choke(G, boss, Wp.dmg * dmgK) && BS.lastPoint(boss) && !boss.prey) G.hitWeak(BS.lastPoint(boss), Wp.dmg * dmgK * BS.LAST_K);
     }
-    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
+    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong || sg, zig: !!Wp.zig, seed: rnd(0, 99), surge: sg, sz: sc ** .4 });
     return;
   }
   for (let i = 0; i < Wp.n; i++) {
     let aa = a, ox = 0, oy = 0;
     if (Wp.spiral) aa = a + (i - (Wp.n - 1) / 2) * .22 + Math.sin(T * 9) * .15;
+    else if (Wp.weave) {}   // ELECTRON PAIR: both on the aim line; they twist (b.wv)
     else if (Wp.twin) { const side = i ? 1 : -1; ox = -Math.sin(a) * Wp.twin * side; oy = Math.cos(a) * Wp.twin * side; }
     else if (Wp.n > 1) aa = a + (i - (Wp.n - 1) / 2) * (Wp.spread / Math.max(1, Wp.n - 1)) * 2 + rnd(-.03, .03);
     else aa = a + rnd(-(Wp.spread || 0), Wp.spread || 0);
     const sp = Wp.sp * sc ** .35 * (strong ? 1.15 : 1);
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r + ox, y: P.y + Math.sin(aa) * P.r + oy, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
-      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4, spin: rnd(0, 9) });
+      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong || sg, sz: sc ** .4, spin: rnd(0, 9), surge: sg });
+    if (Wp.weave) { const b = shots[shots.length - 1]; b.wv = { bx: b.x, by: b.y, t: 0, A: Wp.weave * sc ** .4, ph: i * PI }; }
   }
-  for (let j = 0; j < mu('split'); j++) {   // split shot: extra side projectiles
+  for (let j = 0; j < mu('split') + (sg ? 2 : 0); j++) {   // split shot (and SURGE): extra side projectiles   // split shot: extra side projectiles
     const side = (j % 2 ? 1 : -1) * (.2 + .1 * (j >> 1)), aa = a + side, sp = Wp.sp * sc ** .35;
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r, y: P.y + Math.sin(aa) * P.r, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
-      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9) });
+      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9), surge: sg });
   }
 }
 function impact(x, y, a, big = 1) {
@@ -1282,7 +1426,12 @@ function hit(e) {
   for (const h of held) pieces.push({ type: h.type, x: P.x + Math.cos(h.a) * 50, y: P.y + Math.sin(h.a) * 50, vx: Math.cos(h.a) * 180, vy: Math.sin(h.a) * 180, r: 20, seed: rnd(0, 9), born: 1 });
   held = []; combo = 0;
   if (TIERS[tier].ordered) recipe = TIERS[tier].recipe(loop);
-  if (boss && P.mass <= boss.floor + .05) { if (HARD.floorLife && !SET.assist) loseLife(); else rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht }); }   // at the apex's floor: since 2026-12-03 a hit there costs a life (it used to cost nothing; still nothing with ASSIST on)
+  if (CLIMB) {   // the climb: a hit only shrinks you (a fall happens in update, below DROP_AT)
+    const m0 = P.mass; shrink(Math.max(.6, P.mass * HARD.hitK * (.7 ** mu('skin'))) * AS().loss);
+    if (boss) { boss.hits++; if (m0 - P.mass > .05) addChunk({ x: P.x, y: P.y, a: a + rnd(-.5, .5), sp: 460 * (P.r / R0) ** .35, m: (m0 - P.mass) * .7 / GROW, own: 'you' }); }
+    else for (let i = 0; i < HARD.spill; i++) { const b = rnd(0, TAU); foods.push({ x: P.x + Math.cos(b) * 40, y: P.y + Math.sin(b) * 40, vx: Math.cos(b) * 220, vy: Math.sin(b) * 220, r: 7, seed: rnd(0, 9), born: 1 }); }
+  }
+  else if (boss && P.mass <= boss.floor + .05) { if (HARD.floorLife && !SET.assist) loseLife(); else rings.push({ x: P.x, y: P.y, r: P.r * 1.2, t: 0, dur: .6, col: COL.wht }); }   // at the apex's floor: since 2026-12-03 a hit there costs a life (it used to cost nothing; still nothing with ASSIST on)
   else if (P.mass <= HARD.lifeAt) loseLife();
   else if (boss) {   // apex fight: a chunk of you tears off; get it back before it does
     const m0 = P.mass; shrink(Math.max(.6, P.mass * HARD.hitK * (.7 ** mu('skin'))) * AS().loss); boss.hits++;
@@ -1295,7 +1444,7 @@ function hit(e) {
 // a nip (a spore, a sting: src/acts.js): about half a bite, a smaller knock, and you keep what you carry; at the
 // bottom of a scale (or at the apex's floor) it is a full hit
 function nip(e) {
-  if (P.mass <= HARD.lifeAt || (boss && P.mass <= boss.floor + .05)) { hit(e); return; }
+  if (!CLIMB && (P.mass <= HARD.lifeAt || (boss && P.mass <= boss.floor + .05))) { hit(e); return; }
   P.inv = .8 * AS().inv; shake = .5; hurt = .6; freeze = .04; Mus.hit(); buzz(.5, .3, 140);
   const a = Math.atan2(P.y - e.y, P.x - e.x); P.vx += Math.cos(a) * 300; P.vy += Math.sin(a) * 300;
   burst(P.x, P.y, COL.danger, 14, 240, .45); combo = 0;
@@ -1351,7 +1500,7 @@ function flushShare() {
 addEventListener('pointerup', flushShare); addEventListener('touchend', flushShare);
 function eatEnemy(e) {
   e.dead = true; e.eatenByPlayer = true; freeze = .06; shake = .5; slow = Math.max(slow, .15);
-  const mlt = bumpCombo(); feed(e.mass * .45);
+  const mlt = bumpCombo(); feed(CLIMB ? Math.min(e.mass * .45, GOAL() * BITE_CAP) : e.mass * .45);
   LIN.ate++;
   if (e.sp) { catchSpecies(e.sp, e); wearTrait(e.sp); }
   if (e.brood && boss && !boss.prey) {   // spawner twist: its brood are its chunks; the vent it came from takes the hit
@@ -1489,6 +1638,12 @@ function tracer(b, len, width, col, a) {
     }
   }
 }
+function surgeGlow(b) {   // SURGE: a green glow round every shot
+  const c = BOOSTS.bloom.col, z = b.sz || 1, k = Math.min(1, b.life / Math.min(.3, b.max)) * A;
+  if (b.style === 'beam') { ctx.strokeStyle = rgba(c, .35 * k); ctx.lineWidth = 14 * z * R.LW; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke(); return; }
+  const rr = 18 * z, g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, rr); g.addColorStop(0, rgba(c, .55 * k)); g.addColorStop(1, rgba(c, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, rr, 0, TAU); ctx.fill();
+}
 function drawShot(b) {
   const k = Math.min(1, b.life / Math.min(.3, b.max)), col = b.col, wB = b.big ? 1.5 : 1, z = b.sz || 1, A0 = k * A;
   if (b.style === 'beam') {
@@ -1535,6 +1690,34 @@ function drawShot(b) {
     glowDot(b.x, b.y, rr * 2.4, col, A0);
     ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .8 * A0); ctx.lineWidth = 1.2 * R.LW;   // spinning energy shell
     for (let j = 0; j < 2; j++) { const s0 = T * 9 * (j ? -1 : 1) + b.spin + j * PI; ctx.beginPath(); ctx.arc(b.x, b.y, rr * (1.15 + j * .3), s0, s0 + 2.1); ctx.stroke(); }
+    return;
+  }
+  if (b.style === 'shard') {   // PRISM SHARDS: a crystal splinter along its flight, faceted, with a short bright trail
+    tracer(b, 6, 2.2 * wB, col, A0 * .7);
+    const an = Math.atan2(b.vy, b.vx), ca = Math.cos(an), sa = Math.sin(an), L = 11 * z * wB, w = 3.6 * z * wB;
+    glowDot(b.x, b.y, 10 * z * wB, col, A0 * .8);
+    ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .95 * A0); ctx.lineWidth = 1.3 * R.LW; ctx.beginPath();
+    ctx.moveTo(b.x + ca * L, b.y + sa * L); ctx.lineTo(b.x - sa * w, b.y + ca * w); ctx.lineTo(b.x - ca * L * .7, b.y - sa * L * .7); ctx.lineTo(b.x + sa * w, b.y - ca * w); ctx.closePath();
+    ctx.moveTo(b.x + ca * L, b.y + sa * L); ctx.lineTo(b.x - ca * L * .7, b.y - sa * L * .7); ctx.stroke();
+    return;
+  }
+  if (b.style === 'spark') {   // BALL LIGHTNING: a crackling ball that seeks, its trail a jagged arc
+    const tr = b.tr || [], rr = 7 * z * wB;
+    ctx.strokeStyle = rgba(col, .75 * A0); ctx.lineWidth = 1.6 * R.LW; ctx.beginPath(); ctx.moveTo(b.x, b.y);
+    for (let i = 1; i < Math.min(tr.length / 2, 8); i++) { const j = (Math.sin(T * 60 + i * 7 + b.spin * 3)) * 6 * z; ctx.lineTo(tr[i * 2] + j, tr[i * 2 + 1] - j); }
+    ctx.stroke();
+    glowDot(b.x, b.y, rr * 2.6, col, A0);
+    ctx.strokeStyle = rgba(COL.wht, .9 * A0); ctx.lineWidth = 1.1 * R.LW; ctx.beginPath();
+    for (let i = 0; i < 4; i++) { let a2 = b.spin + i * TAU / 4 + Math.sin(T * 40 + i) * .6, x = b.x, y = b.y; ctx.moveTo(x, y); for (let k = 0; k < 3; k++) { a2 += Math.sin(T * 70 + i * 3 + k) * .9; x += Math.cos(a2) * rr * .55; y += Math.sin(a2) * rr * .55; ctx.lineTo(x, y); } }
+    ctx.stroke();
+    return;
+  }
+  if (b.style === 'electron') {   // ELECTRON PAIR: a bright core in a small spinning orbit, its trail drawing the twist
+    tracer(b, 8, 2 * wB, col, A0 * .8);
+    glowDot(b.x, b.y, 9 * z * wB, col, A0);
+    const rr = 5.5 * z * wB, s0 = T * 14 + b.spin; ctx.strokeStyle = rgba(mix(col, COL.wht, .55), .85 * A0); ctx.lineWidth = 1.1 * R.LW;
+    ctx.beginPath(); ctx.ellipse(b.x, b.y, rr * 1.5, rr * .6, s0, 0, TAU); ctx.stroke();
+    glowDot(b.x, b.y, 3 * z * wB, COL.wht, A0);
     return;
   }
   if (b.style === 'rock' || b.style === 'drone' || b.style === 'star') {
@@ -1618,7 +1801,7 @@ function drawBolt(q) {
 function drawWorld(ti, playerA = 1) {
   if (lowGlow) drawGlows(ti, playerA);
   drawBackground(ti);
-  drawEvents(G, EV);
+  drawEvents(G, EV); if (ti === tier) drawOmen();
   const TI = TIERS[ti];
   if (ghostT > 0) {
     const ga = A * ease(ghostT / 1.6);
@@ -1720,6 +1903,7 @@ function drawWorld(ti, playerA = 1) {
   if (!ruleHeld(RG)) held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA * ruleAlpha();   // (CAMOUFLAGE: you fade while hidden)
   if (!lowGlow) youGlow(ctx, ti, pa);   // (2D fallback: in the glow layer)
+  if (surgeT > 0) { ctx.strokeStyle = rgba(BOOSTS.bloom.col, (.45 + .25 * Math.sin(T * 10)) * pa * Math.min(1, surgeT)); ctx.lineWidth = 2 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, -PI / 2, -PI / 2 + TAU * surgeT / SURGE_T); ctx.stroke(); }   // SURGE: a green arc of the time left
   if (blasterT > 0) { ctx.strokeStyle = rgba(BOOSTS.blaster.col, (.35 + .2 * Math.sin(T * 12)) * pa * Math.min(1, blasterT)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.85, -PI / 2, -PI / 2 + TAU * blasterT / 8); ctx.stroke(); }
   if (novaT > 0) { const k = 1 - novaT / .9; ctx.strokeStyle = rgba(BOOSTS.nova.col, .8 * pa); ctx.lineWidth = 2.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * (4 - 3 * k), 0, TAU); ctx.stroke(); }
   if (magnet > 0) { ctx.strokeStyle = rgba(COL.gold, (.25 + .15 * Math.sin(T * 10)) * pa * Math.min(1, magnet)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, 0, TAU); ctx.stroke(); }
@@ -1733,7 +1917,7 @@ function drawWorld(ti, playerA = 1) {
     asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa));
     drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
   }
-  for (const b of shots) drawShot(b);
+  for (const b of shots) { if (b.surge) surgeGlow(b); drawShot(b); }
   for (const f of fx) drawFx(f);
   for (const p of parts) {
     const k = p.life / p.max;
@@ -1823,9 +2007,9 @@ function render() {
   // of real time, so a meal makes you bigger on screen first and the view eases out after it; a hit reads the same way
   // in reverse. Framing the apex stays quick (CAM_FAST), or it would slide off screen.
   { const now = performance.now(), rdt = clamp((now - camAt) / 1000, 0, .05); camAt = now;
-    const tau = ghostT > 0 ? .5 : lerp(CAM_TAU, CAM_FAST, ease(clamp(Math.max(bossCam, arriveW), 0, 1)));
+    const tau = ghostT > 0 ? (CLIMB ? CAM_CLIMB : .5) : lerp(CAM_TAU, CAM_FAST, ease(clamp(Math.max(bossCam, arriveW), 0, 1)));
     if (camSnap) { camSnap = false; if (!zoom) VS = targetVS; }
-    else if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (1 - Math.exp(-rdt / tau)); }   // the zoom between scales drives VS itself
+    else if (!zoom && !(bossDead > 0 && zoomable())) { const v = VS + (targetVS - VS) * (1 - Math.exp(-rdt / tau)), cap = Math.exp(CAM_RATE * rdt); VS = clamp(v, VS / cap, VS * cap); } }   // the zoom between scales drives VS itself
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.scale(VS * scale, VS * scale); ctx.translate(-cam.x, -cam.y);
@@ -2032,20 +2216,27 @@ function renderHUD() {
     if (boss.ceil < need) { const x = W * clamp(boss.ceil / need, 0, 1), a = .85 + .15 * Math.sin(T * 12) * capT; ctx.fillStyle = rgba(COL.wht, a); ctx.fillRect(x - 1, 0, 2, 12); ctx.fillRect(x - 5, 10, 10, 2); }
   } else {
     // growth toward the apex's arrival, with a tick for each hunter's size (white once you have outgrown it)
-    const prog = clamp((P.mass - 1) / (APEX() - 1), 0, 1);
+    const top = CLIMB ? GOAL() : APEX(), prog = clamp((P.mass - 1) / (top - 1), 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
+    if (CLIMB) {   // the gate (a notch with a tooth while the apex is still to come) and the fall line
+      const gx = W * clamp((APEX() - 1) / (top - 1), 0, 1), dx = W * clamp((DROP_AT - 1) / (top - 1), 0, 1);
+      if (!LOCKS()) ctx.fillStyle = rgba(COL.wht, gateDone ? .25 : .9), ctx.fillRect(gx - 1, 0, 2, gateDone ? 5 : 9);   // (with locks, the last lock is the gate)
+      if (!gateDone && !LOCKS()) { ctx.beginPath(); ctx.moveTo(gx - 4, 9); ctx.lineTo(gx + 4, 9); ctx.lineTo(gx, 15); ctx.closePath(); ctx.fill(); }
+      ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(Math.max(0, dx - 1), 0, 2, 6);
+    }
     ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
     if (feast > 0) { ctx.fillStyle = rgba(COL.wht, .9); ctx.fillRect(0, 0, W * feast / FEAST_T, 5); }   // the feast running out
     for (let i = 1, K = LOCKS(); i <= K; i++) {   // the locks: a tick with a block under it, a faint tick once its key is forged
-      const x = Math.min(W - 6, W * i / K), open = forged >= i, at = !open && i === forged + 1 && locked();
+      const x = Math.min(W - 6, W * clamp((lockAt(i) - 1) / (top - 1), 0, 1)), open = forged >= i, at = !open && i === forged + 1 && locked();
       ctx.fillStyle = rgba(COL.wht, open ? .3 : at ? .75 + .25 * Math.sin(T * 9) : .9); ctx.fillRect(x - 1, 0, 2, open ? 6 : 9);
       if (!open) { ctx.fillRect(x - 4, 9, 8, 6); ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fillRect(x - 1, 11, 2, 2); }
     }
-    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (APEX() - 1); if (fm > 0 && fm < 1) { const ok = P.r > e.r * 1.08; ctx.fillStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)';
+    for (const e of enemies) { const fm = ((e.r / 1.08 / R0) ** 2 - 1) / (top - 1); if (fm > 0 && fm < 1) { const ok = P.r > e.r * 1.08; ctx.fillStyle = ok ? 'rgba(255,255,255,.6)' : 'rgba(255,60,60,.9)';
       if (SET.marks && !ok) { const x = W * fm; ctx.beginPath(); ctx.moveTo(x - 3.5, 3); ctx.lineTo(x + 3.5, 3); ctx.lineTo(x, 10); ctx.closePath(); ctx.fill(); } else ctx.fillRect(W * fm - 1, 0, 2, 7); } }   // danger marks: a hunter still bigger than you is a tooth
   }
   // off-screen arrows: the apex (red while it can eat you) and the current event
   if (boss) edgeArrow(boss.x, boss.y, boss.r, boss.prey ? TI.col : [255, 70, 60]);
+  else { const w = omenAt(); if (w && w.a > .3) edgeArrow(w.x, w.y, w.R, [255, 70, 60], 1); }   // the omen
   if (locked()) {   // at a lock: point at the nearest piece the recipe still needs
     let bp = null, bd = 1e9; for (const p of pieces) { if (p.dead || !isNeeded(p.type)) continue; const d = Math.hypot(p.x - P.x, p.y - P.y); if (d < bd) { bd = d; bp = p; } }
     if (bp) edgeArrow(bp.x, bp.y, bp.r, COL.wht, 1);
@@ -2083,7 +2274,7 @@ function renderHUD() {
   ctx.restore();
   // active boosts: tiny timer arcs after the lives
   let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
-  for (const [type, t, max] of [['magnet', magnet, 8], ['blaster', blasterT, 8]]) {
+  for (const [type, t, max] of [['magnet', magnet, 8], ['blaster', blasterT, 8], ['bloom', surgeT, SURGE_T]]) {
     if (t <= 0) continue;
     const c = BOOSTS[type].col;
     ctx.strokeStyle = rgba(c, .25); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, 38, 6, 0, TAU); ctx.stroke();
@@ -2093,7 +2284,7 @@ function renderHUD() {
   if (bannerT > 0 && banner) {
     const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), isS = banner.startsWith('s:'), isE = banner.startsWith('e:'), nL = +banner.slice(2);
     const bcol = isE ? TI.col : isS ? [255, 222, 140] : isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
-    const btxt = isE ? EVENTS[banner.slice(2)].name : isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const btxt = isE ? EVENTS[banner.slice(2)].name : isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : (BOOSTS[banner].name || banner).toUpperCase();
     const goalLine = banner === 'w:0';   // QUARK opens with the goal, not the weapon's name
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center';
@@ -2124,7 +2315,7 @@ function renderHUD() {
   }
   if (boss && state === 'play') {   // labels on the size ring: what it is at first, then PREY once it fits inside
     const [sx, sy] = toScr(boss.x, boss.y), rr = P.r / 1.08 * VS, br = boss.r * VS;
-    if (!boss.prey && capT > 0) { const [px, py] = toScr(P.x, P.y); ctx.globalAlpha = Math.min(1, capT * 2); caption('SIZE LIMIT  ·  SHOOT IT DOWN', px, py - P.r * VS - 18, .85, 9); ctx.globalAlpha = 1; }   // you hit the growth limit
+    if (!boss.prey && capT > 0) { const [px, py] = toScr(P.x, P.y); ctx.globalAlpha = Math.min(1, capT * 2); caption(CLIMB ? 'FULL  ·  ONLY THE APEX FEEDS YOU NOW' : 'SIZE LIMIT  ·  SHOOT IT DOWN', px, py - P.r * VS - 18, .85, 9); ctx.globalAlpha = 1; }   // you hit the growth limit
     if (sx > -br && sx < W + br && sy > -br && sy < H + br) {
       if (boss.prey) { ctx.globalAlpha = .8 + .2 * Math.sin(T * 9); tag('PREY', sx, sy - Math.max(rr, br) - 16, 10); ctx.globalAlpha = 1; }
       else if (boss.t > 1 && boss.t < 7) { ctx.globalAlpha = clamp(Math.min((boss.t - 1) * 3, (7 - boss.t) * 2), 0, 1); tag('YOUR SIZE', sx, sy - rr - 16, 8); ctx.globalAlpha = 1; }
@@ -2139,19 +2330,22 @@ function renderHUD() {
     if (ctx.letterSpacing !== undefined) ctx.letterSpacing = '0px';
     ctx.globalAlpha = 1; ctx.textAlign = 'right';
   }
-  // recipe as small icons, no boxes
-  const n = recipe.length, sz = 22, gap = 6, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, y0 = 12;
+  // recipe as small icons, no boxes (CLIMB: bigger, and a forged key animates here: header keys, below)
+  const n = recipe.length, sz = CLIMB ? 34 : 22, gap = CLIMB ? 10 : 6, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, y0 = 12;
+  const kf = keyT > 0 && keyRec ? 1 - keyT / KEY_T : 1;   // the forge animation's progress (1: none running)
+  if (kf < 1) headerForge(kf, sz, gap, y0, TI);
   ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  if (kf < 1) ctx.globalAlpha = ease(clamp((kf - .8) / .2, 0, 1));   // the next recipe fades in after the key
   for (let i = 0; i < n; i++) {
     const x = x0 + i * (sz + gap) + sz / 2, y = y0 + sz / 2;
     const got = TI.ordered ? i < held.length : held.filter(h => h.type === recipe[i]).length > recipe.slice(0, i).filter(r => r === recipe[i]).length;
     drawPiece(recipe[i], x, y, sz * .36, T, i, got ? 1 : locked() ? .55 + .3 * Math.sin(T * 6) : .3, .6);
     if (TI.ordered && i === held.length) { ctx.fillStyle = 'rgba(255,255,255,.8)'; ctx.fillRect(x - 5, y + sz / 2 + 2, 10, 1.5); }
   }
-  ctx.restore();
+  ctx.globalAlpha = 1; ctx.restore();
   if (feast > 0 && bannerT <= 0 && !spCard) { ctx.globalAlpha = .9; caption(`FEAST  ·  ${feastN} EATEN  ·  ${Math.ceil(feast)}`, W / 2, y0 + sz + 16, .9, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
   else if (!boss && LOCKS()) {   // the lock's caption, under the recipe
-    const K = LOCKS(), txt = keyT > 0 ? `KEY ${forged} OF ${K} FORGED` : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
+    const K = LOCKS(), txt = keyT > 0 ? (K === 1 ? 'KEY FORGED' : `KEY ${forged} OF ${K} FORGED`) : locked() ? 'LOCKED  ·  BUILD THIS TO FORGE A KEY' : null;
     if (txt) { ctx.globalAlpha = keyT > 0 ? Math.min(1, keyT * 2) : 1; caption(txt, W / 2, y0 + sz + 16, .85, 9); ctx.globalAlpha = 1; ctx.textAlign = 'right'; }
   }
   if (!zoom) scaleBar();
@@ -2168,6 +2362,33 @@ function numText(s, x, y, align = 'center') {
   const ta = ctx.textAlign; ctx.textAlign = 'center';
   [...s].forEach((c, i) => { ctx.fillText(c, cx + ws[i] / 2, y); cx += ws[i]; });
   ctx.textAlign = ta; return w;
+}
+// HEADER KEYS (2026-12-11, Bob: "there is a stall when you get a key. make the keys bigger in the header and just show
+// it animate there"). When a recipe forges a key, its pieces fly together in the header, snap into a key that flashes
+// with a ring and hangs there, then fade as the next recipe comes in; the world doesn't stop for it.
+const KEY_T = 2.6;
+function forgeKey(c, x, y, s, col, a, lw) {   // a key: a ring for the bow, a shaft, two teeth
+  c.strokeStyle = rgba(col, a); c.lineWidth = lw; c.lineCap = 'round'; c.beginPath();
+  c.arc(x - s * .42, y, s * .26, 0, TAU); c.moveTo(x - s * .16, y); c.lineTo(x + s * .55, y);
+  c.moveTo(x + s * .55, y); c.lineTo(x + s * .55, y + s * .24); c.moveTo(x + s * .32, y); c.lineTo(x + s * .32, y + s * .18); c.stroke();
+}
+function headerForge(u, sz, gap, y0, TI) {
+  const n = keyRec.length, tw = n * sz + (n - 1) * gap, x0 = W / 2 - tw / 2, cy = y0 + sz / 2;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; R.LW = 1; A = 1;
+  const g = ease(clamp(u / .3, 0, 1));   // the pieces gather
+  if (u < .36) for (let i = 0; i < n; i++) {
+    const x = lerp(x0 + i * (sz + gap) + sz / 2, W / 2, g), s = sz * .36 * (1 - .55 * g);
+    drawPiece(keyRec[i], x, cy, s, T * (1 + 6 * g), i, clamp((.36 - u) / .06, 0, 1), .6);
+  }
+  const k = clamp((u - .28) / .14, 0, 1), out = clamp((1 - u) / .25, 0, 1);   // the key snaps in, holds, fades
+  if (k > 0) {
+    const s = sz * 2 * (1 + .35 * Math.sin(PI * k) * (1 - k * .3)) * ease(k), a = out * Math.min(1, k * 2);
+    forgeKey(ctx, W / 2, cy, s, TI.col, .35 * a, 7);
+    forgeKey(ctx, W / 2, cy, s, COL.wht, a, 2.4);
+    const rr = clamp((u - .3) / .35, 0, 1);   // a ring goes out
+    if (rr > 0 && rr < 1) { ctx.strokeStyle = rgba(TI.col, (1 - rr) * .8); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, cy, sz * (.5 + 2.2 * ease(rr)), 0, TAU); ctx.stroke(); }
+  }
+  ctx.restore();
 }
 function caption(text, x, y, a = .5, size = 10, align = 'center') {
   ctx.font = `500 ${size}px ${SANS}`; ctx.textAlign = align; ctx.fillStyle = rgba(COL.wht, a);
@@ -3187,7 +3408,9 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ keyT: +keyT.toFixed(2), surge: +surgeT.toFixed(1), inv: inv.slice(), omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  keyAt: u => { if (u == null) { keyHold = false; return; } keyRec = keyRec || recipe.slice(); keyT = KEY_T * (1 - u); keyHold = true; },   // test hook: hold the header's key animation at u (0..1; null lets it go)
+  forge: () => { held = recipe.map(type => ({ type, a: 0 })); return recipe.length; },   // test hook: hold the whole recipe (it builds on the next frame)
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)

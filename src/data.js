@@ -117,7 +117,7 @@ CURVE.forEach((c, i) => harden(c, i));   // (not forEach(harden): its third argu
 
 // stored power-ups: the middle button
 export const BOOSTS = {
-  bloom:   { col: [110, 255, 150], mesh: 'skin',  from: 0, life: 18 },   // food fountain
+  bloom:   { col: [110, 255, 150], mesh: 'skin',  from: 0, life: 18, name: 'SURGE' },   // fire power for 10 s, shots glow green (it was a food fountain until 2026-12-11, Bob: "the green power up needs to be stronger fire power ... making you bigger skips sizes too")
   magnet:  { col: [255, 200, 80],  mesh: 'octa',  from: 0, life: 18 },   // pull all food in
   blaster: { col: [255, 90, 90],   mesh: 'tetra', from: 1, life: 16 },   // auto-fire; kills shatter into food
   mines:   { col: [255, 170, 60],  mesh: 'cube',  from: 2, life: 16 },   // drop 5 mines; enemies detonate them into food
@@ -163,15 +163,17 @@ export const HZ = [
 export const WEAPONS = [
   { name: 'COLOR TRIPLET', rate: .26, sp: 880, dmg: .14, n: 3, spread: .12, life: .7, style: 'bolt', cols: [COL.red, COL.grn, COL.blu] },
   { name: 'BETA STREAM',   rate: .085, sp: 1150, dmg: .1, n: 1, spread: .06, life: .55, style: 'dot', cols: [COL.cyn] },
-  { name: 'BOND LANCE',    rate: .5, beam: 560, dmg: .5, n: 1, style: 'beam', cols: [COL.org] },
+  // ATOM (2026-12-11, Bob: "the atom needs a weapon change. don't like the lazer"; it was BOND LANCE, a beam: rate .5, beam 560, dmg .5)
+  { name: 'ELECTRON PAIR', rate: .2, sp: 900, dmg: .13, n: 2, weave: 12, life: .75, style: 'electron', cols: [COL.org, [120, 220, 255]] },
   { name: 'ENZYME',        rate: .36, sp: 520, dmg: .45, n: 1, life: 1.5, style: 'orb', homing: 4, cols: [COL.vio, COL.gold] },
   { name: 'SPORE BURST',   rate: .5, sp: 760, dmg: .13, n: 6, spread: .55, life: .42, style: 'orb', cols: [COL.grn, COL.mag] },
   { name: 'CILIA DARTS',   rate: .2, sp: 1150, dmg: .2, n: 2, twin: 9, life: .6, style: 'dart', cols: [COL.cream] },
   { name: 'DRONES',        rate: .42, sp: 480, dmg: .4, n: 1, life: 2.2, style: 'drone', homing: 6, cols: [COL.tan] },
   { name: 'SPIT',          rate: .55, sp: 620, dmg: .9, n: 1, life: .8, style: 'blob', drag: .985, cols: [COL.olive] },
-  { name: 'PRISM BEAM',    rate: .42, beam: 360, dmg: .75, n: 1, style: 'beam', cols: [[120, 255, 215]] },
+  // LATTICE and VORTEX (2026-12-11, Bob: "change the other lazers too"; they were PRISM BEAM, rate .42 beam 360 dmg .75, and LIGHTNING, rate .4 beam 500 dmg .6, zigzag)
+  { name: 'PRISM SHARDS',  rate: .32, sp: 980, dmg: .24, n: 3, spread: .1, life: .6, style: 'shard', pierce: true, cols: [[120, 255, 215], [200, 255, 245]] },
   { name: 'PULSE RINGS',   rate: .7, sp: 520, dmg: .55, n: 1, life: 1.1, style: 'sonar', pierce: true, cols: [COL.serpent] },
-  { name: 'LIGHTNING',     rate: .4, beam: 500, dmg: .6, n: 1, style: 'beam', zig: true, cols: [[255, 245, 150]] },
+  { name: 'BALL LIGHTNING', rate: .26, sp: 780, dmg: .55, n: 1, life: 1.1, style: 'spark', homing: 5, cols: [[255, 245, 150]] },
   { name: 'METEOR',        rate: .8, sp: 560, dmg: 1.6, n: 1, life: 1.3, style: 'rock', cols: [COL.tan] },
   { name: 'FLARE',         rate: .6, sp: 900, dmg: .7, n: 1, life: .9, style: 'flare', pierce: true, cols: [COL.sun] },
   { name: 'STELLAR SPIRAL', rate: .32, sp: 700, dmg: .3, n: 4, spiral: true, life: .9, style: 'star', cols: [COL.wht, COL.nebula] },
