@@ -108,6 +108,12 @@ let combo = 0, comboT = 0, dust = [], vort = [], bgCol = [0, 0, 0], powerT = 0, 
 let inv = [], usePulse = 0;
 let EV = newEvents();   // level events (src/events.js): bloom, migration, shadow
 let boss = null, capT = 0, capCool = 0, wasPrey = false, bossDead = 0, bBullets = [], chunks = [], apexStat = null, hazards = [], allies = [], muts = {}, mutChoices = [];
+// SURGE (the green boost, key 'bloom'; 2026-12-11, Bob: "the green power up needs to be stronger fire power. a green glow
+// added for a duration to the bullets. making you bigger skips sizes too"): it used to pour 60 food on you at once, which
+// jumped you up the bar. Now for SURGE_T seconds your shots hit x1.8, fire x1.6 as often, two more fly out at the sides,
+// firing costs no mass, and every shot (and beam) glows green.
+const SURGE_T = 10;
+let surgeT = 0;
 let boosts = [], mines = [], blasterT = 0, novaT = 0, introduced = new Set(), bannerT = 0, banner = null;
 let tierT = 0, earlyPrey = false, noSave = false;
 // FEAST (2026-12-05, gameplay critique: "you never get to feel big": the apex used to arrive the instant the bar was full,
@@ -244,7 +250,7 @@ function setupTier(fade = false) {
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: START_M, r: rOf(START_M), h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
-  held = []; recipe = TIERS[tier].recipe(loop); omen = null; forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
+  held = []; recipe = TIERS[tier].recipe(loop); omen = null; forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; surgeT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
@@ -721,7 +727,7 @@ function update(rdt) {
     if (boom) { mn.dead = true; blast(mn.x, mn.y, 230 * (P.r / R0) ** .5, .4, BOOSTS.mines.col); }
   }
   mines = mines.filter(m => !m.dead);
-  blasterT = Math.max(0, blasterT - dt);
+  blasterT = Math.max(0, blasterT - dt); surgeT = Math.max(0, surgeT - dt);
 
   // --- food
   const magR = magnet > 0 ? 340 + P.r * 3 : P.r * 2.2 * (1 + .3 * mu('maw')), shy = TIERS[tier].law === 'shy' && magnet <= 0;   // law SHY FOOD: food runs from you (a magnet calms it)
@@ -997,7 +1003,7 @@ function collectBoost(b) {
 function activate(type) {
   const B = BOOSTS[type], b = { type, x: P.x, y: P.y };
   burst(P.x, P.y, B.col, 34, 320, .7); rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: .9, col: B.col }); Mus.power(); shake = Math.max(shake, .3); ripple(P.x, P.y, P.r * 5, 8, .6);
-  if (b.type === 'bloom') spawnFood(b.x, b.y, 60, 0, true);
+  if (b.type === 'bloom') surgeT = SURGE_T;
   if (b.type === 'magnet') magnet = 8;
   if (b.type === 'blaster') blasterT = 8;
   if (b.type === 'mines') for (let i = 0; i < 5; i++) { const a = i * TAU / 5 + rnd(-.3, .3); mines.push({ x: P.x, y: P.y, vx: Math.cos(a) * 320 + P.vx * .3, vy: Math.sin(a) * 320 + P.vy * .3, t: 0, arm: .8 }); }
@@ -1345,9 +1351,9 @@ function climbDown() {
 // one weapon per level. style: how it looks; homing/pierce/beam: how it behaves
 // food is ammo: shots spend a sliver of mass; Blaster makes them free, faster and harder
 function fire(a, strong) {
-  const Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense'));
-  if (!strong && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
-  fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig'));
+  const sg = surgeT > 0, Wp = WEAPONS[tier], sc = (P.r / R0), dmgK = (1 + .06 * P.mass) * (strong ? 1.6 : 1) * (1 + .2 * mu('dense')) * (sg ? 1.8 : 1);
+  if (!strong && !sg && P.mass > 1.3) shrink(.008 * Wp.rate * 4);
+  fireCD = Wp.rate * (strong ? .45 : 1) / (1 + .2 * mu('trig')) / (sg ? 1.6 : 1);
   Mus.weapon(Wp.snd ?? tier, strong);   // a generated weapon sounds like the hand-made one it was made from
   P.vx -= Math.cos(a) * 8; P.vy -= Math.sin(a) * 8; ruleFire(RG, a, strong);   // (SOLAR WIND)
   fx.push({ k: 'muzzle', x: P.x + Math.cos(a) * P.r * .95, y: P.y + Math.sin(a) * P.r * .95, a, col: Wp.cols[0], t: 0, dur: Wp.beam ? .16 : .1, s: sc ** .4 * (strong ? 1.35 : 1) });
@@ -1371,7 +1377,7 @@ function fire(a, strong) {
       if (hp_) { const [px, py] = wpPos(hp_); hitWeak(hp_, Wp.dmg * dmgK, px, py); }
       else if (bodyT < L && !BS.choke(G, boss, Wp.dmg * dmgK) && BS.lastPoint(boss) && !boss.prey) G.hitWeak(BS.lastPoint(boss), Wp.dmg * dmgK * BS.LAST_K);
     }
-    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong, zig: !!Wp.zig, seed: rnd(0, 99) });
+    shots.push({ style: 'beam', x: P.x, y: P.y, ex, ey, life: .14, max: .14, col: Wp.cols[0], big: strong || sg, zig: !!Wp.zig, seed: rnd(0, 99), surge: sg, sz: sc ** .4 });
     return;
   }
   for (let i = 0; i < Wp.n; i++) {
@@ -1382,12 +1388,12 @@ function fire(a, strong) {
     else aa = a + rnd(-(Wp.spread || 0), Wp.spread || 0);
     const sp = Wp.sp * sc ** .35 * (strong ? 1.15 : 1);
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r + ox, y: P.y + Math.sin(aa) * P.r + oy, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
-      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4, spin: rnd(0, 9) });
+      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong || sg, sz: sc ** .4, spin: rnd(0, 9), surge: sg });
   }
-  for (let j = 0; j < mu('split'); j++) {   // split shot: extra side projectiles
+  for (let j = 0; j < mu('split') + (sg ? 2 : 0); j++) {   // split shot (and SURGE): extra side projectiles   // split shot: extra side projectiles
     const side = (j % 2 ? 1 : -1) * (.2 + .1 * (j >> 1)), aa = a + side, sp = Wp.sp * sc ** .35;
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r, y: P.y + Math.sin(aa) * P.r, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
-      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9) });
+      life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK * .7, col: Wp.cols[0], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong, sz: sc ** .4 * .85, spin: rnd(0, 9), surge: sg });
   }
 }
 function impact(x, y, a, big = 1) {
@@ -1620,6 +1626,12 @@ function tracer(b, len, width, col, a) {
     }
   }
 }
+function surgeGlow(b) {   // SURGE: a green glow round every shot
+  const c = BOOSTS.bloom.col, z = b.sz || 1, k = Math.min(1, b.life / Math.min(.3, b.max)) * A;
+  if (b.style === 'beam') { ctx.strokeStyle = rgba(c, .35 * k); ctx.lineWidth = 14 * z * R.LW; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke(); return; }
+  const rr = 18 * z, g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, rr); g.addColorStop(0, rgba(c, .55 * k)); g.addColorStop(1, rgba(c, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(b.x, b.y, rr, 0, TAU); ctx.fill();
+}
 function drawShot(b) {
   const k = Math.min(1, b.life / Math.min(.3, b.max)), col = b.col, wB = b.big ? 1.5 : 1, z = b.sz || 1, A0 = k * A;
   if (b.style === 'beam') {
@@ -1851,6 +1863,7 @@ function drawWorld(ti, playerA = 1) {
   if (!ruleHeld(RG)) held.forEach((h, i) => { const a = h.a + i * TAU / Math.max(1, recipe.length), r = P.r + 28; drawPiece(h.type, P.x + r * Math.cos(a), P.y + r * Math.sin(a), 12, T, i, A * playerA); });
   const pa = playerA * ruleAlpha();   // (CAMOUFLAGE: you fade while hidden)
   if (!lowGlow) youGlow(ctx, ti, pa);   // (2D fallback: in the glow layer)
+  if (surgeT > 0) { ctx.strokeStyle = rgba(BOOSTS.bloom.col, (.45 + .25 * Math.sin(T * 10)) * pa * Math.min(1, surgeT)); ctx.lineWidth = 2 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, -PI / 2, -PI / 2 + TAU * surgeT / SURGE_T); ctx.stroke(); }   // SURGE: a green arc of the time left
   if (blasterT > 0) { ctx.strokeStyle = rgba(BOOSTS.blaster.col, (.35 + .2 * Math.sin(T * 12)) * pa * Math.min(1, blasterT)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.85, -PI / 2, -PI / 2 + TAU * blasterT / 8); ctx.stroke(); }
   if (novaT > 0) { const k = 1 - novaT / .9; ctx.strokeStyle = rgba(BOOSTS.nova.col, .8 * pa); ctx.lineWidth = 2.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * (4 - 3 * k), 0, TAU); ctx.stroke(); }
   if (magnet > 0) { ctx.strokeStyle = rgba(COL.gold, (.25 + .15 * Math.sin(T * 10)) * pa * Math.min(1, magnet)); ctx.lineWidth = 1.5 * R.LW; ctx.beginPath(); ctx.arc(P.x, P.y, P.r * 1.6, 0, TAU); ctx.stroke(); }
@@ -1864,7 +1877,7 @@ function drawWorld(ti, playerA = 1) {
     asHero(ti, () => drawForm(FORMS[ti], P.x, P.y, pr, T, P.h, 0, pa));
     drawTraits(LIN.traits, P.x, P.y, pr, T, P.h, pa, T);
   }
-  for (const b of shots) drawShot(b);
+  for (const b of shots) { if (b.surge) surgeGlow(b); drawShot(b); }
   for (const f of fx) drawFx(f);
   for (const p of parts) {
     const k = p.life / p.max;
@@ -2221,7 +2234,7 @@ function renderHUD() {
   ctx.restore();
   // active boosts: tiny timer arcs after the lives
   let bx = m + 6 + (practice ? 74 : LIVES * 19 + 4);
-  for (const [type, t, max] of [['magnet', magnet, 8], ['blaster', blasterT, 8]]) {
+  for (const [type, t, max] of [['magnet', magnet, 8], ['blaster', blasterT, 8], ['bloom', surgeT, SURGE_T]]) {
     if (t <= 0) continue;
     const c = BOOSTS[type].col;
     ctx.strokeStyle = rgba(c, .25); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, 38, 6, 0, TAU); ctx.stroke();
@@ -2231,7 +2244,7 @@ function renderHUD() {
   if (bannerT > 0 && banner) {
     const isW = banner.startsWith('w:'), isB = banner.startsWith('b:'), isL = banner.startsWith('l:'), isS = banner.startsWith('s:'), isE = banner.startsWith('e:'), nL = +banner.slice(2);
     const bcol = isE ? TI.col : isS ? [255, 222, 140] : isL ? COL.wht : isB ? [255, 70, 60] : isW ? WEAPONS[+banner.slice(2)].cols[0] : BOOSTS[banner].col;
-    const btxt = isE ? EVENTS[banner.slice(2)].name : isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : banner.toUpperCase();
+    const btxt = isE ? EVENTS[banner.slice(2)].name : isS ? banner.slice(2) : isL ? (nL === 1 ? 'LAST LIFE' : `${nL} LIVES LEFT`) : isB ? BOSS_NAMES[+banner.slice(2)] : isW ? WEAPONS[+banner.slice(2)].name : (BOOSTS[banner].name || banner).toUpperCase();
     const goalLine = banner === 'w:0';   // QUARK opens with the goal, not the weapon's name
     ctx.globalAlpha = clamp(Math.min(bannerT * 2, (2.4 - bannerT) * 4), 0, 1);
     ctx.textAlign = 'center';
@@ -3325,7 +3338,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ surge: +surgeT.toFixed(1), inv: inv.slice(), omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)

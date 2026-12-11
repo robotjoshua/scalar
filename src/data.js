@@ -117,7 +117,7 @@ CURVE.forEach((c, i) => harden(c, i));   // (not forEach(harden): its third argu
 
 // stored power-ups: the middle button
 export const BOOSTS = {
-  bloom:   { col: [110, 255, 150], mesh: 'skin',  from: 0, life: 18 },   // food fountain
+  bloom:   { col: [110, 255, 150], mesh: 'skin',  from: 0, life: 18, name: 'SURGE' },   // fire power for 10 s, shots glow green (it was a food fountain until 2026-12-11, Bob: "the green power up needs to be stronger fire power ... making you bigger skips sizes too")
   magnet:  { col: [255, 200, 80],  mesh: 'octa',  from: 0, life: 18 },   // pull all food in
   blaster: { col: [255, 90, 90],   mesh: 'tetra', from: 1, life: 16 },   // auto-fire; kills shatter into food
   mines:   { col: [255, 170, 60],  mesh: 'cube',  from: 2, life: 16 },   // drop 5 mines; enemies detonate them into food
