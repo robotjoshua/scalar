@@ -738,7 +738,7 @@ function update(rdt) {
     if (d < P.r + p.r) {
       if (isNeeded(p.type)) {
         held.push({ type: p.type, a: Math.atan2(dy, dx) }); p.dead = true; bumpCombo();
-        feed(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
+        if (!CLIMB) feed(.05); burst(p.x, p.y, PIECE[p.type].col, 10, 160, .45); Mus.pickup(combo + 2);
       }   // pieces you don't need drift through you
     }
   }
@@ -748,7 +748,7 @@ function update(rdt) {
   if (recipe.length && held.length >= recipe.length) {
     const mlt = bumpCombo();
     if (locked()) { forged++; keyT = 2.6; }   // a recipe built at a lock is its key
-    score += Math.round(150 * (tier + 1) * loop * mlt); feed(1.5);
+    score += Math.round(150 * (tier + 1) * loop * mlt); if (!CLIMB) feed(1.5);   // (CLIMB, Bob: "the keys are make it a big jump. the keys dont make you grow": a recipe only opens the lock)
     rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: TIERS[tier].col, prod: true });
     burst(P.x, P.y, TIERS[tier].col, 40, 320, .9); Mus.build(); shake = .4; buzz(.2, .6, 150);
     held = []; recipe = TIERS[tier].recipe(loop);
