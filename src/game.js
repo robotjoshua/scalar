@@ -948,6 +948,11 @@ function tutDraw() {
 // Portrait and landscape each fit their own axes, so a boss above you uses a phone's height.
 let bossView = { x: 0, y: 0, vs: 1 };
 const APEX_ZOOM = .85;
+// (2026-12-11, Bob: "there is a jarring zoom happens when a thing is eating": eating the apex climbs you, levelUp keeps
+// your size on screen, and the view then pulled out to the new scale's framing over .5 s, nearly halving you on screen
+// in a blink (measured: ln VS changing 18/s at the swap, ~1.5/s after). Now that pull-out takes CAM_CLIMB, and no zoom
+// may move faster than CAM_RATE (ln VS a second: x2 in ~1 s) except a snap or the zoom between scales.)
+const CAM_CLIMB = 2.2, CAM_RATE = .7;
 const CAM_TAU = 1.3, CAM_FAST = .3;   // how long the view takes to follow your size (s) · and to frame the apex
 let camAt = 0, camSnap = false;        // (camSnap: jump to the target zoom on the next frame; frame captures)
 function bossFrame() {
@@ -1967,9 +1972,9 @@ function render() {
   // of real time, so a meal makes you bigger on screen first and the view eases out after it; a hit reads the same way
   // in reverse. Framing the apex stays quick (CAM_FAST), or it would slide off screen.
   { const now = performance.now(), rdt = clamp((now - camAt) / 1000, 0, .05); camAt = now;
-    const tau = ghostT > 0 ? .5 : lerp(CAM_TAU, CAM_FAST, ease(clamp(Math.max(bossCam, arriveW), 0, 1)));
+    const tau = ghostT > 0 ? (CLIMB ? CAM_CLIMB : .5) : lerp(CAM_TAU, CAM_FAST, ease(clamp(Math.max(bossCam, arriveW), 0, 1)));
     if (camSnap) { camSnap = false; if (!zoom) VS = targetVS; }
-    else if (!zoom && !(bossDead > 0 && zoomable())) VS += (targetVS - VS) * (1 - Math.exp(-rdt / tau)); }   // the zoom between scales drives VS itself
+    else if (!zoom && !(bossDead > 0 && zoomable())) { const v = VS + (targetVS - VS) * (1 - Math.exp(-rdt / tau)), cap = Math.exp(CAM_RATE * rdt); VS = clamp(v, VS / cap, VS * cap); } }   // the zoom between scales drives VS itself
   const sk = SET.shake ? shake : 0, sx = (Math.random() - .5) * sk * 14, sy = (Math.random() - .5) * sk * 14;
   ctx.save();
   ctx.translate(W / 2 + sx, H / 2 + sy); ctx.scale(VS * scale, VS * scale); ctx.translate(-cam.x, -cam.y);
