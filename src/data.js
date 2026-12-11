@@ -163,7 +163,8 @@ export const HZ = [
 export const WEAPONS = [
   { name: 'COLOR TRIPLET', rate: .26, sp: 880, dmg: .14, n: 3, spread: .12, life: .7, style: 'bolt', cols: [COL.red, COL.grn, COL.blu] },
   { name: 'BETA STREAM',   rate: .085, sp: 1150, dmg: .1, n: 1, spread: .06, life: .55, style: 'dot', cols: [COL.cyn] },
-  { name: 'BOND LANCE',    rate: .5, beam: 560, dmg: .5, n: 1, style: 'beam', cols: [COL.org] },
+  // ATOM (2026-12-11, Bob: "the atom needs a weapon change. don't like the lazer"; it was BOND LANCE, a beam: rate .5, beam 560, dmg .5)
+  { name: 'ELECTRON PAIR', rate: .2, sp: 900, dmg: .13, n: 2, weave: 12, life: .75, style: 'electron', cols: [COL.org, [120, 220, 255]] },
   { name: 'ENZYME',        rate: .36, sp: 520, dmg: .45, n: 1, life: 1.5, style: 'orb', homing: 4, cols: [COL.vio, COL.gold] },
   { name: 'SPORE BURST',   rate: .5, sp: 760, dmg: .13, n: 6, spread: .55, life: .42, style: 'orb', cols: [COL.grn, COL.mag] },
   { name: 'CILIA DARTS',   rate: .2, sp: 1150, dmg: .2, n: 2, twin: 9, life: .6, style: 'dart', cols: [COL.cream] },

@@ -610,7 +610,11 @@ function update(rdt) {
     }
     if (b.drag !== 1) { b.vx *= b.drag; b.vy *= b.drag; }
     (b.tr || (b.tr = [])).unshift(b.x, b.y); if (b.tr.length > 16) b.tr.length = 16;   // trail: last 8 positions
-    b.x += b.vx * dt; b.y += b.vy * dt;
+    if (b.wv) {   // ELECTRON PAIR: two shots twist round each other along one line
+      const w = b.wv; w.bx += b.vx * dt; w.by += b.vy * dt; w.t += dt;
+      const sp = Math.hypot(b.vx, b.vy) || 1, off = w.A * Math.sin(w.t * 26 + w.ph) * Math.min(1, w.t * 10);
+      b.x = w.bx - b.vy / sp * off; b.y = w.by + b.vx / sp * off;
+    } else { b.x += b.vx * dt; b.y += b.vy * dt; }
     if (boss && b.life > 0) {
       for (const p of boss.pts) {
         if (p.hp <= 0 || b.life <= 0 || b.hit.has(p)) continue; const [px, py] = wpPos(p);
@@ -1389,12 +1393,14 @@ function fire(a, strong) {
   for (let i = 0; i < Wp.n; i++) {
     let aa = a, ox = 0, oy = 0;
     if (Wp.spiral) aa = a + (i - (Wp.n - 1) / 2) * .22 + Math.sin(T * 9) * .15;
+    else if (Wp.weave) {}   // ELECTRON PAIR: both on the aim line; they twist (b.wv)
     else if (Wp.twin) { const side = i ? 1 : -1; ox = -Math.sin(a) * Wp.twin * side; oy = Math.cos(a) * Wp.twin * side; }
     else if (Wp.n > 1) aa = a + (i - (Wp.n - 1) / 2) * (Wp.spread / Math.max(1, Wp.n - 1)) * 2 + rnd(-.03, .03);
     else aa = a + rnd(-(Wp.spread || 0), Wp.spread || 0);
     const sp = Wp.sp * sc ** .35 * (strong ? 1.15 : 1);
     shots.push({ style: Wp.style, x: P.x + Math.cos(aa) * P.r + ox, y: P.y + Math.sin(aa) * P.r + oy, vx: Math.cos(aa) * sp + P.vx * .35, vy: Math.sin(aa) * sp + P.vy * .35,
       life: Wp.life, max: Wp.life, dmg: Wp.dmg * dmgK, col: Wp.cols[i % Wp.cols.length], homing: Wp.homing || 0, pierce: !!Wp.pierce, drag: Wp.drag || 1, hit: new Set(), big: strong || sg, sz: sc ** .4, spin: rnd(0, 9), surge: sg });
+    if (Wp.weave) { const b = shots[shots.length - 1]; b.wv = { bx: b.x, by: b.y, t: 0, A: Wp.weave * sc ** .4, ph: i * PI }; }
   }
   for (let j = 0; j < mu('split') + (sg ? 2 : 0); j++) {   // split shot (and SURGE): extra side projectiles   // split shot: extra side projectiles
     const side = (j % 2 ? 1 : -1) * (.2 + .1 * (j >> 1)), aa = a + side, sp = Wp.sp * sc ** .35;
@@ -1684,6 +1690,14 @@ function drawShot(b) {
     glowDot(b.x, b.y, rr * 2.4, col, A0);
     ctx.strokeStyle = rgba(mix(col, COL.wht, .5), .8 * A0); ctx.lineWidth = 1.2 * R.LW;   // spinning energy shell
     for (let j = 0; j < 2; j++) { const s0 = T * 9 * (j ? -1 : 1) + b.spin + j * PI; ctx.beginPath(); ctx.arc(b.x, b.y, rr * (1.15 + j * .3), s0, s0 + 2.1); ctx.stroke(); }
+    return;
+  }
+  if (b.style === 'electron') {   // ELECTRON PAIR: a bright core in a small spinning orbit, its trail drawing the twist
+    tracer(b, 8, 2 * wB, col, A0 * .8);
+    glowDot(b.x, b.y, 9 * z * wB, col, A0);
+    const rr = 5.5 * z * wB, s0 = T * 14 + b.spin; ctx.strokeStyle = rgba(mix(col, COL.wht, .55), .85 * A0); ctx.lineWidth = 1.1 * R.LW;
+    ctx.beginPath(); ctx.ellipse(b.x, b.y, rr * 1.5, rr * .6, s0, 0, TAU); ctx.stroke();
+    glowDot(b.x, b.y, 3 * z * wB, COL.wht, A0);
     return;
   }
   if (b.style === 'rock' || b.style === 'drone' || b.style === 'star') {
