@@ -9,7 +9,7 @@ import { Mus } from './audio/music.js';
 import { createGfx } from './engine/gl.js';
 import { createPad, BTN } from './input/pad.js';
 import * as BS from './boss.js';
-import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName } from './render/species.js';
+import { speciesFor, drawSpecies, makeSpecies, hash, drawTraits, lineageName, apexBody } from './render/species.js';
 import { ruleReset, ruleDash, ruleSteer, ruleInput, ruleUpdate, ruleDraw, ruleHeld, ruleAlpha, ruleFire, ruleShot, ruleMouth, ruleSeen, ruleAte, lawOf, ruleLaws, LOOT, KEEP_MAX } from './rules.js';
 import { newLineage, gainTrait, packLineage, unpackLineage } from './lineage.js';
 import { loadBook, record, entryOf, isCaught, sorted as bookList, stats as bookStats } from './book.js';
@@ -180,8 +180,17 @@ const CLIMB_GOAL = .85, CLIMB_GROW = .9, GATE_AT = .8, DROP_AT = 1.05, DROP_TO =
 const BITE_CAP = .05;
 let apexFood = false;
 const EASY = () => CLIMB && tier === 0 && loop === 1;   // the first scale: getting to know the game
+// (same day, Bob: "first level need to be longer": QUARK's shorter goal and faster growth are gone; it keeps the sleepy
+// hunters, the single hunter and the free deaths)
+// THE OMEN (same day, Bob: "the boss appears out of nowhere too. need a better introduction"). From OMEN_AT of the way
+// to the gate the apex is seen before it comes: its own body, dim and cooled like the SHADOW event, swims past on a lane
+// across your view, at the size it will arrive, each pass nearer than the last (OMEN_NEAR), a few seconds apart. It
+// can't hurt you. The first pass says SOMETHING IS WATCHING, the edge arrow shows where it is, the screen trembles
+// as it goes by; at the gate it comes in for real (spawnBoss, the arrival shot).
+const OMEN_AT = .4, OMEN_NEAR = .72, OMEN_GAP = [3.5, 6];
+let omen = null;   // { n passes so far, wait, pass: { x0, y0, dir, len, t, dur, R, seed } | null, body }
 let gateDone = false, climbT = 0;   // the apex came this scale · seconds until you burst up after eating it
-const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL * (tier === 0 && loop === 1 ? .7 : 1) : 1);   // (EASY: a shorter first scale)
+const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL : 1);
 // (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
 // so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
 const APEX_AT = 1, APEX = () => GOAL() * (CLIMB ? GATE_AT : APEX_AT);   // the apex predator arrives at this mass (you finish the scale by eating it)
@@ -235,7 +244,7 @@ function setupTier(fade = false) {
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: START_M, r: rOf(START_M), h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
-  held = []; recipe = TIERS[tier].recipe(loop); forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
+  held = []; recipe = TIERS[tier].recipe(loop); omen = null; forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
@@ -394,7 +403,7 @@ function isNeeded(type) {
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
 const GROW = .9;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77; then the gameplay critique, same day: back up to .9, since a scale is long for its content and FEAST adds a stretch before the apex); feed() applies it
-function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? (EASY() ? 1.1 : CLIMB_GROW) : 1)); }   // (what the apex gives is not slowed)
+function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? CLIMB_GROW : 1)); }   // (what the apex gives is not slowed)
 function feedApex(dm) { apexFood = true; try { feed(dm); } finally { apexFood = false; } }   // the climb: growth only the apex gives
 function grow(dm) {
   let m = P.mass + dm;
@@ -833,6 +842,7 @@ function update(rdt) {
 
   if (CLIMB) {
     if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX() - .011 && forged >= LOCKS()) { gateDone = true; spawnBoss(); }   // the gate
+    updateOmen(dt);
     if (climbT > 0) { if ((climbT -= dt) <= 0) climbUp(); }
     else if (P.mass >= GOAL() && !boss && overT <= 0) climbUp();
     else if (P.mass < DROP_AT && overT <= 0) climbDie();
@@ -1049,6 +1059,33 @@ function biteWeak(p, px, py) {
   rings.push({ x: px, y: py, r: wpR() * 1.2, t: 0, dur: .5, col: COL.wht, blast: -wpR() * .6 }); feedApex(.25);
 }
 const ARRIVE_SHOT = 1.9, ARRIVE_LEAN = .75;   // seconds (real time) of the shot · how far over to the apex the camera goes (1: centred on it)
+function updateOmen(dt) {
+  if (boss || bossDead || gateDone || climbT || P.mass < 1 + (APEX() - 1) * OMEN_AT) { if (omen && omen.pass) omen.pass.t += dt; if (omen && omen.pass && omen.pass.t > omen.pass.dur) omen.pass = null; return; }
+  if (!omen) { omen = { n: 0, wait: .6, pass: null, body: [{ gen: apexBody(tier, BS.bossKind(tier)) }] }; }
+  const o = omen;
+  if (o.pass) {
+    const q = o.pass; q.t += dt;
+    const u = q.t / q.dur, x = q.x0 + Math.cos(q.dir) * q.len * u, y = q.y0 + Math.sin(q.dir) * q.len * u, d = Math.hypot(x - P.x, y - P.y);
+    if (!q.near && d < q.off * 1.15 + q.R) { q.near = true; shake = Math.max(shake, .25 + .1 * Math.min(o.n, 3)); buzz(.3, .4, 120); }
+    if (q.t >= q.dur) { o.pass = null; o.wait = rnd(OMEN_GAP[0], OMEN_GAP[1]); }
+    return;
+  }
+  if ((o.wait -= dt) > 0) return;
+  const view = Math.hypot(W, H) / 2 / VS, R = P.r * Math.sqrt(BS.ARRIVE_K);   // as big as it will arrive
+  const off = Math.max(R + P.r * 3, view * 1.05 * OMEN_NEAR ** o.n), dir = rnd(0, TAU), side = Math.random() < .5 ? 1 : -1;
+  const nx = -Math.sin(dir) * side, ny = Math.cos(dir) * side, L = view * 1.5 + R * 2, cx = P.x + nx * off, cy = P.y + ny * off;
+  o.pass = { x0: cx - Math.cos(dir) * L, y0: cy - Math.sin(dir) * L, dir, len: L * 2, t: 0, dur: 6.5, R, off, seed: rnd(0, 9) };
+  if (!o.n) { banner = 's:SOMETHING IS WATCHING'; bannerT = 2.6; }
+  o.n++;
+}
+function omenAt() { const q = omen && omen.pass; if (!q) return null; const u = q.t / q.dur; return { x: q.x0 + Math.cos(q.dir) * q.len * u, y: q.y0 + Math.sin(q.dir) * q.len * u, R: q.R, a: Math.min(1, u * 5, (1 - u) * 5) }; }
+function drawOmen() {
+  const w = omenAt(); if (!w) return;
+  const q = omen.pass, col = TIERS[tier].col, a = A * w.a;
+  const g = ctx.createRadialGradient(w.x, w.y, w.R * .2, w.x, w.y, w.R * 1.4); g.addColorStop(0, rgba(mix(col, [0, 0, 0], .5), .16 * a)); g.addColorStop(1, rgba(col, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, w.R * 1.4, 0, TAU); ctx.fill();
+  drawForm(omen.body, w.x, w.y, w.R, T * .35, q.dir, q.seed, a * (.3 + .07 * Math.min(omen.n, 4)), [40, 40, 60], .35);   // dim and cooled: not here yet
+}
 function spawnBoss() {
   boss = BS.makeBoss(G, LAND);
   banner = 'b:' + tier; bannerT = 2.6; shake = .6; Mus.rise(); Mus.boss(true); ripple(boss.x, boss.y, boss.r * 5, 14, 1);
@@ -1712,7 +1749,7 @@ function drawBolt(q) {
 function drawWorld(ti, playerA = 1) {
   if (lowGlow) drawGlows(ti, playerA);
   drawBackground(ti);
-  drawEvents(G, EV);
+  drawEvents(G, EV); if (ti === tier) drawOmen();
   const TI = TIERS[ti];
   if (ghostT > 0) {
     const ga = A * ease(ghostT / 1.6);
@@ -2146,6 +2183,7 @@ function renderHUD() {
   }
   // off-screen arrows: the apex (red while it can eat you) and the current event
   if (boss) edgeArrow(boss.x, boss.y, boss.r, boss.prey ? TI.col : [255, 70, 60]);
+  else { const w = omenAt(); if (w && w.a > .3) edgeArrow(w.x, w.y, w.R, [255, 70, 60], 1); }   // the omen
   if (locked()) {   // at a lock: point at the nearest piece the recipe still needs
     let bp = null, bd = 1e9; for (const p of pieces) { if (p.dead || !isNeeded(p.type)) continue; const d = Math.hypot(p.x - P.x, p.y - P.y); if (d < bd) { bd = d; bp = p; } }
     if (bp) edgeArrow(bp.x, bp.y, bp.r, COL.wht, 1);
@@ -3287,7 +3325,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
   clock: t => { if (t !== undefined) T = t; return T; },   // test hook: set the clock (title frame strips, with slowmo(0))
   daily: () => ({ today: today(), stats: dailyStats(), run: loadDailyRun(), on: daily && daily.key, seed: runSeed, card: runCard && runCard.text, gen: (ensureScale(NT + 2), TIERS.slice(NT, NT + 3).map(t => `${t.name} ${t.boss} ${t.law || '-'}`)) }), startDaily: () => startDaily(), shareCard: () => runCard && runCard.cv ? runCard.cv.toDataURL('image/png') : null, over: () => { lives = 1; loseLife(); }, open: st => go(st), lin: (n = 6, seed = 7) => { LIN = newLineage(); for (let i = 0; i < n; i++) gainTrait(LIN, makeSpecies(hash(seed, i), Math.min(tier + (i % 3), TIERS.length - 2)), timeScale < .5 ? T - 9 : T + i * .2); return LIN.traits.map(t => t.limb + ':' + t.slot); }, linInfo: () => ({ n: LIN.traits.length, log: LIN.log.length, ate: LIN.ate, apex: LIN.apex, slots: LIN.traits.map(t => t.limb + ':' + t.slot) }), gulps: () => gulps.map(g => +(g.t / g.dur).toFixed(2)), slowmo: v => { timeScale = v; }, eatNear: () => { const e = enemies.find(e => !e.dead && e.sp) || enemies.find(e => !e.dead); if (!e) return false; e.x = P.x + P.r * 2.8; e.y = P.y - P.r * 1.4; e.r = P.r * .75; eatEnemy(e); return true; }, // test hook: eat one from a set spot
   eatSp: () => { const e = enemies.find(e => e.sp && !e.dead && !isCaught(book, e.sp)); if (e) eatEnemy(e); return !!e; }, // test hook: eat the next uncaught species
-  dbg: () => ({ feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
+  dbg: () => ({ omen: omen && { n: omen.n, pass: !!omen.pass, at: omenAt() }, feast: +feast.toFixed(1), feastN, kept: kept.slice(), hunt: P ? { bigger: biggerNow(), min: HUNT_MIN(), bold: +bold().toFixed(2), evo: evo() } : null, sprint: sprint && `${sprint.from}-${sprint.to}`, style: apexStat && apexStat.style, en: enemies.length, food: foods.length, parts: parts.length, allies: allies.length, haz: hazards.length, pieces: pieces.length, bb: bBullets.length, fx: fx.length, shots: shots.length, rings: rings.length, gulps: gulps.length, boss: boss ? boss.kind + ':' + boss.ph : null, spit: enemies.filter(e => e.minion && !e.dead).length, spores: ACTS.S.spores.length, arrive: +arriveW.toFixed(2), VS: +VS.toFixed(3), follow: P ? +(K * clamp((R0 / P.r) ** .62, .26, 1)).toFixed(3) : 0, pr: P ? +(P.r * VS).toFixed(1) : 0, br: boss ? +(boss.r * VS).toFixed(1) : 0, ev: EV.cur ? EV.cur.k + ':' + EV.cur.t.toFixed(1) : null, evNext: +EV.next.toFixed(1), apex: boss ? { m: +boss.mass.toFixed(1), floor: +boss.floor.toFixed(1), prey: boss.prey, you: +P.mass.toFixed(1) } : null }),
   event: k => { if (state === 'play' && P) startEvent(G, EV, k); return EV.cur ? EV.cur.k : null; },   // test hook: start an event now (bloom / migration / shadow)
   finale: t => { if (state !== 'finale' && P) startFinale(); if (fin && t !== undefined) fin.t = t; return fin ? { t: +fin.t.toFixed(2), ready: fin.t >= FIN.READY } : null; },   // test hook: start the ending (or jump its clock to t)
   breakApex: () => { if (boss) for (const p of boss.pts) hitWeak(p, 999, P.x, P.y); return !!boss; },   // test hook: break every weak point (it shrinks to its smallest)
