@@ -162,10 +162,15 @@ function startSprint() { const d = today(), sp = sprintOf(d); start(sp.from, 1, 
 // `?scales` plays the old scale-by-scale game.
 const CLIMB = !/[?&]scales\b/.test(location.search);
 const CLIMB_GOAL = .75, CLIMB_GROW = 1.45, GATE_AT = .55, DROP_AT = 1.05, DROP_TO = .45;
-// while the gate is alive you grow at GATE_SLOW (it competes for the food), so outgrowing it is the slow road and
-// eating it the fast one; one swallow is worth at most BITE_CAP of the bar (SWARM's narrow creatures carry ~3x the
-// mass for their size, and the bot cleared it in 15 s on two swallows)
-const GATE_SLOW = .7, BITE_CAP = .08;
+// THE APEX IS THE MEAL (2026-12-11, Bob, after playing the gate: "i got bigger and left the boss fight. we need to
+// rethink this and look how games have already figured this out"; he picked flOw's answer: its boss is the food, you
+// eat its appendages first). Past the gate nothing but the apex makes you bigger: food and prey only heal you back
+// up to the gate (`apexFood` marks what may grow you: its chunks, your own torn-off chunks, bites). Breaking a weak
+// point tears off a chunk to eat; once all three are gone it shrinks into prey, and eating its core climbs you.
+// Swimming away gets you nothing. One swallow is worth at most BITE_CAP of the bar (SWARM's narrow creatures carry
+// ~3x the mass for their size: the bot cleared it in 15 s on two swallows).
+const BITE_CAP = .08;
+let apexFood = false;
 let gateDone = false, climbT = 0;   // the apex came this scale · seconds until you burst up after eating it
 const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL : 1);
 // (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
@@ -381,9 +386,14 @@ function isNeeded(type) {
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
 const GROW = .9;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77; then the gameplay critique, same day: back up to .9, since a scale is long for its content and FEAST adds a stretch before the apex); feed() applies it
-function feed(dm) { grow(dm * GROW * (CLIMB ? CLIMB_GROW * (boss && !boss.prey ? GATE_SLOW : 1) : 1)); }
+function feed(dm) { grow(dm * GROW * (CLIMB ? CLIMB_GROW : 1)); }
+function feedApex(dm) { apexFood = true; try { feed(dm); } finally { apexFood = false; } }   // the climb: growth only the apex gives
 function grow(dm) {
   let m = P.mass + dm;
+  if (dm > 0 && CLIMB && boss) {   // the climb: past the gate only the apex feeds you, and only its core takes you up
+    const lid = apexFood || boss.prey ? GOAL() * .97 : APEX();
+    if (m > lid) { m = Math.max(P.mass, lid); if (!apexFood && capCool <= 0) { capT = 1.6; capCool = 6; } }
+  }
   if (dm > 0 && boss && !CLIMB && m > boss.ceil) { m = Math.max(P.mass, boss.ceil); if (capCool <= 0) { capT = 1.6; capCool = 8; } }   // the apex's growth limit (boss.js CAP_K): shoot it down, don't outgrow it
   if (dm > 0 && feast > 0 && m > APEX() * FEAST_CAP) m = Math.max(P.mass, APEX() * FEAST_CAP);   // a feast: past the bar, up to a point
   if (dm > 0 && lockOn() && m > lockAt(forged + 1)) m = Math.max(P.mass, lockAt(forged + 1));   // a lock: no bigger until its key is forged (KEYS, above)
@@ -467,7 +477,7 @@ addEventListener('keydown', e => {
   if (k === 'e' || k === 'q') wantBoost = true;
   if (k === 'm') { SET.music = !SET.music; Mus.setMusic(SET.music); saveSet(); }
   if (k === 'f' || k === 'j') firing = true;
-  if (k === 'n' && e.shiftKey && state === 'play' && !trans && CLIMB) grow(GOAL() - P.mass + .01);   // climb: straight up a scale
+  if (k === 'n' && e.shiftKey && state === 'play' && !trans && CLIMB) { if (boss) eatApex(); else { gateDone = true; grow(GOAL() - P.mass + .01); } }   // climb: straight up a scale (eating the apex if it is out)
   else if (k === 'n' && e.shiftKey && state === 'play' && !trans) { forged = LOCKS(); grow(GOAL() - P.mass + .01); if (feast > 0) feast = .001; else feastDone = true; }   // straight to the apex (no feast)
   if (k === 'f' && e.shiftKey && state === 'play' && !trans && !boss) { forged = LOCKS(); grow(GOAL() - P.mass + .01); feastDone = false; }   // the feast, then the apex
   if (k === 'g' && e.shiftKey && state === 'play' && !trans) grow(3);
@@ -816,7 +826,7 @@ function update(rdt) {
   if (CLIMB) {
     if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX()) { gateDone = true; spawnBoss(); }   // the gate
     if (climbT > 0) { if ((climbT -= dt) <= 0) climbUp(); }
-    else if (P.mass >= GOAL() && overT <= 0) climbUp();
+    else if (P.mass >= GOAL() && !boss && overT <= 0) climbUp();
     else if (P.mass < DROP_AT && overT <= 0) climbDown();
   }
   else if (!boss && !bossDead && !feast && P.mass >= APEX() && forged >= LOCKS()) { if (feastDone) spawnBoss(); else startFeast(); }
@@ -1028,7 +1038,7 @@ function biteWeak(p, px, py) {
   hitWeak(p, p.max * BITE_K / BS.weakK(boss), px, py);   // (the turret's glow still multiplies a shot, not a bite)
   const a = Math.atan2(P.y - py, P.x - px); P.vx = Math.cos(a) * 700; P.vy = Math.sin(a) * 700; P.inv = Math.max(P.inv, .6);
   freeze = Math.max(freeze, .07); shake = Math.max(shake, .6); burst(px, py, COL.wht, 16, 260, .45); Mus.eat(.9); buzz(.4, .5, 110);
-  rings.push({ x: px, y: py, r: wpR() * 1.2, t: 0, dur: .5, col: COL.wht, blast: -wpR() * .6 }); feed(.25);
+  rings.push({ x: px, y: py, r: wpR() * 1.2, t: 0, dur: .5, col: COL.wht, blast: -wpR() * .6 }); feedApex(.25);
 }
 const ARRIVE_SHOT = 1.9, ARRIVE_LEAN = .75;   // seconds (real time) of the shot · how far over to the apex the camera goes (1: centred on it)
 function spawnBoss() {
@@ -1110,7 +1120,7 @@ function updateChunks(dt) {
     const d = Math.hypot(c.x - P.x, c.y - P.y);
     if (d < P.r * 2.2 && d > 1) { const s = 300 * dt / d; c.x -= (c.x - P.x) * s; c.y -= (c.y - P.y) * s; }   // a little pull when you're close
     if (d < P.r + c.r * .4) {
-      c.dead = true; feed(c.m); Mus.eat(.8); shake = Math.max(shake, .35); buzz(.3, .4, 90);
+      c.dead = true; feedApex(c.m); Mus.eat(.8); shake = Math.max(shake, .35); buzz(.3, .4, 90);
       gulps.push({ form: null, body: c.form, ti: tier, dx: c.x - P.x, dy: c.y - P.y, r: c.r, h: c.h, seed: c.seed, t: 0, dur: .5 });
       rings.push({ x: P.x, y: P.y, r: P.r, t: -.4, dur: .8, col: COL.wht });
       score += Math.round(300 * (tier + 1) * loop);
@@ -2194,7 +2204,7 @@ function renderHUD() {
   }
   if (boss && state === 'play') {   // labels on the size ring: what it is at first, then PREY once it fits inside
     const [sx, sy] = toScr(boss.x, boss.y), rr = P.r / 1.08 * VS, br = boss.r * VS;
-    if (!boss.prey && capT > 0) { const [px, py] = toScr(P.x, P.y); ctx.globalAlpha = Math.min(1, capT * 2); caption('SIZE LIMIT  ·  SHOOT IT DOWN', px, py - P.r * VS - 18, .85, 9); ctx.globalAlpha = 1; }   // you hit the growth limit
+    if (!boss.prey && capT > 0) { const [px, py] = toScr(P.x, P.y); ctx.globalAlpha = Math.min(1, capT * 2); caption(CLIMB ? 'FULL  ·  ONLY THE APEX FEEDS YOU NOW' : 'SIZE LIMIT  ·  SHOOT IT DOWN', px, py - P.r * VS - 18, .85, 9); ctx.globalAlpha = 1; }   // you hit the growth limit
     if (sx > -br && sx < W + br && sy > -br && sy < H + br) {
       if (boss.prey) { ctx.globalAlpha = .8 + .2 * Math.sin(T * 9); tag('PREY', sx, sy - Math.max(rr, br) - 16, 10); ctx.globalAlpha = 1; }
       else if (boss.t > 1 && boss.t < 7) { ctx.globalAlpha = clamp(Math.min((boss.t - 1) * 3, (7 - boss.t) * 2), 0, 1); tag('YOUR SIZE', sx, sy - rr - 16, 8); ctx.globalAlpha = 1; }
