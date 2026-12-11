@@ -161,7 +161,11 @@ function startSprint() { const d = today(), sp = sprintOf(d); start(sp.from, 1, 
 //     law for the run (2 at most). Or ignore it, keep feeding and outgrow it: you climb without the law.
 // `?scales` plays the old scale-by-scale game.
 const CLIMB = !/[?&]scales\b/.test(location.search);
-const CLIMB_GOAL = .75, CLIMB_GROW = 1.45, GATE_AT = .55, DROP_AT = 1.05, DROP_TO = .45;
+// ROOM TO ROAM (same day, Bob after playing the meal: "there is no sense of exploration now. you get to green things and
+// you're already at the boss fight"): the climb's speed-ups are gone (goal x.75 -> 1, growth x1.45 -> 1), the gate is at
+// .8 of the bar (was .55), and the keys are back: the first stretches of a scale end at locks whose recipe pieces you
+// go out and find (an arrow points at the nearest needed one), and the last lock is the gate: its key calls the apex.
+const CLIMB_GOAL = 1, CLIMB_GROW = 1, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
 // THE APEX IS THE MEAL (2026-12-11, Bob, after playing the gate: "i got bigger and left the boss fight. we need to
 // rethink this and look how games have already figured this out"; he picked flOw's answer: its boss is the food, you
 // eat its appendages first). Past the gate nothing but the apex makes you bigger: food and prey only heal you back
@@ -202,7 +206,7 @@ let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the capti
 // locks come in one a scale (2026-12-04, Bob: "it kinda jumps when you first scale up"): QUARK 0, NUCLEUS 1, ATOM 2, then 3
 // (2026-12-05, gameplay critique: 3 → 2. A lock stops the eating to send you hunting for pieces; two keep the shape
 // of a scale with less of that)
-const LOCKS = () => CLIMB ? 0 : loop === 1 && tier < 2 ? tier : 2;
+const LOCKS = () => loop === 1 && tier < 2 ? tier : 2;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
@@ -226,7 +230,7 @@ function setupTier(fade = false) {
   wsCap = 0;   // a new scale may draw lighter: let the resolution climb back
   P = { x: 0, y: 0, vx: 0, vy: 0, mass: START_M, r: rOf(START_M), h: -PI / 2, inv: 1.6, dash: 0 }; bossCam = 0; arriveT = arriveW = 0;
   cam.x = cam.y = 0;
-  held = []; recipe = CLIMB ? [] : TIERS[tier].recipe(loop); forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
+  held = []; recipe = TIERS[tier].recipe(loop); forged = 0; gateDone = false; climbT = 0; keyT = 0; lockSeen = 0; flipped = false; combo = 0; power = null; powerT = 6; magnet = 0; boosts = []; mines = []; blasterT = 0; novaT = 0;
   foods = []; pieces = []; enemies = []; parts = []; rings = [];
   species = speciesFor(runSeed, tier, loop, loop > 1 ? SPECIES_PER_SCALE : 1);
   const C = CURVE[tier], ne = C.ne + (loop - 1);
@@ -338,7 +342,6 @@ function topUp(initial = false) {
   const TI = TIERS[tier];
   const wantFood = Math.round(Math.max(45, 90 - (loop - 1) * 10) * FOOD_K);
   while (wantFood - foods.length >= 4) foodTrail(wantFood - foods.length, initial, initial && !foods.length);
-  if (CLIMB) return;   // no recipes in the climb
   const need = {}; for (const ty of recipe) need[ty] = (need[ty] || 0) + 1;
   for (const ty in need) { let have = pieces.filter(p => p.type === ty).length; while (have++ < 2) addPiece(ty, initial); }
   while (pieces.length < 12 + loop * 2) addPiece(TI.pieces[Math.random() * TI.pieces.length | 0], initial);
@@ -824,7 +827,7 @@ function update(rdt) {
   topUp();
 
   if (CLIMB) {
-    if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX()) { gateDone = true; spawnBoss(); }   // the gate
+    if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX() - .011 && forged >= LOCKS()) { gateDone = true; spawnBoss(); }   // the gate
     if (climbT > 0) { if ((climbT -= dt) <= 0) climbUp(); }
     else if (P.mass >= GOAL() && !boss && overT <= 0) climbUp();
     else if (P.mass < DROP_AT && overT <= 0) climbDown();
@@ -1271,7 +1274,7 @@ function climbUp() {
 function climbDown() {
   if (tier === 0) { loseLife(); return; }
   const oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y, old = enemies.slice(), oldF = foods.slice();
-  tier--; setupTier(true); gateDone = true;   // no second gate on a scale you fell into
+  tier--; setupTier(true); gateDone = true; forged = lockSeen = LOCKS();   // no second gate (or keys) on a scale you fell into
   grow(GOAL() * DROP_TO - P.mass); P.h = rnd(0, TAU);
   const s = P.r / oldR;
   ghosts = [];
@@ -2110,14 +2113,14 @@ function renderHUD() {
     ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(0, 0, W, 3);
     if (CLIMB) {   // the gate (a notch with a tooth while the apex is still to come) and the fall line
       const gx = W * clamp((APEX() - 1) / (top - 1), 0, 1), dx = W * clamp((DROP_AT - 1) / (top - 1), 0, 1);
-      ctx.fillStyle = rgba(COL.wht, gateDone ? .25 : .9); ctx.fillRect(gx - 1, 0, 2, gateDone ? 5 : 9);
-      if (!gateDone) { ctx.beginPath(); ctx.moveTo(gx - 4, 9); ctx.lineTo(gx + 4, 9); ctx.lineTo(gx, 15); ctx.closePath(); ctx.fill(); }
+      if (!LOCKS()) ctx.fillStyle = rgba(COL.wht, gateDone ? .25 : .9), ctx.fillRect(gx - 1, 0, 2, gateDone ? 5 : 9);   // (with locks, the last lock is the gate)
+      if (!gateDone && !LOCKS()) { ctx.beginPath(); ctx.moveTo(gx - 4, 9); ctx.lineTo(gx + 4, 9); ctx.lineTo(gx, 15); ctx.closePath(); ctx.fill(); }
       ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(Math.max(0, dx - 1), 0, 2, 6);
     }
     ctx.fillStyle = rgba(TI.col, 1); ctx.fillRect(0, 0, W * prog, 3);
     if (feast > 0) { ctx.fillStyle = rgba(COL.wht, .9); ctx.fillRect(0, 0, W * feast / FEAST_T, 5); }   // the feast running out
     for (let i = 1, K = LOCKS(); i <= K; i++) {   // the locks: a tick with a block under it, a faint tick once its key is forged
-      const x = Math.min(W - 6, W * i / K), open = forged >= i, at = !open && i === forged + 1 && locked();
+      const x = Math.min(W - 6, W * clamp((lockAt(i) - 1) / (top - 1), 0, 1)), open = forged >= i, at = !open && i === forged + 1 && locked();
       ctx.fillStyle = rgba(COL.wht, open ? .3 : at ? .75 + .25 * Math.sin(T * 9) : .9); ctx.fillRect(x - 1, 0, 2, open ? 6 : 9);
       if (!open) { ctx.fillRect(x - 4, 9, 8, 6); ctx.fillStyle = 'rgba(0,0,0,.85)'; ctx.fillRect(x - 1, 11, 2, 2); }
     }
