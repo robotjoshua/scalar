@@ -166,7 +166,10 @@ const CLIMB = !/[?&]scales\b/.test(location.search);
 // .8 of the bar (was .55), and the keys are back: the first stretches of a scale end at locks whose recipe pieces you
 // go out and find (an arrow points at the nearest needed one), and the last lock is the gate: its key calls the apex.
 // (same day, Bob: "think we are growing way to fast": growth x1 -> .7 (the apex's chunks and bites stay x1), one swallow at most .08 -> .05 of the bar)
-const CLIMB_GOAL = 1, CLIMB_GROW = .7, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
+// (same day, Bob: "think the length on the levels are a little long now. i just want the first one to feel like the
+// player is getting to know the game": growth .7 -> .9, the goal x.85, one key a scale (the gate's; QUARK none); and QUARK in the first loop is the EASY scale: growth x1.1, its goal
+// x.7 more, the hunters drowsy for 12 s, one real hunter kept, and dying there costs no life)
+const CLIMB_GOAL = .85, CLIMB_GROW = .9, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .45;
 // THE APEX IS THE MEAL (2026-12-11, Bob, after playing the gate: "i got bigger and left the boss fight. we need to
 // rethink this and look how games have already figured this out"; he picked flOw's answer: its boss is the food, you
 // eat its appendages first). Past the gate nothing but the apex makes you bigger: food and prey only heal you back
@@ -176,8 +179,9 @@ const CLIMB_GOAL = 1, CLIMB_GROW = .7, GATE_AT = .8, DROP_AT = 1.05, DROP_TO = .
 // ~3x the mass for their size: the bot cleared it in 15 s on two swallows).
 const BITE_CAP = .05;
 let apexFood = false;
+const EASY = () => CLIMB && tier === 0 && loop === 1;   // the first scale: getting to know the game
 let gateDone = false, climbT = 0;   // the apex came this scale · seconds until you burst up after eating it
-const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL : 1);
+const GOAL = () => (CURVE[tier].goal + (loop - 1) * 6) * (CLIMB ? CLIMB_GOAL * (tier === 0 && loop === 1 ? .7 : 1) : 1);   // (EASY: a shorter first scale)
 // (2026-12-05, Bob: "you have to earn to get bigger ... you have to get full growth before the boss appears": .6 -> 1,
 // so the whole growth bar is the way to the apex, and the three keys are spread over all of it)
 const APEX_AT = 1, APEX = () => GOAL() * (CLIMB ? GATE_AT : APEX_AT);   // the apex predator arrives at this mass (you finish the scale by eating it)
@@ -191,7 +195,7 @@ const SWIM = 395;
 // is a warning; and for GRACE seconds the hunters are drowsy: they don't chase or lunge unless you swim right up to them.
 // (2026-12-10, Bob: "we need to increase the difficulty": the drowsy start 7 s -> 4)
 const START_M = CLIMB ? 2.2 : 1.5, GRACE = 4;   // (CLIMB: two hits from the fall line, not one)
-const drowsy = () => tierT < GRACE && !boss;
+const drowsy = () => tierT < (EASY() ? 12 : GRACE) && !boss;
 // KEYS (2026-12-03, Bob: "after a the frist level, scale up is super fast. can we slow that down a bit ... make the game
 // levels feels longer. like make keys that open up the leveling"; he picked "Recipes forge keys" and "about 1.5x").
 // After QUARK's first pass a scale has LOCKS() locks on the way to the apex's arrival. Your growth stops at a lock until
@@ -207,7 +211,7 @@ let forged = 0, keyT = 0, lockSeen = 0;   // keys forged this scale · the capti
 // locks come in one a scale (2026-12-04, Bob: "it kinda jumps when you first scale up"): QUARK 0, NUCLEUS 1, ATOM 2, then 3
 // (2026-12-05, gameplay critique: 3 → 2. A lock stops the eating to send you hunting for pieces; two keep the shape
 // of a scale with less of that)
-const LOCKS = () => loop === 1 && tier < 2 ? tier : 2;
+const LOCKS = () => CLIMB ? (tier ? 1 : 0) : loop === 1 && tier < 2 ? tier : 2;
 const lockAt = i => i >= LOCKS() ? APEX() : 1 + (APEX() - 1) * i / LOCKS();   // the mass at lock i (1..LOCKS()); lockAt(0) is where you start
 const lockOn = () => !boss && !bossDead && forged < LOCKS();   // a lock is still ahead
 const locked = () => lockOn() && lockSeen > forged;   // you have reached it and its key is not forged yet
@@ -299,7 +303,7 @@ function refill(k) { if (bossDead || popNow() >= popWant()) return; if (feast > 
 //    hunters a little too: chase speed, lunge rate, how far they notice you. Half of it on generated scales, which
 //    already run on loop 2's faster field. The HUD says so under the lives (HUNTERS +n), bright for a moment after a pick.
 const HUNT_T = 2.5, BOLD = { range: .2, cd: .2, spd: .06 }, EVO = { max: 12, spd: .015, cd: .02, range: 8 };
-const HUNT_MIN = () => boss ? (TIERS[tier].gen ? 1 : 2) : Math.min((loop === 1 && tier < 2) || TIERS[tier].gen ? 2 : 3, popWant() - 2);   // (generated scales: one fewer, and half the boldness; at full strength one in four bot runs never reached the apex)
+const HUNT_MIN = () => boss ? (TIERS[tier].gen ? 1 : 2) : EASY() ? 1 : Math.min((loop === 1 && tier < 2) || TIERS[tier].gen ? 2 : 3, popWant() - 2);   // (generated scales: one fewer, and half the boldness; at full strength one in four bot runs never reached the apex)
 const biggerNow = () => { let n = 0; for (const e of enemies) if (!e.dead && !e.school && !e.brood && !e.minion && e.r > P.r * 1.05) n++; return n; };
 const bold = () => (boss ? .5 : feast > 0 || bossDead ? 0 : clamp((P.mass - START_M) / (APEX() - START_M), 0, 1)) * (TIERS[tier].gen ? .5 : 1);
 const evo = () => Math.min(EVO.max, Object.values(muts).reduce((a, b) => a + b, 0) + kept.length);
@@ -390,7 +394,7 @@ function isNeeded(type) {
   return held.filter(h => h.type === type).length < recipe.filter(r => r === type).length;
 }
 const GROW = .9;   // what eating is worth (2026-12-02, Bob: "make our growth slightly slower, let's not rush": .85; 2026-12-05, "make the growth slower too. just a little bit": .77; then the gameplay critique, same day: back up to .9, since a scale is long for its content and FEAST adds a stretch before the apex); feed() applies it
-function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? CLIMB_GROW : 1)); }   // (what the apex gives is not slowed)
+function feed(dm) { grow(dm * GROW * (CLIMB && !apexFood ? (EASY() ? 1.1 : CLIMB_GROW) : 1)); }   // (what the apex gives is not slowed)
 function feedApex(dm) { apexFood = true; try { feed(dm); } finally { apexFood = false; } }   // the climb: growth only the apex gives
 function grow(dm) {
   let m = P.mass + dm;
@@ -831,7 +835,7 @@ function update(rdt) {
     if (!boss && !bossDead && !gateDone && !climbT && P.mass >= APEX() - .011 && forged >= LOCKS()) { gateDone = true; spawnBoss(); }   // the gate
     if (climbT > 0) { if ((climbT -= dt) <= 0) climbUp(); }
     else if (P.mass >= GOAL() && !boss && overT <= 0) climbUp();
-    else if (P.mass < DROP_AT && overT <= 0) climbDown();
+    else if (P.mass < DROP_AT && overT <= 0) climbDie();
   }
   else if (!boss && !bossDead && !feast && P.mass >= APEX() && forged >= LOCKS()) { if (feastDone) spawnBoss(); else startFeast(); }
   if (feast > 0 && (feast -= dt) <= 0) { feast = 0; feastDone = true; if (!boss && !bossDead) spawnBoss(); }
@@ -1271,7 +1275,19 @@ function climbUp() {
   for (let i = 0; i < 3; i++) rings.push({ x: 0, y: 0, r: P.r * (1 + i * .5), t: -i * .1, dur: 1.2, col: i % 2 ? COL.wht : TIERS[tier].col, blast: 300 + i * 120 });
   if (out) bannerT = Math.max(bannerT, 2.4);
 }
-// CLIMB: a fall back down a scale (at QUARK, a life)
+// CLIMB: a death (same day, Bob: "have the death not send you so far back"; it dropped you a whole scale, landing
+// DROP_TO of the way up its bar). Now you stay on the scale, lose a life (not on the EASY scale) and come back at your
+// last checkpoint: the gate if the apex is out, else the last lock you forged (or the start), keys kept.
+function climbDie() {
+  if (!practice && !EASY() && lives <= 1) { loseLife(); return; }   // the last life: the run card
+  if (!practice && !EASY()) { lives--; lifeFlash = 1.4; }
+  const to = boss ? APEX() : Math.max(START_M, forged ? lockAt(forged) : START_M);
+  burst(P.x, P.y, COL.wht, 40, 420, 1); burst(P.x, P.y, TIERS[tier].col, 40, 320, .9);
+  grow(to - P.mass); P.inv = 2.5; shake = 1; freeze = .1; buzz(1, .8, 320);
+  rings.push({ x: P.x, y: P.y, r: P.r, t: 0, dur: 1.2, col: COL.wht }); ripple(P.x, P.y, P.r * 8, 14, 1);
+  banner = EASY() ? 's:AGAIN' : 'l:' + lives; bannerT = 2; saveRun();
+}
+// (unused since climbDie) CLIMB: a fall back down a scale (at QUARK, a life)
 function climbDown() {
   if (tier === 0) { loseLife(); return; }
   const oldTier = tier, oldVS = VS, oldR = P.r, ox = P.x, oy = P.y, old = enemies.slice(), oldF = foods.slice();
