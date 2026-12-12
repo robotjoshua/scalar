@@ -101,7 +101,7 @@ export const CURVE = [
   { goal: 20, ne: 5,  lo: 3,   hi: 10, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1, hz: 4 },  // NUCLEUS
   { goal: 29, ne: 5,  lo: 3.5, hi: 12, spd: .97, lunge: 2.0, cd: 4.0, grav: 1,   prey: 0 },         // ATOM
   { goal: 30, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // PROTEIN
-  { goal: 35, ne: 9,  lo: 4.5, hi: 18, spd: 1.12, lunge: 2.6, cd: 2.6, grav: 1,  prey: 0, peak: 1 }, // CELL      peak 1
+  { goal: 35, ne: 6,  lo: 4.5, hi: 18, spd: 1.12, lunge: 2.6, cd: 2.6, grav: 1,  prey: 0, peak: 1 }, // CELL      peak 1 (ne 9 until 2026-12-11, Bob: "the amount of enemies on cell is CRAZY": 10-12 on the field, all bigger than you)
   { goal: 28, ne: 5,  lo: 4,   hi: 12, spd: .92, lunge: 1.9, cd: 4.2, grav: 1,   prey: 1 },         // XENOBOT   breather
   { goal: 38, ne: 6,  lo: 4,   hi: 14, spd: 1,   lunge: 2.1, cd: 3.8, grav: 1,   prey: 0 },         // SWARM
   { goal: 35, ne: 7,  lo: 4.5, hi: 15, spd: 1.02, lunge: 2.2, cd: 3.6, grav: 1,  prey: 0 },         // ORGANISM

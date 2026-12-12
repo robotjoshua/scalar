@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR tissue</title>
+<style>html,body{margin:0;background:#000;color:#999;font:12px sans-serif} canvas{display:block}</style></head>
+<body><canvas id="c"></canvas><div id="o"></div>
+<script type="module">
+// tissue (D3) on a plain canvas 2D context, the iPhone path: species and apexes at 40, 70, 110 and 200 px;
+// ?off draws without it (the cost line compares)
+import { TIERS } from '../src/data.js';
+import { R } from '../src/render/forms.js';
+import { speciesFor, drawSpecies, apexBody } from '../src/render/species.js';
+const q = new URLSearchParams(location.search), run = +(q.get('run') || 11);
+const rows = [speciesFor(run, 3, 2, 3)[0], speciesFor(run, 7, 2, 3)[1], speciesFor(run, 9, 2, 3)[2], apexBody(4, TIERS[4].boss), apexBody(10, TIERS[10].boss)];
+const SZ = [40, 70, 110, 200], CW = 470, RH = 440, c = document.getElementById('c'), x = c.getContext('2d');
+c.width = CW * SZ.length; c.height = RH * rows.length;
+x.fillStyle = '#020306'; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = 'lighter'; x.lineCap = 'round';
+R.ctx = x; R.LW = 1; R.noTissue = q.has('off');
+const T = +(q.get('t') || 2.35);
+rows.forEach((g, j) => SZ.forEach((r, i) => drawSpecies(g, CW * i + CW / 2, RH * j + RH / 2, r, T, -.6, 3)));
+// cost: 200 draws of the 110 px apex and species, plain canvas, with a 1-px read to flush
+const m = document.createElement('canvas'); m.width = 400; m.height = 400; const y = m.getContext('2d'); y.globalCompositeOperation = 'lighter'; R.ctx = y;
+const time = g => { const t0 = performance.now(); for (let k = 0; k < 200; k++) drawSpecies(g, 200, 200, 110, k * .02, -.6, 3); y.getImageData(0, 0, 1, 1); return (performance.now() - t0) / 200; };
+time(rows[0]); window.cost = rows.map(time);
+document.getElementById('o').textContent = 'ms per draw at 110 px: ' + window.cost.map(v => v.toFixed(2)).join(' / ');
+window.ready = true;
+</script></body></html>

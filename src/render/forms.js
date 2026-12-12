@@ -7,9 +7,19 @@ import { MESH, mat } from '../geom/meshes.js';
 
 // shared draw state: the active context and the line-width compensation for the camera zoom
 export const R = { ctx: null, LW: 1 };
+// R.mo: an extra turn in world space laid over a creature's own (2026-12-11, Bob: "give the enemy characters more 3D
+// motions as they move around"): rolls about its heading when it banks into a turn, pitches when it lunges. Set by the
+// caller round one draw (game.js enemy loop), null otherwise. motionMat(h, roll, pitch) builds it.
+R.mo = null;
+export function motionMat(h, roll, pitch) {
+  const rot = (ax, ay, th) => { const c = Math.cos(th), s = Math.sin(th), k = 1 - c; return [c + ax * ax * k, ax * ay * k, ay * s, ax * ay * k, c + ay * ay * k, -ax * s, -ay * s, ax * s, c]; };
+  const ch = Math.cos(h), sh = Math.sin(h);
+  return mul3(rot(-sh, ch, pitch), rot(ch, sh, roll));
+}
 export const newPath = () => (R.ctx.newPath ? R.ctx.newPath() : new Path2D());
 // (u, v, z) around a centre -> screen, through rotation m with a little perspective (z toward the viewer)
 function projector(m, x, y, r) {
+  if (R.mo) m = mul3(R.mo, m);
   return (u, v, z) => { const Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z / r, -2, 2) * .16); return [x + (m[0] * u + m[1] * v + m[2] * z) * q, y + (m[3] * u + m[4] * v + m[5] * z) * q, Z / r]; };
 }
 
@@ -73,14 +83,21 @@ export const CUSTOM = {
   amoeba(x, y, r, t, h, a, tk) {
     if (a <= .01) return;
     const vio = tk ? mix(COL.vio, COL.danger, tk) : COL.vio, gold = tk ? mix(COL.gold, COL.danger, tk) : COL.gold, pink = [255, 140, 210];
-    const pods = [0, 1, 2, 3].map(k => [k * 1.62 + Math.sin(t * .31 + k * 2.1) * .6 + h * .3, Math.max(0, Math.sin(t * .72 + k * 1.9)) ** 1.5]);
-    const rad = (th, lag = 0) => {
-      let v = 1 + .1 * Math.sin(3 * th + (t - lag) * .9) + .07 * Math.sin(5 * th - (t - lag) * 1.3 + 1) + .04 * Math.sin(8 * th + (t - lag) * 2.1);
-      for (const [ph, ext] of pods) { const d = angDiff(th, ph); v += .42 * ext * Math.exp(-d * d / .07); }
+    // wobble (2026-12-11, Bob: "can the shape of the amoeba wobble more?"): bigger, quicker lobes, longer
+    // pseudopods and a slow squash-and-stretch of the whole body (was .1/.07/.04 at .9/1.3/2.1, pods .42)
+    // the shape is laid out in the heading's frame (Bob: "and rotate with direction"), so its lobes and pods
+    // turn as it turns; pod 0 leans forward and the squash stretches it along its way
+    const pods = [0, 1, 2, 3].map(k => [k * 1.62 + Math.sin(t * .38 + k * 2.1) * (k ? .7 : .3), Math.max(0, Math.sin(t * .88 + k * 1.9)) ** 1.5]);
+    const sq = .05 + .06 * Math.sin(t * 1.4), sqA = 0;
+    const rad = (th0, lag = 0) => {
+      const tl = t - lag, th = th0 - h;
+      let v = 1 + .13 * Math.sin(3 * th + tl * 1.1) + .09 * Math.sin(5 * th - tl * 1.6 + 1) + .05 * Math.sin(8 * th + tl * 2.4) + .05 * Math.sin(2 * th - tl * 1 + 2)
+        + sq * Math.cos(2 * (th - sqA));
+      for (const [ph, ext] of pods) { const d = angDiff(th, ph); v += .5 * ext * Math.exp(-d * d / .075); }
       return v;
     };
     // a soft dome that rocks slowly: the membrane is the rim, inner layers sit higher, so they slide against it
-    const m = mat(.62 + .3 * Math.sin(t * .37 + 1), .45 * Math.sin(t * .29), 0), dome = k => r * .6 * Math.sqrt(Math.max(0, 1 - k * k));
+    const m0 = mat(.62 + .3 * Math.sin(t * .37 + 1), .45 * Math.sin(t * .29), 0), m = R.mo ? mul3(R.mo, m0) : m0, dome = k => r * .6 * Math.sqrt(Math.max(0, 1 - k * k));
     const pj = (u, v, z) => { const Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z / r, -2, 2) * .16); return [x + (m[0] * u + m[1] * v + m[2] * z) * q, y + (m[3] * u + m[4] * v + m[5] * z) * q]; };
     const path = (k, lag) => { const p = newPath(), z = dome(k); for (let i = 0; i <= 72; i++) { const th = i / 72 * TAU, rr = r * k * rad(th, lag), [px, py] = pj(Math.cos(th) * rr, Math.sin(th) * rr, z); i ? p.lineTo(px, py) : p.moveTo(px, py); } p.closePath(); return p; };
     const outer = path(1, 0), small = r / R.LW < 46;
@@ -165,7 +182,7 @@ export const CUSTOM = {
     const ctx = R.ctx, LW = R.LW, col = tk ? mix(COL.olive, COL.danger, tk) : COL.olive;
     const tip = tk ? mix(COL.gold, COL.danger, tk) : COL.gold, pale = mix(col, [255, 255, 255], .45);
     const beat = .5 + .5 * Math.sin(t * 2.1), open = .35 + .65 * beat * beat;
-    const m = mat(.95 + .12 * Math.sin(t * .6), .25 * Math.sin(t * .45), h + PI / 2 + t * .15);
+    let m = mat(.95 + .12 * Math.sin(t * .6), .25 * Math.sin(t * .45), h + PI / 2 + t * .15); if (R.mo) m = mul3(R.mo, m);
     const pr = (X, Y, Z, out) => {
       const tx = m[0] * X + m[1] * Y + m[2] * Z, ty = m[3] * X + m[4] * Y + m[5] * Z, tz = m[6] * X + m[7] * Y + m[8] * Z;
       const q = 1 / (1 - clamp(tz, -2, 2) * .16); out[0] = x + tx * r * q; out[1] = y + ty * r * q; out[2] = tz; return out;
@@ -224,7 +241,7 @@ export const CUSTOM = {
     if (a <= .01) return;
     const ctx = R.ctx, LW = R.LW, small = r / LW < 30;
     const cols = [COL.red, COL.grn, COL.blu].map(c => tk ? mix(c, COL.danger, tk) : c);
-    const m = mat(.55 + .25 * Math.sin(t * .5), t * .6, h + t * .25);
+    let m = mat(.55 + .25 * Math.sin(t * .5), t * .6, h + t * .25); if (R.mo) m = mul3(R.mo, m);
     const N = small ? 48 : 72, P = [0, 0, 0];
     const ring = (i, th, ph) => {   // ring i: an ellipse in one of three perpendicular planes, rippling
       const n = 5 + i, amp = .045 + .02 * Math.sin(t * 1.3 + i * 2), w = amp * Math.sin(n * th + i) * Math.cos(t * (6 + i * 1.7) + ph);
@@ -383,6 +400,7 @@ export function drawForm(layers, x, y, r, t, h, seed, a = 1, tint = null, tk = 0
     else if (L.mode === 'spin') m = mat(.85 + .1 * Math.sin(t * .4 + seed), .25, t * .35 + seed);
     else if (L.mode === 'disk') m = mat(1.05 + .32 * Math.sin(t * .21 + seed), .55 * Math.sin(t * .16 + seed * 1.7), t * .35 + seed);   // a disk whose tilt precesses, so it reads in depth
     else m = mat(t * .45 + seed, t * .33 + seed * 2, t * .15);
+    if (R.mo) m = mul3(R.mo, m);
     const col = tint ? mix(L.col, tint, tk) : L.col;
     const cx = Math.cos(h), sx = Math.sin(h), ox = (L.ox || 0) * r, oy = (L.oy || 0) * r;
     const px = L.mode === 'head' ? ox * cx - oy * sx : ox, py = L.mode === 'head' ? ox * sx + oy * cx : oy;

@@ -404,7 +404,7 @@ function drawBody(G, b) {
     for (const p of b.pts) if (p.hp > 0) drawWeak(G, b, p, false, ba * .6);
     return;
   }
-  const tk = .25 + .1 * Math.sin(T * 3) + b.flinch * 2;
+  const tk = (G.marks ? 0 : .25 + .1 * Math.sin(T * 3)) + b.flinch * 2;   // with danger marks its teeth say it, the body keeps its colour
   let bx = b.x, by = b.y, scale = 1 + b.gulp * .35 - b.flinch * .25;
 
   if (b.kind === 'spawner') {
