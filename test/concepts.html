@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR drawing concepts</title>
+<style>
+html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { width: 0; height: 0; display: none; }
+html, body { margin: 0; background: #000; color: #fff; font-family: 'IBM Plex Sans', sans-serif; }
+#board { width: 2400px; padding: 56px 64px 64px; box-sizing: border-box; }
+h1 { font-weight: 300; font-size: 44px; letter-spacing: .5em; margin: 0 0 6px; }
+.sub { font-size: 13px; letter-spacing: .28em; text-transform: uppercase; color: #8a8a8a; margin-bottom: 40px; }
+.grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+.col h2 { font-size: 13px; font-weight: 700; letter-spacing: .3em; margin: 0 0 4px; }
+.col .tag { display: inline-block; background: #fff; color: #000; font-size: 11px; font-weight: 700; letter-spacing: .2em; padding: 3px 8px; margin-bottom: 10px; }
+.col.now .tag { background: transparent; color: #fff; outline: 1px solid #fff; }
+.col p { font-size: 15px; line-height: 1.5; color: #c8c8c8; margin: 0 0 14px; min-height: 92px; }
+canvas { display: block; width: 100%; background: #000; outline: 1px solid #222; }
+.k { font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: #777; margin: 12px 0 6px; }
+.cost { font-variant-numeric: tabular-nums; font-size: 12px; color: #9a9a9a; margin-top: 8px; letter-spacing: .08em; }
+ul { margin: 10px 0 0; padding-left: 18px; font-size: 14px; line-height: 1.55; color: #bdbdbd; }
+</style></head>
+<body><div id="board">
+<h1>SCALAR</h1>
+<div class="sub">Drawing concepts · same creatures, same frame, four treatments · CELL · canvas 2D (the iPhone path)</div>
+<div class="grid" id="grid"></div>
+</div>
+<script type="module">
+import '@fontsource/ibm-plex-sans/latin-300.css';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+import { TIERS, FORMS } from '../src/data.js';
+import { R, drawForm, drawFood, drawPiece } from '../src/render/forms.js';
+import { speciesFor, drawSpecies, apexBody } from '../src/render/species.js';
+
+const TI = 4, T = 2.35, PW = 540, PH = 400, SC = 2;   // panel size (css px) and its pixel scale
+const prey = speciesFor(3, 3, 2, 3), hunt = speciesFor(7, 5, 2, 3), boss = apexBody(TI, TIERS[TI].boss || 'chaser');
+const star = speciesFor(11, 7, 2, 3).find(g => g.plan === 'swimmer' || g.plan === 'manta' || g.plan === 'chain') || speciesFor(11, 7, 2, 3)[0];
+const col = TIERS[TI].col, piece = TIERS[TI].pieces[0];
+
+// ---------------------------------------------------------------- helpers
+const mk = (w = PW * SC, h = PH * SC) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const rgbOf = s => { const m = /rgba?\(([^)]+)\)/.exec(s); if (!m) return null; const p = m[1].split(',').map(Number); return [p[0], p[1], p[2], p[3] ?? 1]; };
+const mixW = (c, k) => c.map((v, i) => i < 3 ? Math.round(v + (255 - v) * k) : v);
+// A · NEON TUBE: every stroke becomes a tube: a soft coloured sheath, the line, a white-hot core
+function tube(c) {
+  return new Proxy(c, {
+    get(t, k) {
+      if (k === 'stroke') return p => {
+        const ss = t.strokeStyle, lw = t.lineWidth, q = typeof ss === 'string' ? rgbOf(ss) : null;
+        const go = () => p ? t.stroke(p) : t.stroke();
+        if (q) { t.strokeStyle = `rgba(${q[0]},${q[1]},${q[2]},${q[3] * .22})`; t.lineWidth = lw * 3.6; go(); }
+        t.strokeStyle = ss; t.lineWidth = lw; go();
+        if (q && lw > .6) { const w = mixW(q, .85); t.strokeStyle = `rgba(${w[0]},${w[1]},${w[2]},${Math.min(1, w[3] * 2)})`; t.lineWidth = Math.max(.7, lw * .45); go(); }
+        t.strokeStyle = ss; t.lineWidth = lw;
+      };
+      const v = t[k]; return typeof v === 'function' ? v.bind(t) : v;
+    },
+    set(t, k, v) { t[k] = v; return true; },
+  });
+}
+// draw one thing into its own layer
+function layer(fn, wrap) {
+  const c = mk(), x = c.getContext('2d'); x.setTransform(SC, 0, 0, SC, 0, 0); x.globalCompositeOperation = 'lighter'; x.lineCap = 'round';
+  R.ctx = wrap ? wrap(x) : x; R.LW = 1; fn(); return c;
+}
+function maskOf(L, blur = 5, boost = 4) {   // the body's solid shape: its lines blurred together, then cut crisp
+  const m = mk(), x = m.getContext('2d'); x.filter = `blur(${blur * SC}px)`;
+  for (let i = 0; i < boost; i++) x.drawImage(L, 0, 0); x.filter = 'none';
+  const d = x.getImageData(0, 0, m.width, m.height), a = d.data;
+  for (let i = 0; i < a.length; i += 4) { const v = Math.min(255, Math.max(0, (a[i + 3] - 70) * 6)); a[i] = a[i + 1] = a[i + 2] = 255; a[i + 3] = v; }
+  x.putImageData(d, 0, 0); return m;
+}
+function scaled(M, cx, cy, k) { const c = mk(), x = c.getContext('2d'); x.translate(cx * SC, cy * SC); x.scale(k, k); x.translate(-cx * SC, -cy * SC); x.drawImage(M, 0, 0); return c; }
+function ring(M, cx, cy, k, rgb, a) {   // the silhouette's outline: the mask less a shrunk copy of itself
+  const E = mk(), x = E.getContext('2d'); x.drawImage(M, 0, 0); x.globalCompositeOperation = 'destination-out'; x.drawImage(scaled(M, cx, cy, k), 0, 0);
+  x.globalCompositeOperation = 'source-in'; x.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`; x.fillRect(0, 0, E.width, E.height); return E;
+}
+function hatch(M, cx, cy, r, rgb, a, gap = 4.5) {   // diagonal hatching on the side away from the light (upper left)
+  const H = mk(), x = H.getContext('2d'); x.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a})`; x.lineWidth = 1 * SC;
+  x.beginPath(); for (let s = -PH * 2; s < PW * 2; s += gap) { x.moveTo((s) * SC, 0); x.lineTo((s + PH) * SC, PH * SC); } x.stroke();
+  x.globalCompositeOperation = 'destination-in'; x.drawImage(M, 0, 0);
+  const g = x.createLinearGradient((cx - r * .5) * SC, (cy - r * .5) * SC, (cx + r * .8) * SC, (cy + r * .8) * SC); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.45, 'rgba(0,0,0,.15)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+  x.fillStyle = g; x.fillRect(0, 0, H.width, H.height);
+  // cross-hatch in the deepest shadow
+  const H2 = mk(), y = H2.getContext('2d'); y.strokeStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${a * .8})`; y.lineWidth = 1 * SC;
+  y.beginPath(); for (let s = -PH * 2; s < PW * 2; s += gap * 1.6) { y.moveTo(s * SC, PH * SC); y.lineTo((s + PH) * SC, 0); } y.stroke();
+  y.globalCompositeOperation = 'destination-in'; y.drawImage(M, 0, 0);
+  const g2 = y.createRadialGradient((cx + r * .55) * SC, (cy + r * .55) * SC, 0, (cx + r * .55) * SC, (cy + r * .55) * SC, r * .9 * SC); g2.addColorStop(0, 'rgba(0,0,0,1)'); g2.addColorStop(1, 'rgba(0,0,0,0)');
+  y.fillStyle = g2; y.fillRect(0, 0, H2.width, H2.height);
+  x.globalCompositeOperation = 'lighter'; x.drawImage(H2, 0, 0); return H;
+}
+function blurred(L, px) { const c = mk(), x = c.getContext('2d'); x.filter = `blur(${px * SC}px)`; x.drawImage(L, 0, 0); return c; }
+
+// ---------------------------------------------------------------- the scene (same for every treatment)
+// you (centre left), food, a piece, three prey, two hunters, and the apex coming in from the right
+const S = {
+  you: { x: 220, y: 215, r: 30 },
+  food: Array.from({ length: 12 }, (_, i) => ({ x: 70 + (i * 97) % 300 + (i % 3) * 9, y: 60 + (i * 61) % 300, r: 6 + (i % 3) })),
+  piece: { x: 120, y: 330, r: 11 },
+  prey: [{ x: 330, y: 110, r: 14 }, { x: 95, y: 150, r: 12 }, { x: 300, y: 320, r: 13 }],
+  hunt: [{ x: 120, y: 60, r: 50 }, { x: 380, y: 230, r: 44 }],
+  apex: { x: 495, y: 345, r: 150 },
+};
+const heroDraw = () => drawForm(FORMS[TI], S.you.x, S.you.y, S.you.r, T, -.3, 2, 1);
+const foodDraw = () => { S.food.forEach((f, i) => drawFood(TI, f.x, f.y, f.r, T, i, TIERS[TI].food, .95)); drawPiece(piece, S.piece.x, S.piece.y, S.piece.r, T, 1, 1); };
+const preyDraw = i => () => drawSpecies(prey[i], S.prey[i].x, S.prey[i].y, S.prey[i].r, T, i * 2.1, i);
+const huntDraw = i => () => drawSpecies(hunt[i], S.hunt[i].x, S.hunt[i].y, S.hunt[i].r, T, 2.4 + i, i + 4);
+const apexDraw = () => drawSpecies(boss, S.apex.x, S.apex.y, S.apex.r, T, PI * 1.15, 9);
+const PI = Math.PI;
+
+function sky(x, deep) {
+  x.fillStyle = '#020306'; x.fillRect(0, 0, PW * SC, PH * SC);
+  const g = x.createRadialGradient(PW * .4 * SC, PH * .45 * SC, 0, PW * .4 * SC, PH * .45 * SC, PW * .8 * SC); g.addColorStop(0, `rgba(${col},.08)`); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, PW * SC, PH * SC);
+  let s = 7; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  for (let i = 0; i < 160; i++) { const r = deep ? .4 + rnd() * 1.6 : .6 + rnd(); x.fillStyle = `rgba(${col},${deep ? .06 + rnd() * .22 : .12 + rnd() * .2})`; x.beginPath(); x.arc(rnd() * PW * SC, rnd() * PH * SC, r * SC, 0, PI * 2); x.fill(); }
+}
+function bloom(P) { const x = P.getContext('2d'); const b = blurred(P, 7); x.globalCompositeOperation = 'lighter'; x.globalAlpha = .55; x.drawImage(b, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; }
+
+const TREAT = {
+  now(P, x) {   // the game as it draws today
+    sky(x); x.globalCompositeOperation = 'lighter';
+    for (const f of [foodDraw, heroDraw, preyDraw(0), preyDraw(1), preyDraw(2), huntDraw(0), huntDraw(1), apexDraw]) x.drawImage(layer(f), 0, 0);
+  },
+  tube(P, x) {   // A: line hierarchy, every line a neon tube with a white core
+    sky(x); x.globalCompositeOperation = 'lighter';
+    for (const f of [foodDraw, heroDraw, preyDraw(0), preyDraw(1), preyDraw(2), huntDraw(0), huntDraw(1), apexDraw]) x.drawImage(layer(f, tube), 0, 0);
+  },
+  plate(P, x) {   // B: specimen plate: a confident silhouette line and hatched shadow give each body volume
+    sky(x); x.globalCompositeOperation = 'lighter';
+    x.drawImage(layer(foodDraw), 0, 0);
+    const things = [[heroDraw, S.you, [255, 255, 255]], ...[0, 1, 2].map(i => [preyDraw(i), S.prey[i], prey[i].col]), ...[0, 1].map(i => [huntDraw(i), S.hunt[i], hunt[i].col]), [apexDraw, S.apex, boss.col]];
+    for (const [f, o, c] of things) {
+      const L = layer(f), M = maskOf(L, o.r > 40 ? 6 : 3, 5);
+      x.globalAlpha = .8; x.drawImage(L, 0, 0); x.globalAlpha = 1;
+      x.drawImage(ring(M, o.x, o.y, o.r > 40 ? .955 : .9, mixW(c, .55), .9), 0, 0);
+      x.drawImage(hatch(M, o.x, o.y, o.r, mixW(c, .4), o.r > 40 ? .5 : .35, o.r > 40 ? 5 : 3.2), 0, 0);
+    }
+  },
+  depth(P, x) {   // C: threat is value: prey crisp and lit, anything bigger than you a dark soft shape with a rim, far life blurred
+    sky(x, true);
+    const far = speciesFor(19, 6, 2, 3);
+    x.globalCompositeOperation = 'lighter';
+    x.globalAlpha = .35; x.drawImage(blurred(layer(() => { far.forEach((g, i) => drawSpecies(g, 60 + i * 190, 40 + (i % 2) * 300, 22, T, i, i)); }), 3.5), 0, 0); x.globalAlpha = 1;
+    x.drawImage(layer(foodDraw, tube), 0, 0);
+    const dark = (f, o, c, k) => {
+      const L = layer(f), M = maskOf(L, o.r > 60 ? 7 : 4, 6);
+      x.globalCompositeOperation = 'source-over';
+      const B = mk(), y = B.getContext('2d'); y.drawImage(M, 0, 0); y.globalCompositeOperation = 'source-in'; y.fillStyle = 'rgba(0,0,0,.92)'; y.fillRect(0, 0, B.width, B.height);
+      x.drawImage(B, 0, 0);   // it blocks the light behind it
+      x.globalCompositeOperation = 'lighter';
+      x.globalAlpha = k; x.drawImage(blurred(L, 1.2), 0, 0); x.globalAlpha = 1;
+      x.drawImage(ring(M, o.x, o.y, o.r > 60 ? .965 : .93, c, .95), 0, 0);
+    };
+    dark(apexDraw, S.apex, [255, 120, 90], .16);
+    [0, 1].forEach(i => dark(huntDraw(i), S.hunt[i], mixW(hunt[i].col, .2), .2));
+    x.globalCompositeOperation = 'lighter';
+    for (const f of [heroDraw, preyDraw(0), preyDraw(1), preyDraw(2)]) x.drawImage(layer(f, tube), 0, 0);
+    for (const o of S.prey) { const g = x.createRadialGradient(o.x * SC, o.y * SC, 0, o.x * SC, o.y * SC, o.r * 2.4 * SC); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.beginPath(); x.arc(o.x * SC, o.y * SC, o.r * 2.4 * SC, 0, PI * 2); x.fill(); }
+  },
+};
+// close-up: one creature large, the same treatments
+const CU = { x: PW / 2, y: PH / 2 + 6, r: 150 };
+const cuDraw = () => drawSpecies(star, CU.x, CU.y, CU.r, T, -PI / 2 + .5, 3);
+const CLOSE = {
+  now(x) { x.fillStyle = '#020306'; x.fillRect(0, 0, PW * SC, PH * SC); x.globalCompositeOperation = 'lighter'; x.drawImage(layer(cuDraw), 0, 0); },
+  tube(x) { x.fillStyle = '#020306'; x.fillRect(0, 0, PW * SC, PH * SC); x.globalCompositeOperation = 'lighter'; x.drawImage(layer(cuDraw, tube), 0, 0); },
+  plate(x) { x.fillStyle = '#020306'; x.fillRect(0, 0, PW * SC, PH * SC); x.globalCompositeOperation = 'lighter'; const L = layer(cuDraw), M = maskOf(L, 7, 5); x.globalAlpha = .8; x.drawImage(L, 0, 0); x.globalAlpha = 1; x.drawImage(ring(M, CU.x, CU.y, .97, mixW(star.col, .55), .9), 0, 0); x.drawImage(hatch(M, CU.x, CU.y, CU.r, mixW(star.col, .4), .5, 5), 0, 0); },
+  depth(x) { x.fillStyle = '#020306'; x.fillRect(0, 0, PW * SC, PH * SC); const L = layer(cuDraw), M = maskOf(L, 7, 6); const B = mk(), y = B.getContext('2d'); y.drawImage(M, 0, 0); y.globalCompositeOperation = 'source-in'; y.fillStyle = 'rgba(0,0,0,.92)'; y.fillRect(0, 0, B.width, B.height); x.drawImage(B, 0, 0); x.globalCompositeOperation = 'lighter'; x.globalAlpha = .3; x.drawImage(blurred(L, 1.2), 0, 0); x.globalAlpha = 1; x.drawImage(ring(M, CU.x, CU.y, .975, mixW(star.col, .2), .95), 0, 0); },
+};
+
+const COLS = [
+  ['now', 'NOW', 'CURRENT', 'What the iPhone draws today: every line the same weight and brightness, so prey, hunters and the apex read alike, and big bodies are a tangle of equal lines.', ['Every line has the same rank', 'Size is the only cue for danger', 'Big bodies get busy, not solid']],
+  ['tube', 'A', 'NEON TUBE', 'Line hierarchy. Each line becomes a tube: a soft coloured sheath, the line, and a white-hot core. Thin detail stays thin; the main lines read like lit glass in the dark.', ['White core on every stroke over .6 px', 'Sheath 3.6× width at 22%, core 45% width', 'One wrapper round the context: no art redrawn']],
+  ['plate', 'B', 'SPECIMEN PLATE', 'Volume by line. A confident silhouette outline holds each body together, and diagonal hatching (cross-hatched in the deepest part) shades the side away from the light, like a field-guide plate.', ['Silhouette line from the body\'s own mask', 'Hatch 45°, cross-hatch at the core of the shadow', 'Light from the upper left, one rule for all']],
+  ['depth', 'C', 'THREAT IS VALUE', 'Read danger at a glance. Anything bigger than you is a dark, slightly soft shape that blocks the light behind it, lit only at its rim; prey and food are crisp, bright tubes; far life is blurred.', ['Bigger than you: dark body, rim light (apex rim in its threat colour)', 'Smaller: lit tube + a white halo', 'Distant life blurred, behind the play']],
+];
+const grid = document.getElementById('grid');
+await document.fonts.ready;
+const cost = {};
+for (const [k, tag, name, text, rules] of COLS) {
+  const d = document.createElement('div'); d.className = 'col ' + k;
+  d.innerHTML = `<span class="tag">${tag}</span><h2>${name}</h2><p>${text}</p><div class="k">In play</div>`;
+  const P = mk(); P.style.aspectRatio = `${PW}/${PH}`; d.appendChild(P);
+  TREAT[k](P, P.getContext('2d')); bloom(P);
+  const ts = []; for (let i = 0; i < 5; i++) { const Q = mk(), t0 = performance.now(); TREAT[k](Q, Q.getContext('2d')); ts.push(performance.now() - t0); } ts.sort((a, b) => a - b); cost[k] = ts[2];
+  const k2 = document.createElement('div'); k2.className = 'k'; k2.textContent = 'Close up'; d.appendChild(k2);
+  const C = mk(); C.style.aspectRatio = `${PW}/${PH}`; d.appendChild(C); CLOSE[k](C.getContext('2d')); bloom(C);
+  const ul = document.createElement('ul'); ul.innerHTML = rules.map(r => `<li>${r}</li>`).join(''); d.appendChild(ul);
+  const cs = document.createElement('div'); cs.className = 'cost'; cs.textContent = k === 'now' ? `SCENE ${cost[k].toFixed(0)} MS (layered concept harness, desktop, relative only)` : `SCENE ${cost[k].toFixed(0)} MS · ${(cost[k] / cost.now).toFixed(1)}× NOW · concept code, not tuned for the phone`; d.appendChild(cs);
+  grid.appendChild(d);
+}
+window.__cost = cost; window.ready = true;
+</script></body></html>

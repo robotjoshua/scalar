@@ -134,6 +134,7 @@ const FILL_FS = HDR + `
 in vec2 v_p; flat in vec3 v_g0; flat in vec3 v_g1; flat in vec4 v_clip; flat in vec4 v_c0; flat in vec4 v_c1; flat in vec4 v_c2;
 out vec4 o;
 uniform float u_gain;
+float dh(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main(){
   vec4 c;
   if (v_g1.z < 0.) c = v_c0;
@@ -151,6 +152,7 @@ void main(){
   }
   if (v_clip.z > 0.) c.a *= clamp(v_clip.z - length(v_p - v_clip.xy) + .5, 0., 1.);
   o = vec4(c.rgb * c.a * u_gain, c.a);
+  if (v_g1.z >= 0.) o.rgb += (dh(gl_FragCoord.xy) - .5) / 255. * min(1., c.a * 60.);   // a gradient's steps dithered as it is written (2026-12-11, Bob: "can we smooth the gradient glow")
 }`;
 const QUAD_VS = HDR + `
 out vec2 v_uv; void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); v_uv = p; gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
@@ -159,9 +161,11 @@ in vec2 v_uv; uniform sampler2D u_t; uniform vec2 u_px; out vec4 o;
 void main(){ o = .25 * (texture(u_t, v_uv + u_px * vec2(-1., -1.)) + texture(u_t, v_uv + u_px * vec2(1., -1.)) + texture(u_t, v_uv + u_px * vec2(-1., 1.)) + texture(u_t, v_uv + u_px * vec2(1., 1.))); }`;
 const BLUR_FS = HDR + `
 in vec2 v_uv; uniform sampler2D u_t; uniform vec2 u_d; out vec4 o;
+float dh(vec2 p) { vec3 q = fract(p.xyx * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main(){ o = texture(u_t, v_uv) * .2270270270
   + (texture(u_t, v_uv + u_d * 1.3846153846) + texture(u_t, v_uv - u_d * 1.3846153846)) * .3162162162
-  + (texture(u_t, v_uv + u_d * 3.2307692308) + texture(u_t, v_uv - u_d * 3.2307692308)) * .0702702703; }`;
+  + (texture(u_t, v_uv + u_d * 3.2307692308) + texture(u_t, v_uv - u_d * 3.2307692308)) * .0702702703;
+  o.rgb += (dh(gl_FragCoord.xy + u_d * 977.) - .5) / 255.; }`;   // the bloom's 8-bit steps dithered too
 // The final pass. Besides bloom, vignette and tints it carries the screen effects (2026-12-05, prototype; each can be
 // switched off with ?fx=… / ?nofx, see FXQ): ripples and lenses bend where the frame is read from, a hit splits the
 // colours, the zoom between scales blurs toward the centre, a trail of the glow lingers, a faint per-scale pattern sits
@@ -223,7 +227,7 @@ void main(){
   c = u_fx.x > 1. ? tone(c) : min(c, 1.);
   if (u_vig.w > 0.) { float d = length(v_uv * u_res - u_res * .5); c *= 1. - u_vig.z * clamp((d - u_vig.x) / (u_vig.y - u_vig.x), 0., 1.); }
   c = mix(c, u_t1.rgb, u_t1.a); c = mix(c, u_t2.rgb, u_t2.a);
-  if (u_fx.y > 0.) c += (hash(p + fract(u_time * 7.13) * 619.) - .5) * (2. / 255.);
+  if (u_fx.y > 0.) { float m = max(max(c.r, c.g), c.b); c += (hash(p + fract(u_time * 7.13) * 619.) + hash(p.yx + fract(u_time * 3.71) * 433.) - 1.) * (2. / 255.) * smoothstep(0., 6. / 255., m); }   // triangular, ±2 steps (the darkest steps are 2/255 apart under GAIN); black stays clean
   o = vec4(c, 1.);
 }`;
 // the trail: this frame's glow, or last frame's (moved with the camera, so only things that moved leave one) faded
@@ -724,6 +728,33 @@ export function createGfx(cv, ui) {
   const api = { gl: false, V: null, U: ui.getContext('2d'), canvas: cv, note: '', diag: '', resize, begin, end, ws: 1 };
   // world resolution scale for the canvas 2D fallback (the GPU path always draws at full resolution)
   api.setWorldScale = k => { api.ws = k; if (!api.gl && impl && impl.setScale) impl.setScale(k); };
+  // crisp pixels (2026-12-11, Bob: "crisp pixels"): pixelMode keeps the canvas 2D path (the look is made there, and it
+  // is what Bob's iPhone runs anyway); pixelLook turns the look on for frames in play (game.js render)
+  api.px = false; api.look = false;
+  api.pixelMode = on => { if (on === api.px) return; api.px = on; if (on && api.gl) use2D(''); else if (!on && !api.gl) retry(true); };
+  // The UI in the pixel look (2026-12-11, Bob: "let's make the UI into our retro look too"): the overlay (HUD, menus, text,
+  // sticks) is drawn at api.uk of its resolution and shown with hard pixel edges. Scanlines (Bob: "C1" of the CRT boards,
+  // ../shots/draw/crt/) lie over both on a canvas of their own at full resolution (#scan, pointer-events none, so input
+  // still reaches the overlay): a dark line every k screen pixels, k whole (Bob: "should be uniform": following the art
+  // rows, 2.5 or 4.5 px tall at 1.25× or 2.25×, they alternated thick and thin); the bottom quarter of each period at
+  // the given strength, the quarter above at a third of it from k 4 up.
+  api.uk = 1;
+  api.setUiScale = k => { if (k === api.uk) return; api.uk = k; ui.style.imageRendering = k < 1 ? 'pixelated' : ''; if (size) resize(...size); };
+  const SC = document.createElement('canvas'); SC.id = 'scan'; SC.style.pointerEvents = 'none'; SC.style.display = 'none'; ui.after(SC);
+  let scKey = '';
+  api.scan = (k, a) => {
+    if (!(a > 0) || !size) { if (SC.style.display !== 'none') SC.style.display = 'none'; return; }
+    const [w, h, d] = size, PW = Math.max(1, Math.round(w * d)), PH = Math.max(1, Math.round(h * d)), key = PW + 'x' + PH + ':' + k + ':' + a;
+    if (scKey !== key) {
+      scKey = key; SC.width = PW; SC.height = PH; const g = SC.getContext('2d'), q = Math.max(1, Math.round(k / 4));
+      for (let y = 0; y < PH; y += k) {
+        g.fillStyle = `rgba(0,0,0,${a})`; g.fillRect(0, y + k - q, PW, q);
+        if (k >= 4) { g.fillStyle = `rgba(0,0,0,${(a / 3).toFixed(3)})`; g.fillRect(0, y + k - 2 * q, PW, q); }
+      }
+    }
+    if (SC.style.display !== '') SC.style.display = '';
+  };
+  api.pixelLook = on => { if (on === api.look) return; api.look = on; if (!api.gl && impl && impl.setPixel) impl.setPixel(on); };
   let impl = null, size = null, tested = false, tries = 0, why = '', losses = 0, gpu = '';
   const force2d = /[?&]canvas2d\b/.test(location.search);
   const msg = e => String(e && e.message || e).slice(0, 80) + (why ? ' · ' + why : '');
@@ -733,7 +764,7 @@ export function createGfx(cv, ui) {
   function show(c) { if (api.canvas !== c) { api.canvas.replaceWith(c); api.canvas = c; } }
   function use2D(reason) {
     const c = document.createElement('canvas'); c.id = 'c'; show(c);
-    impl = canvasFallback(c); api.gl = false; api.V = impl.V; impl.setScale(api.ws);
+    impl = canvasFallback(c); api.gl = false; api.V = impl.V; impl.setScale(api.ws); impl.setPixel(api.look);
     if (reason) { api.note = 'GPU off · ' + reason; console.warn(api.note); }
     if (size) impl.resize(...size);
   }
@@ -750,14 +781,14 @@ export function createGfx(cv, ui) {
     if (size) { g.resize(...size); g.selfTest(); tested = true; }
     // phones drop the GPU context (backgrounding, memory): keep playing on canvas, come back when it returns
     g.onLost = () => { losses++; diag(); if (impl === g) { use2D('context lost'); setTimeout(() => { if (!api.gl) retry(true); }, 4000); } };
-    g.onRestored = () => { if (api.gl || force2d) return; try { g.resize(...size); g.selfTest(); impl = g; api.gl = true; api.V = g.V; show(c); api.note = ''; } catch (e) { api.note = 'GPU off · ' + msg(e); } };
+    g.onRestored = () => { if (api.gl || force2d || api.px) return; try { g.resize(...size); g.selfTest(); impl = g; api.gl = true; api.V = g.V; show(c); api.note = ''; } catch (e) { api.note = 'GPU off · ' + msg(e); } };
     impl = g; api.gl = true; api.V = g.V; show(c); api.note = '';
     return true;
   }
   function waitRestore(c) {
     if (c.__waiting) return; c.__waiting = true;
     c.addEventListener('webglcontextlost', e => e.preventDefault());
-    c.addEventListener('webglcontextrestored', () => { if (!api.gl && !force2d && !c.__built) { try { tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e); } } });
+    c.addEventListener('webglcontextrestored', () => { if (!api.gl && !force2d && !api.px && !c.__built) { try { tryGL(c); } catch (e) { api.note = 'GPU off · ' + msg(e); } } });
   }
   // A context that arrives lost (Safari's GPU process restarting, or the app launched while
   // iOS was still bringing it up) often works a moment later on a fresh canvas. Retry on a
@@ -765,14 +796,14 @@ export function createGfx(cv, ui) {
   // Capped, because every failed attempt holds a context slot until it is garbage collected.
   const MAX_TRIES = 8;
   function attempt() {
-    if (api.gl || force2d || tries >= MAX_TRIES) return;
+    if (api.gl || force2d || api.px || tries >= MAX_TRIES) return;
     tries++; diag();
     try { const c = document.createElement('canvas'); c.id = 'c'; tryGL(c); }
     catch (e) { api.note = 'GPU off · ' + msg(e) + ` (try ${tries + 1})`; }
   }
   let timer = 0;
   function retry(now) {
-    if (api.gl || force2d || timer) return;
+    if (api.gl || force2d || api.px || timer) return;
     timer = setTimeout(() => { timer = 0; attempt(); if (!api.gl && tries < 3) retry(); }, now ? 0 : 1200 * (tries + 1));
   }
   let lastPoke = 0;
@@ -787,7 +818,7 @@ export function createGfx(cv, ui) {
   }
   const guard = fn => (...a) => { try { return fn(...a); } catch (e) { if (!api.gl) throw e; use2D(msg(e)); } };
   function resize(w, h, d) {
-    size = [w, h, d]; ui.width = Math.max(1, Math.round(w * d)); ui.height = Math.max(1, Math.round(h * d));
+    size = [w, h, d]; ui.width = Math.max(1, Math.round(w * d * api.uk)); ui.height = Math.max(1, Math.round(h * d * api.uk));
     guard(() => { impl.resize(w, h, d); if (api.gl && !tested) { tested = true; impl.selfTest(); } })();
   }
   function begin() { guard(() => impl.begin())(); }
@@ -804,8 +835,102 @@ export function createGfx(cv, ui) {
 }
 
 // ------------------------------------------------------------------ 2D fallback (old pipeline)
+// Crisp pixels: the world is drawn small (game.js sets the world scale to one pixel per PX screen points) on black,
+// additively, so a pixel's brightness is its colour × how much of it is covered. Each pixel is then either off (dim:
+// faint fills, the edges of antialiased lines) or snapped to one of three tones of its own hue, and the canvas is shown
+// with hard pixel edges (image-rendering: pixelated). ~36k pixels on an 844×390 phone. Mockup: test/pixel.html (P2).
+// The world is drawn at PXO.a of its brightness while the look is on (every globalAlpha on the world canvas is scaled),
+// so overlapping lines add up without clipping to white (a dense pink mesh came out as a white disc); the snap puts each
+// pixel back at full tone, so only the hue and the coverage decide, and its thresholds are scaled to match.
+// PXO: every setting of the pixel look, live (2026-12-11, Bob: "can we build a tool where I can adjust the look I am going
+// for with suggested shaders and levels"; the LOOK panel, src/tune.js, edits it). LOOK_DEF is what the game ships with; a
+// look saved from the panel (localStorage `scalar_look`) is laid over it, and the address over that (?pix= ?pixlw= ?uipix=
+// ?pixsnap=0 ?pixglow= ?pixsoft ?pixlg= ?pixgrad ?pixspace= ?pixbase= ?pixscan= for tests).
+//  pix    screen points per art pixel (world)          lw     line width, in art pixels (×.. of one)
+//  upix   screen points per UI pixel                   a      world brightness before the snap (headroom so meshes keep their hue)
+//  off    cut-off: dimmer pixels become space          t0/t1  bright / mid thresholds (of 255, at full brightness)
+//  l1/l2  the mid / low tones (the top one is 1)       boost  mid and low tones × this while scanlines are on
+//  space  empty space's grey (of 255)                  base   the smooth haze under the pixels (sky, soft glows)
+//  scan   scanline darkness                            lg     line glow strokes (0 off .. 1 full)
+//  grad   gradient fills (auras, glass) on / off        glow   bloom over the pixels
+//  soft   smooth upscale instead of hard pixels         snap   snap to tones at all
+//  pal    own | mono | amber | green | ice              dither ordered (Bayer 4×4) dither between tones, 0..1
+// (off 56 → 34, lw .8 → 1, t1 140 → 120: thin and faint lines were breaking into dots, Bob: "our characters have dithered out a bit")
+// (then ARCADE made the default: off 44, space 10, scan .6, boost 1.45, bloom .2; Bob: "arcade is perfect")
+//  sat    saturation × (1 as drawn)                     pal 'arcade': each pixel to the nearest of ARC's 12 colours
+export const LOOK_DEF = { pix: 2, lw: 1, upix: 1.5, a: .5, off: 44, t0: 200, t1: 120, l1: .78, l2: .56, boost: 1.45, space: 10, base: .5, scan: .6, lg: 0, grad: false, glow: .2, soft: false, snap: true, pal: 'arcade', dither: 0, sat: 1 };   // (pal 'arcade': Bob picked D of four colour directions)
+export const PXO = { ...LOOK_DEF };
+export function loadLook() {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem('scalar_look') || '{}') || {}; } catch (e) {}
+  Object.assign(PXO, LOOK_DEF, saved);
+  const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map(), n = (k, f) => { if (q.has(k)) PXO[f] = +q.get(k); };
+  n('pix', 'pix'); n('pixlw', 'lw'); n('uipix', 'upix'); n('pixglow', 'glow'); n('pixlg', 'lg'); n('pixspace', 'space'); n('pixbase', 'base'); n('pixscan', 'scan');
+  if (q.get('pixsnap') === '0') PXO.snap = false; if (q.has('pixsoft')) PXO.soft = true; if (q.has('pixgrad')) PXO.grad = true;
+}
+export function saveLook() {   // (only what differs from LOOK_DEF, so a later change to the shipped look still reaches a device that has tuned)
+  const d = {}; for (const k in LOOK_DEF) if (PXO[k] !== LOOK_DEF[k]) d[k] = PXO[k];
+  try { localStorage.setItem('scalar_look', JSON.stringify(d)); } catch (e) {}
+}
+loadLook();
+// Line glow under the pixels: the drawing code glows a line with a wide faint stroke under it (4-7 × its line width, alpha
+// .08-.2). Pixelated, those read as fat soft borders, so while the look is on a stroke that wide (in art pixels) and that
+// faint is drawn at PXO.lg of its strength (0: not at all, which also saves its fill).
+const LG_W = 2.6, LG_A = .21;
+// ARC: a strong 12-colour set, each at full brightness (the snap then sets the tone)
+const ARC = [[255,40,40],[255,120,0],[255,210,0],[150,255,0],[0,230,90],[0,240,220],[0,150,255],[60,70,255],[160,60,255],[255,40,200],[255,130,170],[255,255,255]];
+// by hue, not by distance: a pastel takes its strong colour, and only a near grey goes white
+const ARC_H = ARC.slice(0, 11).map(([r, g, b]) => hueOf(r, g, b));
+function hueOf(r, g, b) { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn || 1; const h = mx === r ? (g - b) / d : mx === g ? 2 + (b - r) / d : 4 + (r - g) / d; return ((h * 60) + 360) % 360; }
+function arcOf(r, g, b) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b); if ((mx - mn) / (mx || 1) < .14) return ARC[11];
+  const h = hueOf(r, g, b); let best = 0, bd = 999; for (let j = 0; j < 11; j++) { let d = Math.abs(ARC_H[j] - h); if (d > 180) d = 360 - d; if (d < bd) { bd = d; best = j; } }
+  return ARC[best];
+}
+const PAL = { amber: [255, 176, 48], green: [70, 255, 120], ice: [130, 205, 255], mono: [255, 255, 255] };
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => v / 16 - .47);
+function snapPixels(V, w, h, k, boost = 1) {   // (boost: the mid tones lifted, to make up for scanlines)
+  const d = V.getImageData(0, 0, w, h), a = d.data, off = PXO.off * k, t0 = PXO.t0 * k, t1 = PXO.t1 * k, sp = PXO.space;
+  const L0 = 1, L1 = Math.min(1, PXO.l1 * boost), L2 = Math.min(1, PXO.l2 * boost), pc = PAL[PXO.pal], dz = PXO.dither * 70 * k, sat = PXO.sat, arc = PXO.pal === 'arcade';
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) {
+    const r = a[i], g = a[i + 1], b = a[i + 2], m0 = r > g ? (r > b ? r : b) : (g > b ? g : b), m = dz ? m0 + BAYER[(x & 3) | (y & 3) << 2] * dz : m0;
+    if (m < off || m0 < 1) { a[i] = a[i + 1] = a[i + 2] = sp; continue; }   // (empty space: a dark grey, Bob: "space needs to be a tad greyer")
+    const lv = m > t0 ? L0 : m > t1 ? L1 : L2;
+    if (pc) { a[i] = pc[0] * lv; a[i + 1] = pc[1] * lv; a[i + 2] = pc[2] * lv; }
+    else if (sat !== 1 || arc) {
+      let R = r * 255 / m0, G = g * 255 / m0, B = b * 255 / m0;
+      if (sat !== 1) { const y = (R + G + B) / 3; R = y + (R - y) * sat; G = y + (G - y) * sat; B = y + (B - y) * sat; const mx = Math.max(R, G, B, 1), mn = Math.min(R, G, B); if (mn < 0) { R -= mn; G -= mn; B -= mn; } const k2 = 255 / Math.max(R, G, B, 1); R *= k2; G *= k2; B *= k2; }
+      if (arc) { const c = arcOf(R, G, B); R = c[0]; G = c[1]; B = c[2]; }
+      a[i] = R * lv; a[i + 1] = G * lv; a[i + 2] = B * lv;
+    }
+    else { const q = lv * 255 / m0; a[i] = r * q; a[i + 1] = g * q; a[i + 2] = b * q; }
+  }
+  V.putImageData(d, 0, 0);
+}
 function canvasFallback(cv) {
   const V = cv.getContext('2d');
+  let PX = false, AK = 1, ga = 1;
+  // globalAlpha on the world canvas is scaled by AK (PXO.a while crisp pixels are on): an own accessor over the prototype's
+  const GA = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'globalAlpha');
+  if (GA && GA.set) Object.defineProperty(V, 'globalAlpha', { configurable: true, get: () => ga, set: v => { ga = v; GA.set.call(V, v * AK); } });
+  const setAK = k => { AK = k; V.globalAlpha = ga; };
+  // Gradient fills (auras, the glass sheen, soft glows round food and cores) are skipped while the look is on: snapped to
+  // pixels a smooth gradient breaks into blotchy bands (Bob, circling one on the title: "this flare shows up in all our
+  // graphics"). ?pixgrad keeps them.
+  const fill0 = V.fill, fillRect0 = V.fillRect;
+  V.fill = function (...a) { if (PX && !PXO.grad && typeof V.fillStyle !== 'string') return; return fill0.apply(V, a); };
+  V.fillRect = function (...a) { if (PX && !PXO.grad && typeof V.fillStyle !== 'string') return; return fillRect0.apply(V, a); };
+  const stroke0 = V.stroke;
+  V.stroke = function (p) {
+    if (PX && PXO.lg < 1) {
+      const ss = V.strokeStyle;
+      if (typeof ss === 'string' && ss.charCodeAt(0) === 114) {   // 'rgba(...)': only see-through colours can be glow
+        const al = +ss.slice(ss.lastIndexOf(',') + 1, -1);
+        if (al < LG_A) { const m = V.getTransform(), w = V.lineWidth * Math.hypot(m.a, m.b);
+          if (w >= LG_W) { if (!PXO.lg) return; const g = ga; V.globalAlpha = g * PXO.lg; p ? stroke0.call(V, p) : stroke0.call(V); V.globalAlpha = g; return; } }
+      }
+    }
+    return p ? stroke0.call(V, p) : stroke0.call(V);
+  };
   const BL1 = document.createElement('canvas'), BL2 = document.createElement('canvas'), BL3 = document.createElement('canvas'), b1 = BL1.getContext('2d'), b2 = BL2.getContext('2d'), b3 = BL3.getContext('2d'), VG = document.createElement('canvas'), g4 = VG.getContext('2d');
   let W = 1, H = 1, D = 1, S = 1, pend = null;
   const fit = () => { cv.width = Math.max(1, Math.round(W * D * S)); cv.height = Math.max(1, Math.round(H * D * S)); };
@@ -814,17 +939,19 @@ function canvasFallback(cv) {
     resize(w, h, d) { W = w; H = h; D = d; fit(); },
     // the world can draw below screen resolution (the game lowers it when frames run slow; text and controls stay sharp)
     setScale(k) { if (k !== S) { S = k; fit(); } },
-    begin() { V.setTransform(1, 0, 0, 1, 0, 0); V.globalAlpha = 1; V.globalCompositeOperation = 'source-over'; V.setLineDash([]); },
+    setPixel(on) { PX = on; cv.style.imageRendering = on && !PXO.soft ? 'pixelated' : ''; setAK(on ? PXO.a : 1); },
+    begin() { V.setTransform(1, 0, 0, 1, 0, 0); V.globalCompositeOperation = 'source-over'; V.setLineDash([]); if (PX) { setAK(1); V.globalAlpha = 1; V.fillStyle = '#000'; V.fillRect(0, 0, cv.width, cv.height); setAK(PXO.a); const ir = PXO.soft ? '' : 'pixelated'; if (cv.style.imageRendering !== ir) cv.style.imageRendering = ir; } V.globalAlpha = 1; },   // (crisp pixels: an opaque clear first, since every fill after it is at half strength)
     end(o = {}) {
       const ctx = V;
+      let GK = 1; if (PX) { if (PXO.snap) snapPixels(V, cv.width, cv.height, PXO.a, PXO.scan > 0 ? PXO.boost : 1); else { setAK(1); ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.drawImage(cv, 0, 0); ctx.restore(); } setAK(1); GK = PXO.glow; if (!GK) o = { ...o, glow: false }; }   // crisp pixels: no bloom over them; the soft glows (o.base) stay smooth under them
       if (o.glow) {
         const w1 = Math.max(2, cv.width >> 3), h1 = Math.max(2, cv.height >> 3), w2 = Math.max(2, w1 >> 2), h2 = Math.max(2, h1 >> 2);
         if (BL1.width !== w1 || BL1.height !== h1) { BL1.width = BL3.width = w1; BL1.height = BL3.height = h1; BL2.width = w2; BL2.height = h2; }
         b1.globalCompositeOperation = 'copy'; b1.drawImage(cv, 0, 0, w1, h1);
         b2.globalCompositeOperation = 'copy'; b2.drawImage(BL1, 0, 0, w2, h2);
         // both bloom levels are summed at 1/8 size, so the full-screen pass happens once (blits that size are a big share of a frame on a phone)
-        b3.globalCompositeOperation = 'copy'; b3.globalAlpha = .38; b3.drawImage(BL1, 0, 0);
-        b3.globalCompositeOperation = 'lighter'; b3.globalAlpha = .32; b3.drawImage(BL2, 0, 0, w1, h1);
+        b3.globalCompositeOperation = 'copy'; b3.globalAlpha = .38 * GK; b3.drawImage(BL1, 0, 0);
+        b3.globalCompositeOperation = 'lighter'; b3.globalAlpha = .32 * GK; b3.drawImage(BL2, 0, 0, w1, h1);
         // o.base: the game's soft glows (game.js drawGlows), summed at this size; added here instead of under the world, so
         // they cost no full-screen pass of their own. ×1.7: once as themselves, .7 as the bloom they would have made (they
         // are smooth, so their bloom is about .38 + .32 of them)
@@ -832,7 +959,8 @@ function canvasFallback(cv) {
         ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1;
         ctx.drawImage(BL3, 0, 0, cv.width, cv.height);
         ctx.restore();
-      } else if (o.base) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 1; ctx.drawImage(o.base, 0, 0, cv.width, cv.height); ctx.restore(); }
+      } else if (o.base) { ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = PX ? PXO.base : 1;   // (the pixel look: the sky and soft glows turned down, Bob: "bring out the black")
+ ctx.drawImage(o.base, 0, 0, cv.width, cv.height); ctx.restore(); }
       // The vignette and tints darken / wash everything under the HUD. They used to be two more full-screen blends
       // here (~3.3 ms a frame at iPhone size on a CPU canvas, test/perf.cjs); now the overlay draws them in place of
       // its own clear (under()), which writes every pixel anyway, and the browser lays it over the world as before.

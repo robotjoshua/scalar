@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>SCALAR detail concepts</title>
+<style>
+html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { width: 0; height: 0; display: none; }
+html, body { margin: 0; background: #000; color: #fff; font-family: 'IBM Plex Sans', sans-serif; }
+#board { width: 2400px; padding: 56px 64px 64px; box-sizing: border-box; }
+h1 { font-weight: 300; font-size: 44px; letter-spacing: .5em; margin: 0 0 6px; }
+.sub { font-size: 13px; letter-spacing: .28em; text-transform: uppercase; color: #8a8a8a; margin-bottom: 36px; }
+.grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 18px; }
+.col h2 { font-size: 12px; font-weight: 700; letter-spacing: .26em; margin: 0 0 4px; }
+.tag { display: inline-block; background: #fff; color: #000; font-size: 11px; font-weight: 700; letter-spacing: .2em; padding: 3px 8px; margin-bottom: 10px; }
+.now .tag { background: transparent; color: #fff; outline: 1px solid #fff; }
+.col p { font-size: 14px; line-height: 1.5; color: #c8c8c8; margin: 0 0 12px; min-height: 106px; }
+canvas { display: block; width: 100%; background: #000; outline: 1px solid #222; margin-bottom: 10px; }
+.k { font-size: 11px; letter-spacing: .25em; text-transform: uppercase; color: #777; margin: 4px 0 6px; }
+.cost { font-variant-numeric: tabular-nums; font-size: 12px; color: #9a9a9a; margin-top: 6px; letter-spacing: .06em; }
+.foot { margin-top: 30px; font-size: 14px; color: #a8a8a8; line-height: 1.6; max-width: 1500px; }
+</style></head>
+<body><div id="board">
+<h1>SCALAR</h1>
+<div class="sub">Detail concepts · the game's own creatures, four kinds of added detail · detail shows only when a body is big on screen</div>
+<div class="grid" id="grid"></div>
+<div class="foot">Every panel is drawn by the game's own species code (canvas 2D, the iPhone path); the detail is added on top from each body's own shape and heading, so it works on every generated creature and apex, not just these. Rows: a creature close up, an apex close up, the same creature at 70 px, where the detail is half faded in. Level of detail: none under 40 px on screen, full from 90 px, so everyday play stays clean and big bodies (hunters, the apex, the close-up on the title) get the richness.</div>
+</div>
+<script type="module">
+import '@fontsource/ibm-plex-sans/latin-300.css';
+import '@fontsource/ibm-plex-sans/latin-400.css';
+import '@fontsource/ibm-plex-sans/latin-700.css';
+import { TIERS } from '../src/data.js';
+import { R } from '../src/render/forms.js';
+import { speciesFor, drawSpecies, apexBody } from '../src/render/species.js';
+
+const PI = Math.PI, TAU = PI * 2, T = 2.35, PW = 360, PH = 300, SC = 2;
+const pick = (run, ti, plans) => { for (let r = run; r < run + 40; r++) { const g = speciesFor(r, ti, 2, 3).find(g => plans.includes(g.plan)); if (g) return g; } return speciesFor(run, ti, 2, 3)[0]; };
+const crit = pick(11, 7, ['swimmer', 'manta', 'chain']), boss = apexBody(5, TIERS[5].boss || 'chaser');
+const mk = () => { const c = document.createElement('canvas'); c.width = PW * SC; c.height = PH * SC; return c; };
+const mixW = (c, k) => c.map((v, i) => i < 3 ? Math.round(v + (255 - v) * k) : v);
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+function layer(fn) { const c = mk(), x = c.getContext('2d'); x.setTransform(SC, 0, 0, SC, 0, 0); x.globalCompositeOperation = 'lighter'; x.lineCap = 'round'; R.ctx = x; R.LW = 1; fn(); return c; }
+// the body's solid shape as a field: lines blurred together; inside = above a threshold
+function field(L, blur) {
+  const m = mk(), x = m.getContext('2d'); x.filter = `blur(${blur * SC}px)`; for (let i = 0; i < 5; i++) x.drawImage(L, 0, 0); x.filter = 'none';
+  const d = x.getImageData(0, 0, m.width, m.height).data, w = m.width, h = m.height, f = new Float32Array(w * h);
+  for (let i = 0; i < w * h; i++) f[i] = d[i * 4 + 3] / 255; return { f, w, h };
+}
+// a smoother field for the contours (distance-like): blur the inside again, wider
+function deep(F, blur) {
+  const c = mk(), x = c.getContext('2d'), img = x.createImageData(F.w, F.h);
+  for (let i = 0; i < F.w * F.h; i++) { img.data[i * 4 + 3] = F.f[i] > .28 ? 255 : 0; } x.putImageData(img, 0, 0);
+  const c2 = mk(), y = c2.getContext('2d'); y.filter = `blur(${blur * SC}px)`; y.drawImage(c, 0, 0);
+  const d = y.getImageData(0, 0, F.w, F.h).data, g = new Float32Array(F.w * F.h);
+  let mx = 0; for (let i = 0; i < F.w * F.h; i++) { g[i] = F.f[i] > .28 ? d[i * 4 + 3] / 255 : 0; if (g[i] > mx) mx = g[i]; }
+  if (mx > 0) for (let i = 0; i < g.length; i++) g[i] /= mx;   // normalised: 1 at the body's thickest point
+  return { f: g, w: F.w, h: F.h };
+}
+const at = (F, x, y) => { x = x * SC | 0; y = y * SC | 0; return x < 0 || y < 0 || x >= F.w || y >= F.h ? 0 : F.f[y * F.w + x]; };
+// iso lines of a field, drawn as short segments (marching squares, coarse)
+function iso(x, F, lv, step, col, a, lw) {
+  x.strokeStyle = rgba(col, a); x.lineWidth = lw; x.beginPath();
+  const s = step;
+  for (let gy = 0; gy < PH; gy += s) for (let gx = 0; gx < PW; gx += s) {
+    const v = [at(F, gx, gy), at(F, gx + s, gy), at(F, gx + s, gy + s), at(F, gx, gy + s)], c = (v[0] > lv) | (v[1] > lv) << 1 | (v[2] > lv) << 2 | (v[3] > lv) << 3;
+    if (c === 0 || c === 15) continue;
+    const e = [[gx + s * (lv - v[0]) / (v[1] - v[0] || 1e-6), gy], [gx + s, gy + s * (lv - v[1]) / (v[2] - v[1] || 1e-6)], [gx + s * (lv - v[3]) / (v[2] - v[3] || 1e-6), gy + s], [gx, gy + s * (lv - v[0]) / (v[3] - v[0] || 1e-6)]];
+    const segs = { 1: [[3, 0]], 2: [[0, 1]], 3: [[3, 1]], 4: [[1, 2]], 5: [[3, 0], [1, 2]], 6: [[0, 2]], 7: [[3, 2]], 8: [[2, 3]], 9: [[0, 2]], 10: [[0, 1], [2, 3]], 11: [[1, 2]], 12: [[1, 3]], 13: [[0, 1]], 14: [[0, 3]] }[c];
+    for (const [p, q] of segs) { x.moveTo(e[p][0] * SC, e[p][1] * SC); x.lineTo(e[q][0] * SC, e[q][1] * SC); }
+  }
+  x.stroke();
+}
+// points on the outline with their outward normals
+function edge(F, step) {
+  const pts = [], lv = .28;
+  for (let gy = 2; gy < PH - 2; gy += step) for (let gx = 2; gx < PW - 2; gx += step) {
+    const v = at(F, gx, gy); if (v < lv || v > lv + .22) continue;
+    const nx = at(F, gx - 1.5, gy) - at(F, gx + 1.5, gy), ny = at(F, gx, gy - 1.5) - at(F, gx, gy + 1.5), n = Math.hypot(nx, ny); if (n < .02) continue;
+    pts.push({ x: gx, y: gy, nx: nx / n, ny: ny / n });
+  }
+  return pts;
+}
+let seed = 5; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+
+// ---------------------------------------------------------------- the four kinds of detail (and all together)
+const D = {
+  contour(x, o, F, col) {   // nested contour lines inside the body: growth rings that give it volume
+    const G = deep(F, o.r * .16);
+    for (const [lv, a] of [[.22, .55], [.38, .48], [.52, .42], [.65, .36], [.77, .3], [.88, .26]]) iso(x, G, lv, Math.max(2, o.r / 38), mixW(col, .35), a, 1 * SC);
+  },
+  fringe(x, o, F, col) {   // a fringe of fine hairs (cilia) along the whole outline, waving
+    const pts = edge(F, Math.max(2, o.r / 40)); x.strokeStyle = rgba(mixW(col, .5), .65); x.lineWidth = .9 * SC; x.beginPath();
+    for (const p of pts) { const L = o.r * (.07 + .05 * Math.sin(p.x * .3 + p.y * .2)), w = Math.sin(T * 3 + p.x * .15 + p.y * .1) * .5; const tx = -p.ny, ty = p.nx;
+      x.moveTo(p.x * SC, p.y * SC); x.quadraticCurveTo((p.x + p.nx * L * .6 + tx * w * L * .5) * SC, (p.y + p.ny * L * .6 + ty * w * L * .5) * SC, (p.x + p.nx * L + tx * w * L) * SC, (p.y + p.ny * L + ty * w * L) * SC); }
+    x.stroke();
+  },
+  cells(x, o, F, col) {   // tissue: small cells packed inside, with nuclei, denser toward the core
+    seed = 11; const cells = [], sp = o.r * .085;
+    for (let i = 0; i < 5000 && cells.length < 360; i++) {
+      const px = o.x + (rnd() * 2 - 1) * o.r * 1.4, py = o.y + (rnd() * 2 - 1) * o.r * 1.4, v = at(F, px, py); if (v < .3) continue;
+      const rr = sp * (.55 + .5 * (1 - v)); if (cells.some(c => Math.hypot(c.x - px, c.y - py) < (c.r + rr) * .95)) continue; cells.push({ x: px, y: py, r: rr });
+    }
+    x.strokeStyle = rgba(mixW(col, .3), .38); x.lineWidth = .8 * SC; x.beginPath();
+    for (const c of cells) { x.moveTo((c.x + c.r * .9) * SC, c.y * SC); x.ellipse(c.x * SC, c.y * SC, c.r * .9 * SC, c.r * .78 * SC, c.x, 0, TAU); }
+    x.stroke(); x.fillStyle = rgba(mixW(col, .6), .55); x.beginPath();
+    for (const c of cells) { x.moveTo((c.x + c.r * .22) * SC, c.y * SC); x.arc((c.x + c.r * .15) * SC, (c.y - c.r * .1) * SC, c.r * .2 * SC, 0, TAU); } x.fill();
+  },
+  eyes(x, o, F, col) {   // character: eyes near the front that look at you, and a mouth line
+    const h = o.h, fx = Math.cos(h), fy = Math.sin(h), tx = -fy, ty = fx;
+    let d = o.r * .2; for (let k = .2; k < 1.2; k += .04) if (at(F, o.x + fx * o.r * k, o.y + fy * o.r * k) > .5) d = o.r * k;   // the front of the body along its heading
+    const ex = o.x + fx * d * .78, ey = o.y + fy * d * .78, sep = o.r * .16, er = o.r * .075, lx = o.look[0] - ex, ly = o.look[1] - ey, ln = Math.hypot(lx, ly) || 1;
+    for (const s of [-1, 1]) {
+      const cx = ex + tx * sep * s, cy = ey + ty * sep * s;
+      x.fillStyle = 'rgba(0,0,0,.85)'; x.beginPath(); x.arc(cx * SC, cy * SC, er * 1.25 * SC, 0, TAU); x.fill();
+      x.strokeStyle = rgba(mixW(col, .7), .95); x.lineWidth = 1.4 * SC; x.beginPath(); x.arc(cx * SC, cy * SC, er * SC, 0, TAU); x.stroke();
+      x.fillStyle = 'rgba(255,255,255,.95)'; x.beginPath(); x.arc((cx + lx / ln * er * .45) * SC, (cy + ly / ln * er * .45) * SC, er * .42 * SC, 0, TAU); x.fill();
+    }
+    x.strokeStyle = rgba(mixW(col, .5), .7); x.lineWidth = 1.2 * SC; x.beginPath();
+    const mx = o.x + fx * d * .98, my = o.y + fy * d * .98; x.moveTo((mx - tx * sep * 1.1 - fx * er) * SC, (my - ty * sep * 1.1 - fy * er) * SC); x.quadraticCurveTo(mx * SC, my * SC, (mx + tx * sep * 1.1 - fx * er) * SC, (my + ty * sep * 1.1 - fy * er) * SC); x.stroke();
+  },
+};
+D.all = (x, o, F, col) => { D.cells(x, o, F, col); D.contour(x, o, F, col); D.fringe(x, o, F, col); D.eyes(x, o, F, col); };
+const LOD = (r, k) => Math.max(0, Math.min(1, (r - 40) / 50)) * k;   // detail fades in between 40 and 90 px on screen
+
+function panel(kind, o, draw, col) {
+  const P = mk(), x = P.getContext('2d'); x.fillStyle = '#020306'; x.fillRect(0, 0, P.width, P.height);
+  const g = x.createRadialGradient(P.width / 2, P.height / 2, 0, P.width / 2, P.height / 2, P.width * .6); g.addColorStop(0, rgba(col, .07)); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, P.width, P.height);
+  const L = layer(draw); x.globalCompositeOperation = 'lighter'; x.drawImage(L, 0, 0);
+  let ms = 0;
+  if (kind !== 'now') {
+    const t0 = performance.now(), F = field(L, Math.max(2, o.r * .05)), a = LOD(o.r, 1);
+    if (a > 0) { const DL = mk(), y = DL.getContext('2d'); y.globalCompositeOperation = 'lighter'; D[kind](y, o, F, col); x.globalCompositeOperation = kind === 'eyes' || kind === 'all' ? 'source-over' : 'lighter'; x.globalAlpha = a; x.drawImage(DL, 0, 0); x.globalAlpha = 1; }
+    ms = performance.now() - t0;
+  }
+  const b = mk(), y = b.getContext('2d'); y.filter = `blur(${6 * SC}px)`; y.drawImage(P, 0, 0); x.globalCompositeOperation = 'lighter'; x.globalAlpha = .45; x.drawImage(b, 0, 0); x.globalAlpha = 1;
+  P.style.aspectRatio = `${PW}/${PH}`; return { P, ms };
+}
+const ROWS = [
+  { k: 'Creature close up', o: { x: PW / 2, y: PH / 2 + 4, r: 112, h: -PI / 2 + .5, look: [PW * .2, PH * .8] }, g: crit },
+  { k: 'Apex close up', o: { x: PW / 2 + 10, y: PH / 2 + 6, r: 118, h: PI * .85, look: [PW * .1, PH * .5] }, g: boss },
+  { k: 'Mid size (70 px): detail fading in', o: { x: PW / 2, y: PH / 2, r: 70, h: -PI / 2 + .5, look: [PW * .2, PH * .8] }, g: crit },
+];
+const COLS = [
+  ['now', 'NOW', 'CURRENT', 'The body is its outline plan, limbs and a few photophores. Close up there is not much inside it: large areas of flat, faint fill.'],
+  ['contour', 'D1', 'GROWTH RINGS', 'Nested contour lines inside the body, like rings in a shell or a topographic map. They follow the body\'s own shape, so they describe its volume.'],
+  ['fringe', 'D2', 'FRINGE', 'A coat of fine hairs (cilia) along the whole outline, each waving on its own beat. Soft-bodied life at once; it also makes the silhouette shimmer as it moves.'],
+  ['cells', 'D3', 'TISSUE', 'Small packed cells with nuclei fill the body, smaller toward the edge. It reads as living matter at CELL scale and as scales or plates on bigger bodies.'],
+  ['eyes', 'D4', 'EYES', 'Two eyes at the front of the heading and a mouth line; the pupils turn to look at you. The cheapest detail with the most character: a hunter is now watching you.'],
+  ['all', 'D1–4', 'ALL TOGETHER', 'Tissue, rings, fringe and eyes at once. The point of the board: which of these to keep, and whether together they are rich or too busy.'],
+];
+await document.fonts.ready;
+const grid = document.getElementById('grid'), cost = {};
+for (const [k, tag, name, text] of COLS) {
+  const d = document.createElement('div'); d.className = 'col ' + k; d.innerHTML = `<span class="tag">${tag}</span><h2>${name}</h2><p>${text}</p>`;
+  cost[k] = 0;
+  for (const row of ROWS) {
+    const kk = document.createElement('div'); kk.className = 'k'; kk.textContent = row.k; d.appendChild(kk);
+    const col = row.g.col, { P, ms } = panel(k, row.o, () => drawSpecies(row.g, row.o.x, row.o.y, row.o.r, T, row.o.h, 3), col); d.appendChild(P); cost[k] += ms;
+  }
+  const cs = document.createElement('div'); cs.className = 'cost'; cs.textContent = k === 'now' ? 'NO ADDED DETAIL' : `+${cost[k].toFixed(0)} MS FOR THE 3 PANELS · concept code`; d.appendChild(cs);
+  grid.appendChild(d);
+}
+window.ready = true;
+</script></body></html>

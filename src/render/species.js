@@ -119,7 +119,9 @@ export function speciesFor(run, ti, loop, n = 3) {
 // One shared scratch state: the rotation, the screen centre and scale, and the paths being built
 // (outline and strong lines split into back and front halves so the far side draws dimmer).
 // (2026-12-02: limbs got their own paths, A* outlines and K* lines, so they can take a second colour)
-const S = { m: null, x: 0, y: 0, k: 1, X: 0, Y: 0, Z: 0, Ob: null, Of: null, Lb: null, Lf: null, Ab: null, Af: null, Kb: null, Kf: null, D: null, dots: [], lights: [], spine: null };
+const S = { x: 0, y: 0, k: 1, X: 0, Y: 0, Z: 0, Ob: null, Of: null, Lb: null, Lf: null, Ab: null, Af: null, Kb: null, Kf: null, D: null, dots: [], lights: [], spine: null };
+// every plan sets S.m; the setter lays the caller's motion (R.mo: banking, a lunge's dive) over it
+Object.defineProperty(S, 'm', { get() { return this._m; }, set(v) { this._m = R.mo ? mul3(R.mo, v) : v; } });
 function P(u, v, z) {   // unit space -> screen, with a little perspective
   const m = S.m, Z = m[6] * u + m[7] * v + m[8] * z, q = 1 / (1 - clamp(Z, -2, 2) * .16);
   S.X = S.x + (m[0] * u + m[1] * v + m[2] * z) * S.k * q; S.Y = S.y + (m[3] * u + m[4] * v + m[5] * z) * S.k * q; S.Z = Z;
@@ -531,6 +533,50 @@ function turn(c, deg, sat) {
 }
 export const limbCol = g => { let c = LC.get(g); if (!c || c.k !== g.col) { c = g.apex ? bright(mix(g.col, [255, 196, 120], .3)) : bright(turn(g.col, (g.seed & 1 ? 1 : -1) * (35 + (g.seed >>> 3) % 26), .7)); c.k = g.col; LC.set(g, c); } return c; };
 
+// ------------------------------------------------------------------ tissue
+// (2026-12-11, Bob picked D3 "TISSUE" of four detail concepts, test/detail.html): close up, a body is packed with
+// small cells, each with a nucleus, smaller toward the edge. A field of cells per genome (cached, never written into
+// it) turns with the heading, drifts a little and keeps the cells whose centre is inside the body's own front
+// outline (S.Of): isPointInPath on canvas 2D (a clip cost ~4× as much on CPU raster), our own test on the GPU's
+// VPath. It fades in from TIS_A to TIS_B px, so play size stays clean and hunters, the apex, the book and the run card get it.
+const TS = new WeakMap(), TIS_A = 40, TIS_B = 90, TIS_SP = .15, TIS_R = 1.15;
+function tissueField(g) {
+  let f = TS.get(g); if (f) return f;
+  const rnd = rng((g.seed ^ 0x7155e) | 0), out = [], n = Math.ceil(TIS_R / TIS_SP) + 1;
+  for (let row = -n; row <= n; row++) for (let c = -n; c <= n; c++) {
+    const u = (c + (row & 1) * .5 + (rnd() - .5) * .35) * TIS_SP, v = (row + (rnd() - .5) * .35) * TIS_SP * .87, d = Math.hypot(u, v);
+    if (d > TIS_R) continue;
+    out.push(u, v, TIS_SP * .5 * (.62 + .38 * (1 - d / TIS_R)) * (.85 + .3 * rnd()), .72 + .2 * rnd(), rnd() * PI, rnd() * TAU);
+  }
+  f = new Float32Array(out); TS.set(g, f); return f;
+}
+function inV(p, x, y) {   // inside any one subpath of a GPU path (even-odd per subpath)
+  const q = p.p, subs = p.subs;
+  for (let s = 0; s < subs.length; s++) {
+    const i0 = subs[s], i1 = s + 1 < subs.length ? subs[s + 1] : p.n; let c = false;
+    for (let i = i0, j = i1 - 2; i < i1; j = i, i += 2) { const yi = q[i + 1], yj = q[j + 1]; if ((yi > y) !== (yj > y) && x < (q[j] - q[i]) * (y - yi) / (yj - yi) + q[i]) c = !c; }
+    if (c) return true;
+  }
+  return false;
+}
+function tissue(g, x, y, r, t, h, col, a) {
+  const ctx = R.ctx, LW = R.LW, k = clamp((r / LW - TIS_A) / (TIS_B - TIS_A), 0, 1) * a * (g.apex ? .8 : 1);
+  if (k <= .01) return;
+  const f = tissueField(g), c = Math.cos(h), s = Math.sin(h), gpu = !!ctx.newPath, wall = newPath(), nuc = newPath();
+  const O = S.Of, M = !gpu && ctx.getTransform ? ctx.getTransform() : null;   // canvas 2D: isPointInPath takes device pixels
+  const inside = O.subs ? (px, py) => inV(O, px, py) : M && ctx.isPointInPath ? (px, py) => ctx.isPointInPath(O, M.a * px + M.c * py + M.e, M.b * px + M.d * py + M.f) : () => true;
+  const pb = .5 + .5 * Math.sin(t * g.beat + g.seed), dx = .02 * Math.sin(t * .4), dy = .02 * Math.cos(t * .33);
+  for (let i = 0; i < f.length; i += 6) {
+    const u = f[i] + dx, v = f[i + 1] + dy, px = x + (u * c - v * s) * r, py = y + (u * s + v * c) * r;
+    if (!inside(px, py)) continue;
+    const rr = f[i + 2] * r, rot = f[i + 4] + h, nr = rr * (.2 + .05 * pb), nx = px + Math.cos(f[i + 5]) * rr * .18, ny = py + Math.sin(f[i + 5]) * rr * .18;
+    wall.moveTo(px + Math.cos(rot) * rr, py + Math.sin(rot) * rr); wall.ellipse(px, py, rr, rr * f[i + 3], rot, 0, TAU);
+    nuc.moveTo(nx + nr, ny); nuc.arc(nx, ny, nr, 0, TAU);
+  }
+  ctx.lineWidth = .8 * LW; ctx.strokeStyle = rgba(mix(col, [255, 255, 255], .3), .5 * k); ctx.stroke(wall);
+  ctx.fillStyle = rgba(mix(col, [255, 255, 255], .6), .65 * k); ctx.fill(nuc);
+}
+
 // drawn like drawForm: (x,y) centre, r radius, heading h, seed per individual, tint/tk for the hunt flash
 export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) {
   if (a <= .01) return;
@@ -568,6 +614,7 @@ export function drawSpecies(g, x, y, r, t, h, seed, a = 1, tint = null, tk = 0) 
   }
   ctx.fill(S.Of);
   ctx.fillStyle = rgba(lc, .1 * a); ctx.fill(S.Af);
+  if (!small && !R.noTissue) tissue(g, x, y, r, t, h, col, a);   // (R.noTissue: test pages, for before/after)
   if (!small) { const k = clean ? .5 : 1; ctx.lineWidth = 5 * LW * k; ctx.strokeStyle = rgba(col, .15 * a); ctx.stroke(S.Of); ctx.strokeStyle = rgba(lc, .13 * a); ctx.stroke(S.Af); }   // (the apex: a tighter glow, so its lines stay sharp)
   if (g.rare) {   // golden halo that shimmers, and sparks circling it
     const gold = [255, 222, 140], sh = .5 + .5 * Math.sin(t * 2.6 + sd);

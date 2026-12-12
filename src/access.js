@@ -23,18 +23,26 @@ export const ASSIST = [
 export const assistOf = n => ASSIST[clamp(n | 0, 0, 2)];
 
 // ------------------------------------------------------------------ danger marks
-const TOOTH = mix(COL.danger, COL.wht, .3);   // a lighter red: protanopes see pure red as near black
 // a ring of outward teeth at radius r: k = 0 idle, .5 hunting you, 1 lunging. One path.
+// Threat colours (2026-12-11, Bob: "lets have some more coloration on the bad guys indicators"): the teeth go from amber
+// (bigger than you, not after you) through hot orange (hunting you) to a red flashing toward white (lunging), and the
+// teeth are filled, not only outlined, so the ring reads as a band of colour. All three stay light enough for protanopes
+// (pure red reads near black to them), and the shape still carries it without colour.
+const T_IDLE = [255, 184, 64], T_HUNT = [255, 104, 40], T_LUNGE = [255, 52, 72];
+export function threatCol(k, T = 0) {
+  if (k <= .5) return mix(T_IDLE, T_HUNT, k / .5);
+  const c = mix(T_HUNT, T_LUNGE, (k - .5) / .5); return mix(c, COL.wht, (k - .5) * (.3 + .3 * Math.sin(T * 22)));
+}
 export function teeth(ctx, x, y, r, LW, T, a, k = 0, seed = 0) {
   if (a <= .01) return;
-  const n = clamp(Math.round(TAU * r / (13 * LW)), 12, 48), h = (4.5 + 3 * k) * LW + r * (.05 + .07 * k), rot = seed + T * (k > 0 ? .5 + k : 0);
-  ctx.strokeStyle = rgba(TOOTH, a * (.38 + .6 * k)); ctx.lineWidth = (1.2 + .6 * k) * LW; ctx.beginPath();
-  for (let i = 0; i <= n; i++) {
-    const q = rot + i * TAU / n, q2 = q + PI / n;
-    i ? ctx.lineTo(x + Math.cos(q) * r, y + Math.sin(q) * r) : ctx.moveTo(x + Math.cos(q) * r, y + Math.sin(q) * r);
-    if (i < n) ctx.lineTo(x + Math.cos(q2) * (r + h), y + Math.sin(q2) * (r + h));
+  const n = clamp(Math.round(TAU * r / (13 * LW)), 12, 48), h = (4.5 + 3 * k) * LW + r * (.05 + .07 * k), rot = seed + T * (k > 0 ? .5 + k : 0), col = threatCol(k, T);
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const q = rot + i * TAU / n, q2 = q + PI / n, q3 = q + TAU / n;
+    ctx.moveTo(x + Math.cos(q) * r, y + Math.sin(q) * r); ctx.lineTo(x + Math.cos(q2) * (r + h), y + Math.sin(q2) * (r + h)); ctx.lineTo(x + Math.cos(q3) * r, y + Math.sin(q3) * r); ctx.closePath();
   }
-  ctx.stroke();
+  // outlined, not filled (Bob: "make the danger triangle shape outlined"; filled .3-.6 since earlier the same day)
+  ctx.strokeStyle = rgba(col, a * (.75 + .25 * k)); ctx.lineWidth = (1.3 + .6 * k) * LW; ctx.stroke();
 }
 // a spiked star round a bullet (GPU path; the canvas-2D sprite bakes the same star in)
 export function spikes(ctx, x, y, r, LW, rot, a, n = 6) {

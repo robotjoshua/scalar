@@ -87,7 +87,7 @@ function pickFold(web, a0, W, H) {
 // a0 is the arena's radius in px at the swallow; (ox, oy) the arena centre on screen.
 export function drawCosmos(ctx, web, st) {
   const { t, T, a0, ox, oy, W, H } = st, sc = a0 * zoomAt(t), apx = sc;
-  R.LW = 1; ctx.lineCap = 'round';
+  R.LW = R.PXK || 1; ctx.lineCap = 'round';
   const fold = clamp((t - FIN.FOLD) / FOLD_D, 0, 1), q = ease(clamp((t - (FIN.QUARK - .35)) / .55, 0, 1));
   const wa = ease(clamp((t - FIN.WEB) / 2.4, 0, 1)) * (1 - ease(clamp((fold - .45) / .5, 0, 1)));   // the web goes once the strings have formed
   const fk = ease(clamp(fold / .8, 0, 1)), pull = 1 - .9 * fk, sw = fk * 1.3, cs = Math.cos(sw), sn = Math.sin(sw);   // the fold pulls the whole web in, twisting
@@ -173,7 +173,7 @@ export function drawCosmos(ctx, web, st) {
 export function drawQuark(ctx, st) {
   const { t, T, W, H, lay } = st;
   if (t < FIN.QUARK - .35) return;
-  R.LW = 1; ctx.lineCap = 'round';
+  R.LW = R.PXK || 1; ctx.lineCap = 'round';
   const q = ease(clamp((t - (FIN.QUARK - .35)) / .55, 0, 1)), qr = Math.min(W, H) * .2;
   const mv = ease(clamp((t - (FIN.QUARK + .6)) / 1.5, 0, 1)), hx = lerp(W / 2, lay.hx, mv), hy = lerp(H / 2, lay.hy, mv), hr = lerp(qr, lay.hr, mv);
   // the flash where it forms

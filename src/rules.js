@@ -31,7 +31,7 @@ export const lawOf = k => RULES[k] || LAWS[k];
 const OFF = typeof location !== 'undefined' && /[?&]norules/.test(location.search);   // ?norules: the hand-made scales play without them (for comparisons)
 
 // tuning
-const LEAP_D = 330, SPLIT_K = .71, TWIN_T = 4.5, TWIN_SEEK = 340, TWIN_SP = 1.15, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
+const LEAP_D = 330, SPLIT_K = .71, TWIN_T = 5, TWIN_SEEK = 720, TWIN_SP = 1.6, BUD_EVERY = 12, BUD_MAX = 3, BUD_LIFE = 22, STILL_T = .6, CUT_K = .35, WIND_K = 300, ORBIT_GRIP = 4.5, ORBIT_COAST = 1.1, ORBIT_TOP = 1.12, ORBIT_CAP = 1.4;
 
 const S = { on: new Set(), tail: [], twin: null, ghost: null, path: [], beads: [], fed: 0, still: 0, flocks: [], ix: 0, iy: 0 };
 export function ruleReset(G) {
@@ -78,8 +78,8 @@ export function ruleDash(G, dx, dy) {
     G.ring({ x, y, r: P.r * 1.6, t: 0, dur: .45, col, blast: -P.r });
   }
   if (on('divide') && !S.twin) {   // DIVISION: you dash as usual and a twin buds off to one side (twinUpdate)
-    const sp = 520 * (R0 / P.r) ** .1, s = Math.random() < .5 ? 1 : -1, ax = -dy * s - dx * .4, ay = dx * s - dy * .4, am = Math.hypot(ax, ay) || 1;
-    S.twin = { x: P.x - dx * P.r * .6, y: P.y - dy * P.r * .6, vx: ax / am * sp, vy: ay / am * sp, t: 0, h: Math.atan2(ay, ax), home: false, tgt: null, re: 0, hurt: 0 };
+    const sp = 900 * (R0 / P.r) ** .1, s = Math.random() < .5 ? 1 : -1, ax = dx + -dy * s * .45, ay = dy + dx * s * .45, am = Math.hypot(ax, ay) || 1;
+    S.twin = { x: P.x + dx * P.r * .4, y: P.y + dy * P.r * .4, vx: ax / am * sp, vy: ay / am * sp, t: 0, h: Math.atan2(ay, ax), home: false, tgt: null, re: 0, hurt: 0 };
     G.ring({ x: P.x, y: P.y, r: P.r, t: 0, dur: .5, col, blast: 40 });
   }
 }
@@ -231,19 +231,19 @@ function flockUpdate(G, dt) {
 // and of you, then swims home and merges. A hunter or the apex touching it only sends it home early.
 function twinPick(G, w, r) {
   const P = G.P; let best = null, bd = TWIN_SEEK;
-  for (const f of G.foods) { if (f.dead) continue; const d = Math.hypot(f.x - w.x, f.y - w.y); if (d < bd && Math.hypot(f.x - P.x, f.y - P.y) < TWIN_SEEK) { bd = d; best = f; } }
-  for (const e of G.enemies) { if (e.dead || r <= e.r * 1.08) continue; const d = Math.hypot(e.x - w.x, e.y - w.y) * .7; if (d < bd && Math.hypot(e.x - P.x, e.y - P.y) < TWIN_SEEK) { bd = d; best = e; } }   // prey counts as nearer: it is worth more
+  for (const f of G.foods) { if (f.dead) continue; const d = Math.hypot(f.x - w.x, f.y - w.y); if (d < bd) { bd = d; best = f; } }
+  for (const e of G.enemies) { if (e.dead || r <= e.r * 1.08) continue; const d = Math.hypot(e.x - w.x, e.y - w.y) * .7; if (d < bd) { bd = d; best = e; } }   // prey counts as nearer: it is worth more
   return best;
 }
 function twinUpdate(G, dt, spd) {
   const P = G.P, w = S.twin, r = P.r * SPLIT_K; w.t += dt; w.hurt = Math.max(0, w.hurt - dt);
   if (w.t > TWIN_T) w.home = true;
   let tx = null, ty = null, v = spd * TWIN_SP;
-  if (w.home) { tx = P.x; ty = P.y; v = Math.max(v * 1.3, 700); }
+  if (w.home) { tx = P.x; ty = P.y; v = Math.max(v * 1.6, 1100); }
   else if (w.t > .3) {
     if ((w.re -= dt) <= 0 || (w.tgt && w.tgt.dead)) { w.re = .25; w.tgt = twinPick(G, w, r); }
     if (w.tgt) { tx = w.tgt.x; ty = w.tgt.y; }
-    else { const d = Math.hypot(P.x - w.x, P.y - w.y); tx = P.x; ty = P.y; v *= Math.min(1, Math.max(0, d - P.r * 3) / 200); }   // nothing to hunt: it keeps near you
+    else { w.h += Math.sin(w.t * 2.3) * dt * 1.5; tx = w.x + Math.cos(w.h) * 200; ty = w.y + Math.sin(w.h) * 200; }   // nothing to hunt: it roams on (2026-12-11, Bob: "when I split I'm just dragging it"; it used to trail you)
   }
   if (tx !== null) { const dx = tx - w.x, dy = ty - w.y, d = Math.hypot(dx, dy) || 1, k = 1 - Math.exp(-dt * 6); w.vx += (dx / d * v - w.vx) * k; w.vy += (dy / d * v - w.vy) * k; }
   else { const k = Math.exp(-dt * 2); w.vx *= k; w.vy *= k; }
@@ -321,7 +321,7 @@ export function ruleDraw(G, pa) {
   if (S.twin) {   // DIVISION: the other half, on a thread back to you
     const w = S.twin, a = A * (w.hurt > 0 && Math.sin(T * 40) > 0 ? .35 : 1);
     (G.asHero || (f => f()))(() => drawForm(FORMS[G.tier], w.x, w.y, P.r * SPLIT_K, T + 1.3, w.h, 1, a));   // in your colour (game.js asHero)
-    ctx.setLineDash([4 * LW, 6 * LW]); ctx.strokeStyle = rgba(col, .45 * A); ctx.lineWidth = 1.4 * LW;
-    ctx.beginPath(); ctx.moveTo(P.x, P.y); ctx.lineTo(w.x, w.y); ctx.stroke(); ctx.setLineDash([]);
+    const sp = Math.hypot(w.vx, w.vy), rr = P.r * SPLIT_K;   // (no thread back to you: it is loose; a speed streak behind it)
+    if (sp > 60) { const L = Math.min(rr * 3, sp * .09), ux = w.vx / sp, uy = w.vy / sp; ctx.strokeStyle = rgba(col, .35 * a); ctx.lineWidth = rr * .5; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(w.x - ux * rr * .4, w.y - uy * rr * .4); ctx.lineTo(w.x - ux * (rr * .4 + L), w.y - uy * (rr * .4 + L)); ctx.stroke(); ctx.lineCap = 'butt'; }
   }
 }
