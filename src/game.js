@@ -1809,21 +1809,37 @@ function tentacle(bx, by, px, py, pr, att, wrapS, ext, wrap, w0, col, a, ph, u) 
     if (w * .3 > R.LW * .5) { ctx.beginPath(); ctx.arc(qx, qy, w * .3, 0, TAU); ctx.fill(); }
   }
 }
-let bSpr = null, bSprM = null;
-function bulletSprite(marks) {   // the boss bullet's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback); marks: with spikes
-  if (marks ? bSprM : bSpr) return marks ? bSprM : bSpr;
+let bSpr = null;
+function bulletSprite() {   // the enemy shot's glow, drawn once (a gradient per bullet is slow on the canvas 2D fallback)
+  if (bSpr) return bSpr;
   const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
-  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, rgba([255, 255, 230], 1)); g.addColorStop(.35, rgba([255, 80, 60], .85)); g.addColorStop(1, rgba([255, 40, 40], 0));
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, rgba([255, 230, 200], .9)); g.addColorStop(.3, rgba([255, 90, 60], .55)); g.addColorStop(1, rgba([255, 40, 40], 0));
   c.fillStyle = g; c.fillRect(0, 0, 64, 64);
-  if (marks) { AX.spikeSprite(c, 64); bSprM = cv; } else bSpr = cv;
-  return cv;
+  return bSpr = cv;
 }
+// an enemy shot (the apex's bullets, a spitter's spores): a venom drop flying nose first, a tapered tail behind it,
+// and, with DANGER MARKS, a broken ring spinning round it (2026-12-11, Bob: "the ninja stars need to be improved.
+// something else the enemy shoots at us"; it was a white six-point star, AX.spikes)
 function drawBolt(q) {
-  const qr = Math.max(q.r, 4.3 * R.LW);   // never smaller than ~6 px of hot core on screen
-  if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(SET.marks), q.x - qr * 2, q.y - qr * 2, qr * 4, qr * 4); ctx.globalAlpha = 1; return; }
-  const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2); g3.addColorStop(0, rgba([255, 255, 230], A)); g3.addColorStop(.35, rgba([255, 80, 60], .85 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0));
-  ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2, 0, TAU); ctx.fill();
-  if (SET.marks) AX.spikes(ctx, q.x, q.y, qr, R.LW, 0, A);
+  const qr = Math.max(q.r, 4.3 * R.LW), v = Math.hypot(q.vx || 0, q.vy || 0), ux = v > 1 ? q.vx / v : 1, uy = v > 1 ? q.vy / v : 0, nx = -uy, ny = ux;
+  const ph = (q.seed || 0) * 3.1 + T * 9 + (q.x + q.y) * .002, pulse = 1 + .08 * Math.sin(ph);
+  if (!gfx.gl) { ctx.globalAlpha = A; ctx.drawImage(bulletSprite(), q.x - qr * 2.2, q.y - qr * 2.2, qr * 4.4, qr * 4.4); ctx.globalAlpha = 1; }
+  else { const g3 = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, qr * 2.2); g3.addColorStop(0, rgba([255, 230, 200], .9 * A)); g3.addColorStop(.3, rgba([255, 90, 60], .55 * A)); g3.addColorStop(1, rgba([255, 40, 40], 0)); ctx.fillStyle = g3; ctx.beginPath(); ctx.arc(q.x, q.y, qr * 2.2, 0, TAU); ctx.fill(); }
+  // tail: a tapered wake, longer the faster it flies
+  const L = qr * (2.2 + Math.min(3, v / 160)), w = qr * .85, wig = Math.sin(ph * .7) * qr * .25;
+  ctx.fillStyle = rgba([255, 80, 50], .42 * A); ctx.beginPath(); ctx.moveTo(q.x + nx * w, q.y + ny * w); ctx.quadraticCurveTo(q.x - ux * L * .5 + nx * (w * .5 + wig), q.y - uy * L * .5 + ny * (w * .5 + wig), q.x - ux * L, q.y - uy * L); ctx.quadraticCurveTo(q.x - ux * L * .5 - nx * (w * .5 - wig), q.y - uy * L * .5 - ny * (w * .5 - wig), q.x - nx * w, q.y - ny * w); ctx.closePath(); ctx.fill();
+  // the drop: a round nose, drawn to a point behind
+  const rn = qr * .85 * pulse, tx = q.x - ux * qr * 1.8, ty = q.y - uy * qr * 1.8, h = Math.atan2(uy, ux);
+  ctx.beginPath(); ctx.arc(q.x, q.y, rn, h - PI * .62, h + PI * .62); ctx.lineTo(tx, ty); ctx.closePath();
+  ctx.fillStyle = rgba([255, 200, 150], .55 * A); ctx.fill();
+  ctx.strokeStyle = rgba([255, 110, 70], .95 * A); ctx.lineWidth = 1.5 * R.LW; ctx.stroke();
+  ctx.fillStyle = rgba([255, 255, 235], A); ctx.beginPath(); ctx.arc(q.x + ux * rn * .2, q.y + uy * rn * .2, rn * .38, 0, TAU); ctx.fill();   // hot core
+  if (SET.marks) {   // three arcs spinning round it: a shape, not a colour, says "this hurts"
+    const rr = qr * 1.75, sp = T * 5 + (q.seed || 0);
+    ctx.strokeStyle = rgba(COL.wht, .75 * A); ctx.lineWidth = 1.3 * R.LW; ctx.beginPath();
+    for (let k = 0; k < 3; k++) { const a0 = sp + k * TAU / 3; ctx.moveTo(q.x + Math.cos(a0) * rr, q.y + Math.sin(a0) * rr); ctx.arc(q.x, q.y, rr, a0, a0 + 1.15); }
+    ctx.stroke();
+  }
 }
 // your 3D lean (P.bank / P.tip / P.rp, set in update): banks into turns, tips forward with speed, rocks a little
 const heroMo = () => motionMat(P.h, (P.bank || 0) + .1 * Math.sin(P.rp || 0), (P.tip || 0) + .05 * Math.sin((P.rp || 0) * .7));
@@ -3468,6 +3484,7 @@ window.__scalar = { zoom: () => zoom ? +zoomU().toFixed(2) : null, orbs: () => o
     return null;
   },
   pixLook: o => { Object.assign(PXO, o); gfx.pixelLook(false); render(); return { ...PXO }; },   // test: try other pixel looks on a frozen frame
+  bolts: (n = 6, sp = 160) => { for (let i = 0; i < n; i++) { const a = i * TAU / n, d = P.r * 2.6 + 40, h = a + PI * .6; bBullets.push({ x: P.x + Math.cos(a) * d, y: P.y + Math.sin(a) * d, vx: Math.cos(h) * sp, vy: Math.sin(h) * sp, r: Math.max(6, P.r * .22), life: 6 }); } for (let i = 0; i < 2; i++) ACTS.S.spores.push({ x: P.x + (i ? 1 : -1) * (P.r * 4 + 60), y: P.y - P.r * 2, vx: (i ? -1 : 1) * sp * .6, vy: sp * .3, r: Math.max(7, P.r * .3), life: 4, spore: true, seed: i * 5 }); return bBullets.length; },   // stage enemy shots round you (frame captures)
   enMo: () => enemies.slice(0, 4).map(e => { const sw = e.sw || 0; return +((e.bank || 0) + sw * .22 * Math.sin(e.rp || 0)).toFixed(4); }),   // each enemy's roll this frame (the magic pass's twitch check)
   pixel: on => { SET.pixel = !!on; gfx.pixelMode(SET.pixel && !PIX_OFF); render(); return pixOn; },   // crisp pixels on/off (not saved)
   get renderer() { return gfx.gl ? 'webgl2' : 'canvas2d'; }, note: () => gfx.note, perf: () => { const o = { update: +(perf.u / perf.n).toFixed(2), render: +(perf.r / perf.n).toFixed(2) }; perf.u = perf.r = perf.n = 0; return o; }, info: () => ({ ws: gfx.gl ? 1 : gfx.ws, spEnemies: enemies.filter(e => e.sp).length, stick: { id: ms.id, dx: Math.round(ms.dx), dy: Math.round(ms.dy) }, dash: P ? +P.dash.toFixed(2) : 0, inv: inv.slice(), btn: { DX, BX, DY, BY, DR }, species: species.map(g => g.name), book: bookStats(book), state, tier, loop, score, best, lives, practice, finale: fin ? +fin.t.toFixed(2) : null, finaleSeen: finaleSeen(), time: +runT.toFixed(1), clear: clearT > 0, mass: P ? P.mass : 0, keys: forged, locks: LOCKS(), locked: !!P && locked(), enemies: enemies.length, foods: foods.length }) };

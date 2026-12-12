@@ -44,17 +44,6 @@ export function teeth(ctx, x, y, r, LW, T, a, k = 0, seed = 0) {
   // outlined, not filled (Bob: "make the danger triangle shape outlined"; filled .3-.6 since earlier the same day)
   ctx.strokeStyle = rgba(col, a * (.75 + .25 * k)); ctx.lineWidth = (1.3 + .6 * k) * LW; ctx.stroke();
 }
-// a spiked star round a bullet (GPU path; the canvas-2D sprite bakes the same star in)
-export function spikes(ctx, x, y, r, LW, rot, a, n = 6) {
-  ctx.strokeStyle = rgba(COL.wht, .8 * a); ctx.lineWidth = 1.3 * LW; ctx.beginPath();
-  for (let i = 0; i <= n * 2; i++) { const q = rot + i * PI / n, rr = i % 2 ? r * 1.05 : r * 1.9; i ? ctx.lineTo(x + Math.cos(q) * rr, y + Math.sin(q) * rr) : ctx.moveTo(x + Math.cos(q) * rr, y + Math.sin(q) * rr); }
-  ctx.stroke();
-}
-export function spikeSprite(c, s) {   // draws spikes() into a 2D sprite of size s (bullet radius = s / 4)
-  const r = s / 4, m = s / 2; c.strokeStyle = 'rgba(255,255,255,.8)'; c.lineWidth = 1.6; c.beginPath();
-  for (let i = 0; i <= 12; i++) { const q = i * PI / 6, rr = i % 2 ? r * 1.05 : r * 1.9; i ? c.lineTo(m + Math.cos(q) * rr, m + Math.sin(q) * rr) : c.moveTo(m + Math.cos(q) * rr, m + Math.sin(q) * rr); }
-  c.stroke();
-}
 // a hit: the screen edge is hatched for a moment (the red tint alone is lost on some eyes)
 export function hurtEdge(ctx, W, H, k) {
   if (k <= .02) return;
